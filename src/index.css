@@ -1,0 +1,45 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #09090b;
+    font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+    overscroll-behavior: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
+.font-game {
+  font-family: 'Fredoka', system-ui, sans-serif;
+}
+
+.font-num {
+  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.btn-arcade {
+  background: linear-gradient(180deg, #fbbf24 0%, #d97706 100%);
+  border: 2px solid #fef3c7;
+  box-shadow: 0 4px 0 #92400e, 0 10px 24px rgba(0, 0, 0, 0.45);
+  transition: transform 0.12s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.12s ease;
+}
+
+.btn-arcade:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 0 #92400e, 0 14px 28px rgba(0, 0, 0, 0.55);
+}
+
+.btn-arcade:active {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #92400e, 0 4px 10px rgba(0, 0, 0, 0.35);
+}
+

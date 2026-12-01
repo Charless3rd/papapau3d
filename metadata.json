@@ -1,0 +1,6 @@
+{
+  "name": "Papa-Pau 3D: Floresta Noturna & Exu Bolinha",
+  "description": "Versão 3D completa de Papa-Pau: cace na floresta noturna, evolua suas habilidades, use armas pesadas e enfrente o Corvo dos Lakers #67 e o Chefão Final Exu Bolinha.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,310 @@
+import type {
+  AdminMpAction,
+  AdminRoomSettings,
+  GamePhase,
+  ItemId,
+  NetLootState,
+  NetPlayerState,
+  NetProjectileEvent,
+} from './types';
+
+export interface RoomJoinedPayload {
+  playerId: string;
+  roomCode: string;
+  worldSeed: number;
+  spawn: { x: number; z: number };
+  players: NetPlayerState[];
+  loots: NetLootState[];
+  settings?: AdminRoomSettings;
+}
+
+export interface AdminSyncPayload {
+  meters?: number;
+  phase?: GamePhase;
+  hp?: number;
+  x?: number;
+  z?: number;
+  godMode?: boolean;
+  resetCooldowns?: boolean;
+}
+
+export interface NetCallbacks {
+  onJoined: (data: RoomJoinedPayload) => void;
+  onState: (players: NetPlayerState[], loots: NetLootState[], settings?: AdminRoomSettings) => void;
+  onProjectile: (proj: NetProjectileEvent) => void;
+  onDamaged: (hp: number, damage: number, byName: string) => void;
+  onBlocked: (x: number, z: number, reason?: string) => void;
+  onEliminated: (victimId: string, victimName: string, killerId: string, killerName: string, killerMeters: number) => void;
+  onRespawned: (x: number, z: number, meters: number, hp: number) => void;
+  onLootGranted: (itemId: ItemId, x: number, z: number) => void;
+  onSkillFx: (playerId: string, slot: string, x: number, z: number, tx: number, tz: number, colorHex: number) => void;
+  onAdminAnnounce: (title: string, text: string, byName: string) => void;
+  onAdminSync: (data: AdminSyncPayload) => void;
+  onRoomReset: (data: {
+    worldSeed: number;
+    loots: NetLootState[];
+    players: NetPlayerState[];
+    settings: AdminRoomSettings;
+  }) => void;
+  onFeed: (id: string, text: string, color: string) => void;
+  onError: (message: string) => void;
+  onConnectionChange: (connected: boolean, connecting: boolean) => void;
+}
+
+export class MultiplayerClient {
+  private ws: WebSocket | null = null;
+  private callbacks: NetCallbacks;
+  private active = false;
+  private roomCode = 'ARENA1';
+  private playerName = 'Papa-Pau';
+  private reconnectTimer: number | null = null;
+  private reconnectAttempts = 0;
+  private openedOnce = false;
+
+  constructor(callbacks: NetCallbacks) {
+    this.callbacks = callbacks;
+  }
+
+  public connect(roomCode: string, playerName: string): void {
+    this.disconnect();
+    this.active = true;
+    this.roomCode = roomCode.trim().toUpperCase() || 'ARENA1';
+    this.playerName = playerName.trim() || 'Papa-Pau';
+    this.reconnectAttempts = 0;
+    this.openedOnce = false;
+    this.openSocket();
+  }
+
+  public disconnect(): void {
+    this.active = false;
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.ws) {
+      this.ws.onopen = null;
+      this.ws.onmessage = null;
+      this.ws.onclose = null;
+      this.ws.onerror = null;
+      try {
+        this.ws.close();
+      } catch {
+        // Ignore close errors
+      }
+      this.ws = null;
+    }
+    this.callbacks.onConnectionChange(false, false);
+  }
+
+  private openSocket(): void {
+    if (!this.active) return;
+    this.callbacks.onConnectionChange(false, true);
+
+    const configuredServer = (import.meta.env.VITE_SERVER_URL as string | undefined)
+      ?.trim()
+      .replace(/\/+$/, '');
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const url = configuredServer
+      ? `${configuredServer.replace(/^http/i, 'ws')}/ws`
+      : `${proto}//${window.location.host}/ws`;
+    const ws = new WebSocket(url);
+    this.ws = ws;
+
+    ws.onopen = () => {
+      if (!this.active || this.ws !== ws) return;
+      this.reconnectAttempts = 0;
+      this.openedOnce = true;
+      this.callbacks.onConnectionChange(true, false);
+      this.send({
+        type: 'room:join',
+        roomCode: this.roomCode,
+        name: this.playerName,
+      });
+    };
+
+    ws.onmessage = (ev) => {
+      if (!this.active || this.ws !== ws) return;
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(String(ev.data));
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg.type !== 'string') return;
+
+      switch (msg.type) {
+        case 'room:joined':
+          this.callbacks.onJoined(msg as unknown as RoomJoinedPayload);
+          break;
+        case 'room:state':
+          this.callbacks.onState(
+            (msg.players as NetPlayerState[]) || [],
+            (msg.loots as NetLootState[]) || [],
+            msg.settings as AdminRoomSettings | undefined,
+          );
+          break;
+        case 'net:projectile':
+          this.callbacks.onProjectile(msg as unknown as NetProjectileEvent);
+          break;
+        case 'net:damaged':
+          this.callbacks.onDamaged(
+            Number(msg.hp),
+            Number(msg.damage),
+            String(msg.byName || 'Rival'),
+          );
+          break;
+        case 'net:blocked':
+          this.callbacks.onBlocked(
+            Number(msg.x),
+            Number(msg.z),
+            typeof msg.reason === 'string' ? msg.reason : undefined,
+          );
+          break;
+        case 'net:eliminated':
+          this.callbacks.onEliminated(
+            String(msg.victimId),
+            String(msg.victimName),
+            String(msg.killerId),
+            String(msg.killerName),
+            Number(msg.killerMeters || 1),
+          );
+          break;
+        case 'net:respawned':
+          this.callbacks.onRespawned(
+            Number(msg.x),
+            Number(msg.z),
+            Number(msg.meters),
+            Number(msg.hp),
+          );
+          break;
+        case 'loot:granted':
+          this.callbacks.onLootGranted(
+            msg.itemId as ItemId,
+            Number(msg.x),
+            Number(msg.z),
+          );
+          break;
+        case 'net:skill':
+          this.callbacks.onSkillFx(
+            String(msg.playerId),
+            String(msg.slot),
+            Number(msg.x),
+            Number(msg.z),
+            Number(msg.tx),
+            Number(msg.tz),
+            Number(msg.colorHex),
+          );
+          break;
+        case 'net:admin_announce':
+          this.callbacks.onAdminAnnounce(
+            String(msg.title || 'ADMIN'),
+            String(msg.text || ''),
+            String(msg.byName || 'Admin'),
+          );
+          break;
+        case 'net:admin_sync':
+          this.callbacks.onAdminSync(msg as unknown as AdminSyncPayload);
+          break;
+        case 'net:room_reset':
+          this.callbacks.onRoomReset({
+            worldSeed: Number(msg.worldSeed),
+            loots: (msg.loots as NetLootState[]) || [],
+            players: (msg.players as NetPlayerState[]) || [],
+            settings: (msg.settings as AdminRoomSettings) || { pvpEnabled: true, damageMult: 1 },
+          });
+          break;
+        case 'room:feed':
+          this.callbacks.onFeed(
+            String(msg.id),
+            String(msg.text),
+            String(msg.color || '#e4e4e7'),
+          );
+          break;
+        case 'room:error':
+          this.callbacks.onError(String(msg.error || 'Erro na sala multiplayer.'));
+          break;
+      }
+    };
+
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      this.callbacks.onConnectionChange(false, false);
+      if (this.active && !this.openedOnce && this.reconnectAttempts >= 2) {
+        this.active = false;
+        this.callbacks.onError(
+          'Servidor multiplayer indisponível neste host. Use o Modo Solo ou configure um servidor Node em VITE_SERVER_URL.',
+        );
+        return;
+      }
+      if (this.active && this.reconnectAttempts < 6) {
+        const delay = Math.min(4000, 600 * Math.pow(1.6, this.reconnectAttempts));
+        this.reconnectAttempts++;
+        this.reconnectTimer = window.setTimeout(() => this.openSocket(), delay);
+      }
+    };
+
+    ws.onerror = () => {
+      // Handled via onclose reconnect
+    };
+  }
+
+  private send(payload: unknown): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(payload));
+    }
+  }
+
+  public sendPlayerState(state: {
+    x: number;
+    z: number;
+    facingAngle: number;
+    aimAngle: number;
+    meters: number;
+    phase: GamePhase;
+    eaten: number;
+    weaponIndex: number;
+    walkSpeed: number;
+    biteTimer: number;
+    furyActive: boolean;
+    shieldActive: boolean;
+  }): void {
+    this.send({ type: 'player:state', ...state });
+  }
+
+  public sendShoot(proj: {
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    damage: number;
+    colorHex: number;
+    explosive: boolean;
+    radius: number;
+    life: number;
+  }): void {
+    this.send({ type: 'combat:shoot', ...proj });
+  }
+
+  public sendHit(targetId: string, damage: number, kind: 'chomp' | 'weapon'): void {
+    this.send({ type: 'combat:hit', targetId, damage, kind });
+  }
+
+  public sendHealItem(amount: number): void {
+    this.send({ type: 'player:heal_item', amount });
+  }
+
+  public sendSkill(slot: string, tx?: number, tz?: number): void {
+    this.send({ type: 'player:skill', slot, tx, tz });
+  }
+
+  public sendClaimLoot(lootId: string): void {
+    this.send({ type: 'loot:claim', lootId });
+  }
+
+  public sendAdminAction(adminKey: string, payload: AdminMpAction): void {
+    this.send({ type: 'admin:action', adminKey, ...payload });
+  }
+}
