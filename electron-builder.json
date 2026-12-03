@@ -2,26 +2,20 @@
   "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
   "appId": "com.papapau3d.desktop",
   "productName": "Papa-Pau 3D",
+  "compression": "maximum",
   "directories": {
     "output": "release"
   },
   "files": [
     "dist/**/*",
-    "dist-electron/**/*",
     "electron/**/*",
-    "package.json"
+    "package.json",
+    "!node_modules/**"
   ],
   "asar": true,
-  "asarUnpack": [
-    "dist/**/*"
-  ],
   "publish": null,
   "win": {
     "target": [
-      {
-        "target": "nsis",
-        "arch": ["x64"]
-      },
       {
         "target": "portable",
         "arch": ["x64"]
@@ -29,13 +23,7 @@
     ],
     "icon": "public/pwa-512x512.png"
   },
-  "nsis": {
-    "oneClick": false,
-    "allowToChangeInstallationDirectory": true,
-    "createDesktopShortcut": true,
-    "createStartMenuShortcut": true
-  },
   "portable": {
-    "artifactName": "Papa-Pau-3D-Portable-${version}.exe"
+    "artifactName": "Papa-Pau-3D-PC.exe"
   }
 }

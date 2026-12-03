@@ -8,23 +8,31 @@ import {
   ChevronRight,
   Crown,
   Flame,
+  Gauge,
   Globe,
   Lock,
   Megaphone,
+  Music,
   Palette,
   Plus,
   Radio,
   RefreshCw,
   Search,
   Send,
+  Settings,
   Shield,
+  Smartphone,
   Sparkles,
+  Sun,
   Trophy,
   UserPlus,
   Users,
+  Volume2,
+  VolumeX,
   X,
   Zap,
 } from 'lucide-react';
+import { GraphicsSettings, isMobileHardware } from '../game/settings';
 import {
   ADMIN_MP_OPTIONS,
   ADMIN_SOLO_OPTIONS,
@@ -2788,5 +2796,210 @@ export const AdminAbuseModal: React.FC<AdminAbuseModalProps> = ({
     </div>
   );
 };
+
+interface SettingsModalProps {
+  settings: GraphicsSettings;
+  muted: boolean;
+  musicOn: boolean;
+  onUpdateSettings: (next: GraphicsSettings) => void;
+  onToggleMute: () => void;
+  onToggleMusic: () => void;
+  onClose: () => void;
+}
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  settings,
+  muted,
+  musicOn,
+  onUpdateSettings,
+  onToggleMute,
+  onToggleMusic,
+  onClose,
+}) => {
+  const isMobile = isMobileHardware();
+
+  const handleTogglePotato = () => {
+    const nextPotato = !settings.potatoMode;
+    onUpdateSettings({
+      potatoMode: nextPotato,
+      cap30Fps: nextPotato ? true : false,
+      shadows: nextPotato ? false : true,
+    });
+  };
+
+  return (
+    <div className="fixed inset-0 bg-zinc-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-40">
+      <div className="max-w-md w-full max-h-[90vh] overflow-y-auto theme-surface backdrop-blur-md border-2 border-emerald-400/80 rounded-3xl p-4 sm:p-6 text-white shadow-2xl">
+        <div className="flex justify-between items-center mb-4">
+          <div className="flex items-center gap-2.5">
+            <Settings className="w-6 h-6 text-emerald-300 theme-secondary-text" />
+            <div>
+              <h2 className="font-game text-xl sm:text-2xl text-emerald-300 theme-secondary-text leading-none">
+                Configurações
+              </h2>
+              <p className="text-[11px] text-zinc-400 mt-0.5">
+                Desempenho e Áudio neste dispositivo
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-zinc-400 hover:text-white p-1 cursor-pointer"
+            aria-label="Fechar configurações"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="space-y-3">
+          {/* Modo Batata (Celular Fraco) */}
+          <div
+            className={`rounded-2xl border-2 p-3.5 transition ${
+              settings.potatoMode
+                ? 'bg-emerald-950/55 border-emerald-400 shadow-[0_0_16px_rgba(52,211,153,0.22)]'
+                : 'theme-card border-zinc-700'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <Smartphone className="w-4 h-4 text-emerald-300 shrink-0" />
+                  <span className="font-game text-base text-white">
+                    Modo Batata (Celular Fraco)
+                  </span>
+                </div>
+                {isMobile && (
+                  <span className="inline-block mt-1 bg-amber-400/15 border border-amber-400/50 text-amber-200 text-[10px] font-bold px-2 py-0.5 rounded-md">
+                    Recomendado para celular
+                  </span>
+                )}
+                <p className="text-[11px] text-zinc-300 mt-1.5 leading-relaxed">
+                  Reduz resolução 3D, desativa sombras, reflexos, estrelas, vaga-lumes e diminui
+                  partículas e entidades para rodar liso em aparelhos mais fracos.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleTogglePotato}
+                className={`shrink-0 px-3 py-1.5 rounded-xl font-game text-xs font-bold border transition cursor-pointer active:scale-95 ${
+                  settings.potatoMode
+                    ? 'bg-emerald-400 border-emerald-300 text-zinc-950'
+                    : 'bg-zinc-800 border-zinc-600 text-zinc-200 hover:bg-zinc-700'
+                }`}
+              >
+                {settings.potatoMode ? 'ATIVADO' : 'DESATIVADO'}
+              </button>
+            </div>
+          </div>
+
+          {/* Ajustes Gráficos Individuais */}
+          <div className="theme-card border rounded-2xl p-3 space-y-2.5">
+            <div className="text-[11px] font-game uppercase tracking-wider text-zinc-400">
+              Gráficos & FPS
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <Gauge className="w-4 h-4 text-sky-300 shrink-0" />
+                <div>
+                  <div className="text-xs font-bold text-white">Travar em 30 FPS</div>
+                  <div className="text-[10px] text-zinc-400">
+                    Economiza bateria e reduz aquecimento
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ ...settings, cap30Fps: !settings.cap30Fps })}
+                className={`shrink-0 px-3 py-1 rounded-xl font-game text-[11px] font-bold border transition cursor-pointer ${
+                  settings.cap30Fps
+                    ? 'bg-sky-400 border-sky-300 text-zinc-950'
+                    : 'bg-zinc-800 border-zinc-600 text-zinc-300 hover:bg-zinc-700'
+                }`}
+              >
+                {settings.cap30Fps ? '30 FPS' : 'LIVRE'}
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-2 border-t border-zinc-800">
+              <div className="flex items-center gap-2 min-w-0">
+                <Sun className="w-4 h-4 text-amber-300 shrink-0" />
+                <div>
+                  <div className="text-xs font-bold text-white">Sombras 3D</div>
+                  <div className="text-[10px] text-zinc-400">
+                    {settings.potatoMode
+                      ? 'Desativado automaticamente no Modo Batata'
+                      : 'Desligar melhora bastante o FPS'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={settings.potatoMode}
+                onClick={() => onUpdateSettings({ ...settings, shadows: !settings.shadows })}
+                className={`shrink-0 px-3 py-1 rounded-xl font-game text-[11px] font-bold border transition ${
+                  settings.potatoMode
+                    ? 'bg-zinc-900 border-zinc-800 text-zinc-500 cursor-not-allowed'
+                    : settings.shadows
+                      ? 'bg-amber-400 border-amber-300 text-zinc-950 cursor-pointer'
+                      : 'bg-zinc-800 border-zinc-600 text-zinc-300 hover:bg-zinc-700 cursor-pointer'
+                }`}
+              >
+                {!settings.potatoMode && settings.shadows ? 'LIGADAS' : 'DESLIGADAS'}
+              </button>
+            </div>
+          </div>
+
+          {/* Áudio */}
+          <div className="theme-card border rounded-2xl p-3 space-y-2.5">
+            <div className="text-[11px] font-game uppercase tracking-wider text-zinc-400">
+              Áudio
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={onToggleMute}
+                className={`border rounded-xl py-2 px-3 text-xs font-game flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                  !muted
+                    ? 'bg-emerald-950/60 border-emerald-400/60 text-emerald-200'
+                    : 'bg-zinc-900 border-zinc-700 text-red-300'
+                }`}
+              >
+                {muted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4" />}
+                <span>{muted ? 'Som Mutado' : 'Som Ligado'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onToggleMusic}
+                className={`border rounded-xl py-2 px-3 text-xs font-game flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                  musicOn
+                    ? 'bg-emerald-950/60 border-emerald-400/60 text-emerald-200'
+                    : 'bg-zinc-900 border-zinc-700 text-zinc-400'
+                }`}
+              >
+                <Music className="w-4 h-4" />
+                <span>{musicOn ? 'Música On' : 'Música Off'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <p className="text-[10px] text-zinc-400 text-center mt-3">
+          Salvo localmente apenas neste dispositivo.
+        </p>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="btn-arcade w-full mt-3 py-2.5 rounded-xl font-game text-sm font-bold cursor-pointer"
+        >
+          Pronto
+        </button>
+      </div>
+    </div>
+  );
+};
+
 
 

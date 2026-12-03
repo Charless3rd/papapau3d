@@ -11,6 +11,9 @@ on:
     branches:
       - main
 
+permissions:
+  contents: write
+
 jobs:
   build-android-apk:
     name: Build Android APK
@@ -45,12 +48,14 @@ jobs:
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../Papa-Pau-3D.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: papa-pau-3d-android-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: Papa-Pau-3D.apk
+          compression-level: 0
 
   build-windows-exe:
     name: Build Windows EXE
@@ -67,16 +72,33 @@ jobs:
           npm install
           npm install --no-save electron electron-builder
 
-      - name: Build Windows EXE (Installer + Portable)
+      - name: Build Windows EXE (Portable Leve)
         env:
           VITE_SERVER_URL: ${{ github.event.inputs.server_url || 'https://papapau3d.onrender.com' }}
         run: |
           npm run build
-          npm run build:server
           npx electron-builder --config electron-builder.json --win --publish never
 
-      - name: Upload EXE artifacts
+      - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
         with:
           name: papa-pau-3d-windows-exe
-          path: release/*.exe
+          path: release/Papa-Pau-3D-PC.exe
+          compression-level: 0
+
+  publish-release:
+    name: Publish Direct Download Release
+    needs: [build-android-apk, build-windows-exe]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Publish to GitHub Releases (latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "Papa-Pau 3D (Última Versão)" --notes "Download direto e rápido sem precisar extrair ZIP."
+          gh release upload latest release-files/Papa-Pau-3D.apk release-files/Papa-Pau-3D-PC.exe --clobber

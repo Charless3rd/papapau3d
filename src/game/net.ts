@@ -1,4 +1,4 @@
-import { getServerBase, isNativeCapacitorApp } from './serverConfig';
+import { getServerBase } from './serverConfig';
 import type {
   ActiveGlobalThemeState,
   ActiveRoomEvent,
@@ -157,15 +157,6 @@ export class MultiplayerClient {
     if (!this.active) return;
 
     const configuredServer = getServerBase();
-    if (!configuredServer && isNativeCapacitorApp()) {
-      this.active = false;
-      this.callbacks.onConnectionChange(false, false);
-      this.callbacks.onError(
-        'Configure o endereço do servidor online (ou faça build com VITE_SERVER_URL) para jogar Multiplayer no APK.',
-      );
-      return;
-    }
-
     this.callbacks.onConnectionChange(false, true);
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = configuredServer

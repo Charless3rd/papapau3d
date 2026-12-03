@@ -23,6 +23,7 @@ import {
   Radio,
   Rocket,
   Send,
+  Settings,
   Shield,
   Skull,
   Sparkles,
@@ -49,6 +50,7 @@ interface GameHUDProps {
   hud: HudSnapshot;
   muted: boolean;
   musicOn: boolean;
+  potatoMode?: boolean;
   weaponWheelOpen: boolean;
   onToggleWeaponWheel: () => void;
   onCloseWeaponWheel: () => void;
@@ -59,6 +61,7 @@ interface GameHUDProps {
   onSelectWeapon: (index: number) => void;
   onOpenInventory: () => void;
   onOpenSkins: () => void;
+  onOpenSettings: () => void;
   onOpenAdmin: () => void;
   onOpenOwner: () => void;
   onOpenAdminAbuse?: () => void;
@@ -123,6 +126,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   hud,
   muted,
   musicOn,
+  potatoMode = false,
   weaponWheelOpen,
   onToggleWeaponWheel,
   onCloseWeaponWheel,
@@ -133,6 +137,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onSelectWeapon,
   onOpenInventory,
   onOpenSkins,
+  onOpenSettings,
   onOpenAdmin,
   onOpenOwner,
   onOpenAdminAbuse,
@@ -660,6 +665,27 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     </button>
                     <button
                       onClick={() => {
+                        onOpenSettings();
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`w-full bg-zinc-900 hover:bg-zinc-800 border rounded-xl px-2.5 py-1.5 font-game text-xs flex items-center justify-between gap-2 ${
+                        potatoMode
+                          ? 'border-emerald-400 text-emerald-200'
+                          : 'border-zinc-600 text-zinc-200'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Settings className="w-4 h-4 text-emerald-300" />
+                        <span>Configurações</span>
+                      </span>
+                      {potatoMode && (
+                        <span className="bg-emerald-500 text-zinc-950 text-[9px] font-bold px-1.5 py-0.5 rounded">
+                          BATATA
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      onClick={() => {
                         onOpenAdmin();
                         setMobileMenuOpen(false);
                       }}
@@ -813,6 +839,21 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     <span>{isMp ? 'Sair' : 'Menu'}</span>
                   </button>
                 )}
+
+                <button
+                  onClick={onOpenSettings}
+                  className={`theme-surface hover:brightness-110 border rounded-xl p-2 transition active:scale-95 cursor-pointer flex items-center gap-1 ${
+                    potatoMode ? 'border-emerald-400 text-emerald-300' : 'text-zinc-200'
+                  }`}
+                  title="Configurações & Modo Batata"
+                >
+                  <Settings className="w-4 h-4" />
+                  {potatoMode && (
+                    <span className="text-[10px] font-game font-bold text-emerald-300">
+                      BATATA
+                    </span>
+                  )}
+                </button>
 
                 <button
                   onClick={onToggleMusic}

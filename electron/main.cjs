@@ -1,75 +1,72 @@
 const { app, BrowserWindow, shell } = require('electron');
+const fs = require('fs');
 const http = require('http');
-const net = require('net');
 const path = require('path');
-const { pathToFileURL } = require('url');
 
 let mainWindow = null;
+let staticServer = null;
 
-function findAvailablePort(preferredPort) {
-  return new Promise((resolve, reject) => {
-    const tester = net.createServer();
-    tester.once('error', () => {
-      const fallback = net.createServer();
-      fallback.once('error', reject);
-      fallback.listen(0, '127.0.0.1', () => {
-        const addr = fallback.address();
-        const port = typeof addr === 'object' && addr ? addr.port : 3000;
-        fallback.close(() => resolve(port));
-      });
-    });
-    tester.listen(preferredPort, '127.0.0.1', () => {
-      tester.close(() => resolve(preferredPort));
-    });
-  });
-}
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.webp': 'image/webp',
+  '.wasm': 'application/wasm',
+  '.txt': 'text/plain; charset=utf-8',
+};
 
-function waitForHealth(url, timeoutMs = 15000) {
-  const startedAt = Date.now();
-  return new Promise((resolve, reject) => {
-    const check = () => {
-      const req = http.get(url, (res) => {
-        res.resume();
-        if (res.statusCode && res.statusCode < 500) {
-          resolve();
-          return;
-        }
-        retry();
-      });
-      req.on('error', retry);
-      req.setTimeout(1000, () => {
-        req.destroy();
-        retry();
-      });
-    };
-
-    const retry = () => {
-      if (Date.now() - startedAt > timeoutMs) {
-        reject(new Error('Tempo esgotado iniciando servidor local do jogo.'));
-        return;
-      }
-      setTimeout(check, 150);
-    };
-
-    check();
-  });
-}
-
-async function startEmbeddedServer() {
+function startStaticServer() {
   const appRoot = app.getAppPath();
   const distDir = path.join(appRoot, 'dist');
-  const serverEntry = path.join(appRoot, 'dist-electron', 'server.mjs');
-  const port = await findAvailablePort(3000);
+  const indexPath = path.join(distDir, 'index.html');
 
-  process.env.NODE_ENV = 'production';
-  process.env.HOST = '127.0.0.1';
-  process.env.PORT = String(port);
-  process.env.DATA_DIR = path.join(app.getPath('userData'), 'data');
-  process.env.DIST_DIR = distDir;
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const rawUrl = (req.url || '/').split('?')[0];
+      let relPath = decodeURIComponent(rawUrl);
+      if (relPath === '/' || !relPath) {
+        relPath = '/index.html';
+      }
 
-  await import(pathToFileURL(serverEntry).href);
-  await waitForHealth(`http://127.0.0.1:${port}/api/health`);
-  return `http://127.0.0.1:${port}`;
+      const candidate = path.normalize(path.join(distDir, relPath));
+      const targetPath =
+        candidate.startsWith(distDir) &&
+        fs.existsSync(candidate) &&
+        fs.statSync(candidate).isFile()
+          ? candidate
+          : indexPath;
+
+      fs.readFile(targetPath, (err, content) => {
+        if (err) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Arquivo não encontrado');
+          return;
+        }
+        const ext = path.extname(targetPath).toLowerCase();
+        res.writeHead(200, {
+          'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+          'Cache-Control': 'no-cache',
+        });
+        res.end(content);
+      });
+    });
+
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      staticServer = server;
+      const addr = server.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 3000;
+      resolve(`http://127.0.0.1:${port}`);
+    });
+  });
 }
 
 function createWindow(startUrl) {
@@ -124,11 +121,15 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(async () => {
-    const startUrl = await startEmbeddedServer();
+    const startUrl = await startStaticServer();
     createWindow(startUrl);
   });
 
   app.on('window-all-closed', () => {
+    if (staticServer) {
+      staticServer.close();
+      staticServer = null;
+    }
     app.quit();
   });
 }

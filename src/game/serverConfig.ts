@@ -1,5 +1,3 @@
-const SERVER_OVERRIDE_KEY = 'papapau3d_server_url_v1';
-
 export const DEFAULT_NATIVE_SERVER_URL = 'https://papapau3d.onrender.com';
 
 const ENV_SERVER_URL =
@@ -27,31 +25,7 @@ export function isDesktopElectronApp(): boolean {
   return Boolean(win.papaPauDesktop?.isDesktop) || /electron/i.test(navigator.userAgent);
 }
 
-export function getSavedServerOverride(): string {
-  try {
-    return (localStorage.getItem(SERVER_OVERRIDE_KEY) || '').trim().replace(/\/+$/, '');
-  } catch {
-    return '';
-  }
-}
-
-export function setSavedServerOverride(url: string): string {
-  const normalized = url.trim().replace(/\/+$/, '');
-  try {
-    if (normalized) {
-      localStorage.setItem(SERVER_OVERRIDE_KEY, normalized);
-    } else {
-      localStorage.removeItem(SERVER_OVERRIDE_KEY);
-    }
-  } catch {
-    // Ignore storage error
-  }
-  return normalized;
-}
-
 export function getServerBase(): string {
-  const override = getSavedServerOverride();
-  if (override) return override;
   if (ENV_SERVER_URL) return ENV_SERVER_URL;
   if (isNativeCapacitorApp() || isDesktopElectronApp()) {
     return DEFAULT_NATIVE_SERVER_URL;
@@ -62,6 +36,5 @@ export function getServerBase(): string {
 export function hasRemoteServerConfigured(): boolean {
   if (getServerBase()) return true;
   if (typeof window === 'undefined') return false;
-  // On standard web or Electron local Express server, relative /api & /ws hit the host server
   return !isNativeCapacitorApp();
 }

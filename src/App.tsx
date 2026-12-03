@@ -9,6 +9,7 @@ import {
   Megaphone,
   Palette,
   RefreshCw,
+  Settings,
   Sparkles,
   Trophy,
   UserCheck,
@@ -17,15 +18,15 @@ import {
 } from 'lucide-react';
 import { PapaPau3DEngine } from './game/engine';
 import {
-  DEFAULT_NATIVE_SERVER_URL,
-  getSavedServerOverride,
   getServerBase,
   hasRemoteServerConfigured,
-  isDesktopElectronApp,
-  isNativeCapacitorApp,
-  setSavedServerOverride,
 } from './game/serverConfig';
 import { getAuthHeaders, getStoredSessionToken, setStoredSessionToken } from './game/sessionToken';
+import {
+  GraphicsSettings,
+  loadGraphicsSettings,
+  saveGraphicsSettings,
+} from './game/settings';
 import {
   ActiveGlobalThemeState,
   AuthUser,
@@ -55,6 +56,7 @@ import {
   OwnerModal,
   PublicRoomsModal,
   RankingModal,
+  SettingsModal,
   SkinsModal,
 } from './components/Modals';
 
@@ -180,6 +182,10 @@ export default function App() {
   const [showRanking, setShowRanking] = useState(false);
   const [showPublicRooms, setShowPublicRooms] = useState(false);
   const [showChangelog, setShowChangelog] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [graphicsSettings, setGraphicsSettings] = useState<GraphicsSettings>(() =>
+    loadGraphicsSettings(),
+  );
   const [weaponWheelOpen, setWeaponWheelOpen] = useState(false);
 
   const [selectedSkin, setSelectedSkin] = useState<SkinId>(() => {
@@ -194,10 +200,7 @@ export default function App() {
 
   const [authChecked, setAuthChecked] = useState(false);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
-  const [serverBase, setServerBase] = useState(() => getServerBase());
-  const [apkServerInput, setApkServerInput] = useState(
-    () => getSavedServerOverride() || DEFAULT_NATIVE_SERVER_URL,
-  );
+  const [serverBase] = useState(() => getServerBase());
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [authNick, setAuthNick] = useState('');
   const [authPassword, setAuthPassword] = useState('');
@@ -425,6 +428,12 @@ export default function App() {
     }
   }, []);
 
+  const handleUpdateGraphicsSettings = useCallback((next: GraphicsSettings) => {
+    setGraphicsSettings(next);
+    saveGraphicsSettings(next);
+    engineRef.current?.applyGraphicsSettings(next);
+  }, []);
+
   useEffect(() => {
     engineRef.current?.setAdminUnlocked(Boolean(authUser?.isAdmin));
     engineRef.current?.setOwnerUnlocked(Boolean(authUser?.isOwner));
@@ -605,17 +614,6 @@ export default function App() {
     }
   };
 
-  const handleSaveApkServer = () => {
-    const cleaned = apkServerInput.trim().replace(/\/+$/, '');
-    setSavedServerOverride(cleaned === DEFAULT_NATIVE_SERVER_URL ? '' : cleaned);
-    setServerBase(getServerBase());
-    setAuthError(null);
-    void refreshAuth();
-    void fetchRanking();
-    void fetchRooms();
-    void fetchGlobalTheme();
-  };
-
   const handleLogout = async () => {
     if (hasRemoteServerConfigured()) {
       try {
@@ -710,6 +708,7 @@ export default function App() {
     setShowRanking(false);
     setShowPublicRooms(false);
     setShowChangelog(false);
+    setShowSettings(false);
     engineRef.current?.startNewGame();
   }, [authUser]);
 
@@ -724,6 +723,7 @@ export default function App() {
       setShowRanking(false);
       setShowPublicRooms(false);
       setShowChangelog(false);
+      setShowSettings(false);
       const code = (forcedCode ?? roomCode).trim().toUpperCase() || 'ARENA1';
       const vis = forcedVisibility ?? roomVisibility;
       const tier = forcedTier ?? roomTier;
@@ -749,7 +749,8 @@ export default function App() {
         !showOwner &&
         !showAdminAbuse &&
         !showPublicRooms &&
-        !showChangelog
+        !showChangelog &&
+        !showSettings
       ) {
         e.preventDefault();
         handleStart();
@@ -768,6 +769,7 @@ export default function App() {
         setShowRanking(false);
         setShowPublicRooms(false);
         setShowChangelog(false);
+        setShowSettings(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -782,6 +784,7 @@ export default function App() {
     showAdminAbuse,
     showPublicRooms,
     showChangelog,
+    showSettings,
     handleStart,
   ]);
 
@@ -952,6 +955,7 @@ export default function App() {
           hud={hud}
           muted={muted}
           musicOn={musicOn}
+          potatoMode={graphicsSettings.potatoMode}
           weaponWheelOpen={weaponWheelOpen}
           onToggleWeaponWheel={() => {
             if (!hud.weaponsUnlocked) return;
@@ -981,6 +985,7 @@ export default function App() {
           onSelectWeapon={(idx) => engineRef.current?.selectWeapon(idx)}
           onOpenInventory={() => setShowInventory(true)}
           onOpenSkins={() => setShowSkins(true)}
+          onOpenSettings={() => setShowSettings(true)}
           onOpenAdmin={() => setShowAdmin(true)}
           onOpenOwner={() => setShowOwner(true)}
           onOpenAdminAbuse={
@@ -1057,6 +1062,25 @@ export default function App() {
                   <span>Deslogar</span>
                 </button>
               )}
+              <button
+                onClick={() => setShowSettings(true)}
+                className={`theme-surface hover:brightness-110 border rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 font-game text-xs sm:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer ${
+                  graphicsSettings.potatoMode
+                    ? 'border-emerald-400 text-emerald-300'
+                    : 'text-zinc-100'
+                }`}
+                style={
+                  !graphicsSettings.potatoMode
+                    ? activeThemeDef
+                      ? { borderColor: activeThemeDef.ui.borderHex }
+                      : { borderColor: 'rgba(255, 255, 255, 0.28)' }
+                    : undefined
+                }
+                title="Configurações & Modo Batata (Celular Fraco)"
+              >
+                <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <span>{graphicsSettings.potatoMode ? 'Batata ON' : 'Config'}</span>
+              </button>
               <button
                 onClick={() => setShowChangelog(true)}
                 className="theme-surface hover:brightness-110 border rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 font-game text-xs sm:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer text-zinc-100"
@@ -1227,30 +1251,6 @@ export default function App() {
                         : 'Entrar'}
                   </span>
                 </button>
-
-                {(isNativeCapacitorApp() || isDesktopElectronApp()) && (
-                  <div className="pt-1 border-t border-zinc-800 space-y-1">
-                    <label className="block text-[10px] text-zinc-400">
-                      Servidor Online (Render padrão: papapau3d.onrender.com)
-                    </label>
-                    <div className="flex gap-1.5">
-                      <input
-                        type="url"
-                        value={apkServerInput}
-                        onChange={(e) => setApkServerInput(e.target.value)}
-                        placeholder={DEFAULT_NATIVE_SERVER_URL}
-                        className="flex-1 bg-zinc-950 border border-zinc-700 focus:border-emerald-400 rounded-lg px-2 py-1 text-xs text-white outline-none min-w-0"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleSaveApkServer}
-                        className="bg-emerald-500/20 border border-emerald-400/60 text-emerald-200 rounded-lg px-2.5 py-1 text-[11px] font-game cursor-pointer shrink-0"
-                      >
-                        Salvar
-                      </button>
-                    </div>
-                  </div>
-                )}
 
                 <p className="text-[10px] sm:text-[11px] text-zinc-400 text-center leading-tight">
                   Sessão salva neste dispositivo. Admins liberam o painel automaticamente.
@@ -1662,6 +1662,27 @@ export default function App() {
         <ChangelogModal
           activeThemeDef={activeThemeDef}
           onClose={() => setShowChangelog(false)}
+        />
+      )}
+      {showSettings && (
+        <SettingsModal
+          settings={graphicsSettings}
+          muted={muted}
+          musicOn={musicOn}
+          onUpdateSettings={handleUpdateGraphicsSettings}
+          onToggleMute={() => {
+            const eng = engineRef.current;
+            if (!eng) return;
+            eng.sound.init();
+            setMuted(eng.sound.toggleMute());
+          }}
+          onToggleMusic={() => {
+            const eng = engineRef.current;
+            if (!eng) return;
+            eng.sound.init();
+            setMusicOn(eng.sound.toggleMusic());
+          }}
+          onClose={() => setShowSettings(false)}
         />
       )}
     </div>

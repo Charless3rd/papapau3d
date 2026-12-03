@@ -85,6 +85,7 @@ import {
   getEnemyEventStyle,
 } from './enemyEventStyles';
 import { AdminSyncPayload, MultiplayerClient } from './net';
+import { GraphicsSettings, isMobileHardware, loadGraphicsSettings } from './settings';
 import {
   AbuseEventTheme,
   AbuseParticleMode,
@@ -367,6 +368,14 @@ export class PapaPau3DEngine {
   public sound: SoundEngine;
 
   private isSoftwareGl = false;
+  private isTouchDevice = false;
+  private potatoMode = false;
+  private cap30Fps = false;
+  private shadowsEnabled = true;
+  private lastRenderTime = 0;
+  private hadLabelsLastFrame = false;
+  private labelEmitTimer = 0;
+  private particleMaterials = new Map<number, THREE.MeshBasicMaterial>();
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
@@ -650,14 +659,16 @@ export class PapaPau3DEngine {
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
 
+    this.isTouchDevice = isMobileHardware();
+
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && !this.isTouchDevice,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.updateRendererPixelRatio();
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -681,7 +692,9 @@ export class PapaPau3DEngine {
     pmrem.dispose();
 
     // Procedural Textures
-    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const maxAniso = this.isTouchDevice
+      ? Math.min(2, this.renderer.capabilities.getMaxAnisotropy())
+      : this.renderer.capabilities.getMaxAnisotropy();
     this.shadowTex = createContactShadowTexture();
     this.surfaceBumpTex = createSurfaceBumpTexture(maxAniso);
     this.forestFloorTex = createForestFloorTexture(maxAniso);
@@ -713,8 +726,8 @@ export class PapaPau3DEngine {
     this.keyLight = new THREE.DirectionalLight(0xc7d2fe, 1.8);
     this.keyLight.position.set(45, 78, 35);
     this.keyLight.castShadow = !this.isSoftwareGl;
-    this.keyLight.shadow.mapSize.width = 2048;
-    this.keyLight.shadow.mapSize.height = 2048;
+    this.keyLight.shadow.mapSize.width = this.isTouchDevice ? 1024 : 2048;
+    this.keyLight.shadow.mapSize.height = this.isTouchDevice ? 1024 : 2048;
     const d = 125;
     this.keyLight.shadow.camera.left = -d;
     this.keyLight.shadow.camera.right = d;
@@ -1463,6 +1476,9 @@ export class PapaPau3DEngine {
       },
     });
 
+    // Apply saved device graphics preferences (Modo Batata / 30 FPS / Sombras)
+    this.applyGraphicsSettings(loadGraphicsSettings());
+
     // Build initial menu scene
     this.buildWorldMap(1);
     this.spawnInitialActors();
@@ -1476,12 +1492,66 @@ export class PapaPau3DEngine {
     this.scheduleNextFrame();
   }
 
+  private updateRendererPixelRatio(): void {
+    if (this.isSoftwareGl) {
+      this.renderer.setPixelRatio(1);
+      return;
+    }
+    if (this.potatoMode) {
+      this.renderer.setPixelRatio(0.75);
+    } else if (this.isTouchDevice) {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    } else {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    }
+  }
+
+  public applyGraphicsSettings(settings: GraphicsSettings): void {
+    const prevPotato = this.potatoMode;
+    this.potatoMode = Boolean(settings.potatoMode);
+    this.cap30Fps = Boolean(settings.cap30Fps);
+    this.shadowsEnabled = Boolean(settings.shadows);
+
+    this.updateRendererPixelRatio();
+
+    const enableShadows = !this.isSoftwareGl && !this.potatoMode && this.shadowsEnabled;
+    this.renderer.shadowMap.enabled = enableShadows;
+    this.keyLight.castShadow = enableShadows;
+    this.renderer.shadowMap.needsUpdate = true;
+
+    // Disable expensive IBL reflections & secondary lights in Modo Batata
+    this.scene.environment = this.potatoMode ? null : (this.envRT?.texture ?? null);
+    this.rimLight.visible = !this.potatoMode;
+    this.playerLight.visible = !this.potatoMode;
+    this.muzzleFlashLight.visible = !this.potatoMode;
+    if (this.potatoMode) {
+      this.muzzleFlashLight.intensity = 0;
+      this.starfieldPoints.visible = false;
+      this.fireflyPoints.visible = false;
+    } else {
+      this.starfieldPoints.visible = this.phase !== 4;
+    }
+
+    this.camera.far = this.potatoMode ? 420 : 1200;
+    this.camera.updateProjectionMatrix();
+
+    if (prevPotato !== this.potatoMode && this.potatoMode) {
+      while (this.particles.length > 45) {
+        const removed = this.particles.shift();
+        if (removed) this.fxGroup.remove(removed.mesh);
+      }
+      if (this.floatingTexts.length > 10) {
+        this.floatingTexts.splice(0, this.floatingTexts.length - 10);
+      }
+    }
+  }
+
   private buildNaturalPerimeter(): void {
     const rockMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.92 });
     const rockGeo = new THREE.DodecahedronGeometry(9.5, 1);
 
     // Dense three-ring outer forest & rocky outcrops framing the expanded playable map
-    const treeCount = 340;
+    const treeCount = this.isTouchDevice ? 180 : 340;
     const dummy = new THREE.Object3D();
     const trunkGeo = new THREE.CylinderGeometry(0.95, 1.55, 11, 7);
     const crownGeo = new THREE.ConeGeometry(7.8, 22, 8);
@@ -3327,12 +3397,25 @@ export class PapaPau3DEngine {
     this.particles = [];
     this.floatingTexts = [];
 
-    const spongeCount = isMultiplayer ? 60 : 105;
-    const hunterCount = isMultiplayer ? 12 : 20;
+    const spongeCount = isMultiplayer
+      ? this.potatoMode
+        ? 32
+        : 60
+      : this.potatoMode
+        ? 52
+        : 105;
+    const hunterCount = isMultiplayer
+      ? this.potatoMode
+        ? 7
+        : 12
+      : this.potatoMode
+        ? 11
+        : 20;
     for (let i = 0; i < spongeCount; i++) this.spawnSponge();
     for (let i = 0; i < hunterCount; i++) this.spawnHunter(false);
     if (!isMultiplayer) {
-      for (let i = 0; i < 14; i++) this.spawnLootDrop();
+      const lootCount = this.potatoMode ? 8 : 14;
+      for (let i = 0; i < lootCount; i++) this.spawnLootDrop();
     }
   }
 
@@ -8739,8 +8822,17 @@ export class PapaPau3DEngine {
   }
 
   private createParticles(x: number, y: number, z: number, colorHex: number, count: number, speed: number): void {
-    const mat = new THREE.MeshBasicMaterial({ color: colorHex });
-    for (let i = 0; i < count; i++) {
+    const finalCount = this.potatoMode ? Math.max(1, Math.round(count * 0.4)) : count;
+    const maxParticles = this.potatoMode ? 45 : 180;
+    if (this.particles.length >= maxParticles) return;
+
+    let mat = this.particleMaterials.get(colorHex);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({ color: colorHex });
+      this.particleMaterials.set(colorHex, mat);
+    }
+    const allowed = Math.min(finalCount, maxParticles - this.particles.length);
+    for (let i = 0; i < allowed; i++) {
       const ang = Math.random() * Math.PI * 2;
       const spd = (0.3 + Math.random() * 0.7) * speed;
       const mesh = new THREE.Mesh(this.particleGeo, mat);
@@ -8761,6 +8853,10 @@ export class PapaPau3DEngine {
   }
 
   private addFloatingText(x: number, y: number, z: number, text: string, color: string): void {
+    const maxTexts = this.potatoMode ? 10 : 28;
+    if (this.floatingTexts.length >= maxTexts) {
+      this.floatingTexts.shift();
+    }
     this.floatingTexts.push({
       id: this.labelIdSeq++,
       x,
@@ -8876,8 +8972,13 @@ export class PapaPau3DEngine {
   private updateSimulation(dt: number, realDt = dt): void {
     this.elapsed += realDt;
 
+    if (this.potatoMode) {
+      if (this.starfieldPoints.visible) this.starfieldPoints.visible = false;
+      if (this.fireflyPoints.visible) this.fireflyPoints.visible = false;
+    }
+
     // Animate ambient fireflies (Phase 1), rising volcanic embers (Phase 5), or cosmic dust (Phase 6+)
-    if (this.fireflyPoints.visible) {
+    if (!this.potatoMode && this.fireflyPoints.visible) {
       const posAttr = this.fireflyPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i < posAttr.count; i++) {
         const bx = this.fireflyBasePos[i * 3];
@@ -9605,11 +9706,12 @@ export class PapaPau3DEngine {
           }
         }
       }
-      const spongeCap = isSwarmMode
+      const baseSpongeCap = isSwarmMode
         ? 44
         : this.gameMode === 'multiplayer'
           ? 48
           : 105;
+      const spongeCap = this.potatoMode ? Math.round(baseSpongeCap * 0.52) : baseSpongeCap;
       if (this.sponges.length < spongeCap && Math.random() < (isSwarmMode ? 0.38 : 0.35)) {
         this.spawnSponge(isSwarmMode);
       }
@@ -9901,7 +10003,7 @@ export class PapaPau3DEngine {
 
     const modeP3Plus = this.gameMode === 'solo' && this.phase >= 3 ? PHASE_META[this.phase].objectiveMode : null;
     const isMpCap = this.gameMode === 'multiplayer';
-    const targetHunters =
+    const baseTargetHunters =
       isMpCap
         ? 8
         : this.phase === 1
@@ -9917,6 +10019,10 @@ export class PapaPau3DEngine {
                   : modeP3Plus === 'boss_rush'
                     ? 6
                     : 0;
+    const targetHunters =
+      this.potatoMode && baseTargetHunters > 0
+        ? Math.max(4, Math.round(baseTargetHunters * 0.55))
+        : baseTargetHunters;
     if (targetHunters > 0 && this.hunters.length < targetHunters && Math.random() < (armedAi ? 0.12 : 0.065)) {
       this.spawnHunter(armedAi);
     }
@@ -10013,7 +10119,7 @@ export class PapaPau3DEngine {
           this.screenShake = 1.4;
         }
       }
-      const targetVehicles =
+      const baseTargetVehicles =
         modeP3Plus === 'hunt_fleet'
           ? isMpCap ? 14 : 24
           : modeP3Plus === 'survival_waves'
@@ -10023,6 +10129,9 @@ export class PapaPau3DEngine {
               : modeP3Plus === 'devour_swarm'
                 ? isMpCap ? 4 : 6
                 : 18;
+      const targetVehicles = this.potatoMode
+        ? Math.max(3, Math.round(baseTargetVehicles * 0.55))
+        : baseTargetVehicles;
       if (this.vehicles.length < targetVehicles && Math.random() < 0.095) this.spawnCityVehicle();
     }
 
@@ -10332,6 +10441,11 @@ export class PapaPau3DEngine {
     this.stepParticles(dt);
 
     // Update Projected 3D Floating Labels & Remote Player Nametags
+    this.labelEmitTimer += dt;
+    const emitLabelsNow = !this.potatoMode || this.labelEmitTimer >= 0.066;
+    if (emitLabelsNow) {
+      this.labelEmitTimer = 0;
+    }
     const projected: FloatingLabel[] = [];
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
@@ -10343,6 +10457,7 @@ export class PapaPau3DEngine {
         this.floatingTexts.splice(i, 1);
         continue;
       }
+      if (!emitLabelsNow) continue;
       _v3A.set(ft.x, ft.y, ft.z).project(this.camera);
       if (_v3A.z < 1) {
         projected.push({
@@ -10355,9 +10470,12 @@ export class PapaPau3DEngine {
         });
       }
     }
-    this.callbacks.onLabelsUpdate(projected);
+    if (emitLabelsNow && (projected.length > 0 || this.hadLabelsLastFrame)) {
+      this.hadLabelsLastFrame = projected.length > 0;
+      this.callbacks.onLabelsUpdate(projected);
+    }
 
-    if (this.gameMode === 'multiplayer' && this.callbacks.onRemoteTagsUpdate) {
+    if (emitLabelsNow && this.gameMode === 'multiplayer' && this.callbacks.onRemoteTagsUpdate) {
       const tags: RemoteTagLabel[] = [];
       for (const rp of this.remotePlayers.values()) {
         if (!rp.state.alive) continue;
@@ -10469,7 +10587,8 @@ export class PapaPau3DEngine {
     }
 
     this.hudEmitTimer += dt;
-    if (this.hudEmitTimer >= 0.08) {
+    const hudInterval = this.potatoMode ? 0.14 : 0.08;
+    if (this.hudEmitTimer >= hudInterval) {
       this.hudEmitTimer = 0;
       this.emitHudSnapshot();
     }
@@ -10838,7 +10957,7 @@ export class PapaPau3DEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.updateRendererPixelRatio();
   };
 
   private bindEvents(): void {
@@ -10882,6 +11001,11 @@ export class PapaPau3DEngine {
   private tick = (): void => {
     if (this.disposed) return;
     const now = performance.now();
+    if (this.cap30Fps && !this.isSoftwareGl && this.lastRenderTime > 0 && now - this.lastRenderTime < 31) {
+      this.scheduleNextFrame();
+      return;
+    }
+    this.lastRenderTime = now;
     if (!this.lastTime) this.lastTime = now;
     const rawDt = (now - this.lastTime) / 1000;
     this.lastTime = now;
@@ -10938,7 +11062,7 @@ export class PapaPau3DEngine {
       themeId === 'velho_egito' ||
       themeId === 'reino_doce';
 
-    if (hasFireworks && !this.netActiveEvent) {
+    if (hasFireworks && !this.netActiveEvent && !this.potatoMode) {
       this.thematicFireworkTimer -= dt;
       if (this.thematicFireworkTimer <= 0) {
         this.thematicFireworkTimer = 1.35;
@@ -10960,7 +11084,7 @@ export class PapaPau3DEngine {
     if (this.currentParticleMode !== 'none') {
       this.eventParticleTimer -= dt;
       if (this.eventParticleTimer <= 0) {
-        this.eventParticleTimer = 0.13;
+        this.eventParticleTimer = this.potatoMode ? 0.45 : 0.13;
         const px = anchorX + (Math.random() - 0.5) * 85;
         const pz = anchorZ + (Math.random() - 0.5) * 85;
         const py = this.currentParticleMode === 'fire' ? 1.5 : 18 + Math.random() * 14;
@@ -10976,7 +11100,14 @@ export class PapaPau3DEngine {
         };
         const colors = paletteMap[this.currentParticleMode] || [0xffffff];
         const chosenColor = colors[Math.floor(Math.random() * colors.length)];
-        this.createParticles(px, py, pz, chosenColor, 2, this.currentParticleMode === 'snow' ? 5 : 11);
+        this.createParticles(
+          px,
+          py,
+          pz,
+          chosenColor,
+          this.potatoMode ? 1 : 2,
+          this.currentParticleMode === 'snow' ? 5 : 11,
+        );
       }
     }
   }
@@ -11032,6 +11163,8 @@ export class PapaPau3DEngine {
       set.emissiveMap?.dispose();
     });
     this.thematicFloorCache.clear();
+    this.particleMaterials.forEach((m) => m.dispose());
+    this.particleMaterials.clear();
     this.bulletGeo.dispose();
     this.particleGeo.dispose();
     this.rubbleGeo.dispose();
