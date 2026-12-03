@@ -10224,6 +10224,9 @@ export class PapaPau3DEngine {
       if (this.playerRig.stormHaloGroup.visible) {
         this.playerRig.stormHaloGroup.rotation.z += dt * 1.1;
       }
+      if (this.playerRig.skinControls.propSeraphRingsGroup.visible) {
+        this.playerRig.skinControls.propSeraphRingsGroup.rotation.y += dt * 0.9;
+      }
 
       if (armedNow && WEAPONS[this.player.weaponIndex]?.spinBarrels) {
         const spinGroup = this.playerRig.weaponSpinGroups.get(this.player.weaponIndex);
@@ -10299,6 +10302,9 @@ export class PapaPau3DEngine {
           : 0;
         if (rp.rig.stormHaloGroup.visible) {
           rp.rig.stormHaloGroup.rotation.z += dt * 1.1;
+        }
+        if (rp.rig.skinControls.propSeraphRingsGroup.visible) {
+          rp.rig.skinControls.propSeraphRingsGroup.rotation.y += dt * 0.9;
         }
 
         rp.rig.weaponMount.visible = true;

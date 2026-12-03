@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { GlobalThemeId } from './adminAbuseEvents';
+import type { SkinSurfaceStyle } from './skins';
 
 function finalizeTexture(
   canvas: HTMLCanvasElement,
@@ -1860,3 +1861,768 @@ export function createThematicFloorTextures(
     emissiveMap: hasEmissive ? finalizeTexture(ec, anisotropy, 28, 28) : null,
   };
 }
+
+// ============================================================
+// PROCEDURAL SKIN SURFACE TEXTURES (20 DISTINCT MATERIALS)
+// ============================================================
+
+const skinSurfaceTextureCache = new Map<string, THREE.CanvasTexture>();
+
+function makeSkinSeededRng(key: string): () => number {
+  let seed = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    seed ^= key.charCodeAt(i);
+    seed = Math.imul(seed, 16777619);
+  }
+  return () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+}
+
+function hexMix(cssA: string, cssB: string, t: number): string {
+  const ca = new THREE.Color(cssA);
+  const cb = new THREE.Color(cssB);
+  ca.lerp(cb, t);
+  return `#${ca.getHexString()}`;
+}
+
+export function getCachedSkinSurfaceTexture(
+  surfaceStyle: SkinSurfaceStyle,
+  baseCss: string,
+  secondaryCss: string,
+  accentCss: string,
+): THREE.CanvasTexture {
+  const key = `${surfaceStyle}|${baseCss}|${secondaryCss}|${accentCss}`;
+  const cached = skinSurfaceTextureCache.get(key);
+  if (cached) return cached;
+
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const rnd = makeSkinSeededRng(key);
+
+  const darkTone = hexMix(baseCss, '#050507', 0.55);
+  const midShadow = hexMix(baseCss, '#0b0b10', 0.25);
+  const lightTone = hexMix(baseCss, '#ffffff', 0.28);
+
+  ctx.fillStyle = baseCss;
+  ctx.fillRect(0, 0, size, size);
+
+  switch (surfaceStyle) {
+    case 'organic': {
+      for (let i = 0; i < 85; i++) {
+        const x = rnd() * size;
+        const y = rnd() * size;
+        const r = 10 + rnd() * 28;
+        const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+        g.addColorStop(0, i % 3 === 0 ? lightTone : midShadow);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = 0.24;
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 0.18;
+      ctx.strokeStyle = darkTone;
+      ctx.lineWidth = 1.2;
+      for (let i = 0; i < 24; i++) {
+        let x = rnd() * size;
+        let y = rnd() * size;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        for (let s = 0; s < 4; s++) {
+          x += (rnd() - 0.5) * 34;
+          y += (rnd() - 0.5) * 34;
+          ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      break;
+    }
+
+    case 'fur': {
+      ctx.fillStyle = midShadow;
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 2200; i++) {
+        const x = rnd() * size;
+        const y = rnd() * size;
+        const len = 7 + rnd() * 11;
+        const ang = Math.PI * 0.5 + (rnd() - 0.5) * 0.38;
+        ctx.strokeStyle =
+          i % 5 === 0
+            ? lightTone
+            : i % 5 === 1
+              ? darkTone
+              : i % 11 === 0
+                ? hexMix(baseCss, accentCss, 0.28)
+                : baseCss;
+        ctx.globalAlpha = 0.45 + rnd() * 0.45;
+        ctx.lineWidth = 1.1 + rnd() * 1.1;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      break;
+    }
+
+    case 'tiger_stripes': {
+      const grad = ctx.createLinearGradient(0, 0, size, 0);
+      grad.addColorStop(0, baseCss);
+      grad.addColorStop(0.5, lightTone);
+      grad.addColorStop(1, baseCss);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
+      // Tapered organic tiger stripes
+      ctx.fillStyle = secondaryCss;
+      for (let row = 14; row < size; row += 34) {
+        const leftSide = (Math.floor(row / 34) % 2) === 0;
+        ctx.beginPath();
+        const startX = leftSide ? 0 : size;
+        const dir = leftSide ? 1 : -1;
+        const len = 110 + rnd() * 90;
+        const wob = (rnd() - 0.5) * 16;
+        ctx.moveTo(startX, row - 7);
+        ctx.quadraticCurveTo(startX + dir * len * 0.55, row + wob - 5, startX + dir * len, row + wob * 0.5);
+        ctx.quadraticCurveTo(startX + dir * len * 0.55, row + wob + 7, startX, row + 8);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // Fine fur brush strokes on top
+      for (let i = 0; i < 1100; i++) {
+        const x = rnd() * size;
+        const y = rnd() * size;
+        ctx.strokeStyle = i % 4 === 0 ? lightTone : 'rgba(0,0,0,0.28)';
+        ctx.globalAlpha = 0.35;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + (rnd() - 0.5) * 4, y + 7 + rnd() * 6);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      break;
+    }
+
+    case 'scales': {
+      ctx.fillStyle = darkTone;
+      ctx.fillRect(0, 0, size, size);
+      const sw = 24;
+      const sh = 20;
+      for (let row = -1; row <= size / sh + 1; row++) {
+        const y = row * sh;
+        const off = (row % 2) * (sw * 0.5);
+        for (let col = -1; col <= size / sw + 1; col++) {
+          const x = col * sw + off;
+          const sg = ctx.createRadialGradient(x, y - 3, 2, x, y, sw * 0.65);
+          sg.addColorStop(0, lightTone);
+          sg.addColorStop(0.55, baseCss);
+          sg.addColorStop(1, darkTone);
+          ctx.fillStyle = sg;
+          ctx.beginPath();
+          ctx.moveTo(x, y - sh * 0.58);
+          ctx.lineTo(x + sw * 0.52, y);
+          ctx.lineTo(x, y + sh * 0.62);
+          ctx.lineTo(x - sw * 0.52, y);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = hexMix(secondaryCss, accentCss, 0.25);
+          ctx.globalAlpha = 0.45;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+      }
+      break;
+    }
+
+    case 'pinstripe': {
+      ctx.fillStyle = baseCss;
+      ctx.fillRect(0, 0, size, size);
+      // Fine wool twill diagonal grain
+      ctx.strokeStyle = midShadow;
+      ctx.globalAlpha = 0.22;
+      ctx.lineWidth = 1;
+      for (let i = -size; i < size * 2; i += 4) {
+        ctx.beginPath();
+        ctx.moveTo(i, 0);
+        ctx.lineTo(i + size, size);
+        ctx.stroke();
+      }
+      // Crisp tailored pinstripes
+      ctx.globalAlpha = 0.72;
+      ctx.strokeStyle = hexMix(accentCss, '#ffffff', 0.48);
+      ctx.lineWidth = 1.6;
+      for (let x = 8; x < size; x += 18) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, size);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      break;
+    }
+
+    case 'velvet': {
+      const vg = ctx.createLinearGradient(0, 0, size, size);
+      vg.addColorStop(0, darkTone);
+      vg.addColorStop(0.45, baseCss);
+      vg.addColorStop(0.75, lightTone);
+      vg.addColorStop(1, midShadow);
+      ctx.fillStyle = vg;
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 950; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.09)';
+        ctx.fillRect(rnd() * size, rnd() * size, 2, 4);
+      }
+      break;
+    }
+
+    case 'camo_woodland':
+    case 'camo_desert':
+    case 'camo_arctic': {
+      const palette =
+        surfaceStyle === 'camo_arctic'
+          ? ['#f8fafc', '#cbd5e1', '#64748b', accentCss]
+          : surfaceStyle === 'camo_desert'
+            ? ['#e7d2a8', '#b48a56', '#78512b', '#4d3319']
+            : [baseCss, '#14532d', '#3f6212', '#1c1917'];
+      ctx.fillStyle = palette[0];
+      ctx.fillRect(0, 0, size, size);
+      for (let b = 0; b < 55; b++) {
+        ctx.fillStyle = palette[1 + (b % (palette.length - 1))];
+        ctx.beginPath();
+        const cx = rnd() * size;
+        const cy = rnd() * size;
+        const rx = 18 + rnd() * 44;
+        const ry = 12 + rnd() * 28;
+        ctx.ellipse(cx, cy, rx, ry, rnd() * Math.PI, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Ripstop grid weave
+      ctx.strokeStyle = 'rgba(0,0,0,0.12)';
+      ctx.lineWidth = 1;
+      for (let p = 0; p < size; p += 16) {
+        ctx.beginPath();
+        ctx.moveTo(p, 0);
+        ctx.lineTo(p, size);
+        ctx.moveTo(0, p);
+        ctx.lineTo(size, p);
+        ctx.stroke();
+      }
+      break;
+    }
+
+    case 'carbon_circuit': {
+      ctx.fillStyle = darkTone;
+      ctx.fillRect(0, 0, size, size);
+      for (let y = 0; y < size; y += 8) {
+        for (let x = 0; x < size; x += 8) {
+          ctx.fillStyle = ((x + y) / 8) % 2 === 0 ? baseCss : midShadow;
+          ctx.fillRect(x, y, 7, 7);
+        }
+      }
+      // Glowing micro-circuit paths
+      ctx.strokeStyle = accentCss;
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.82;
+      for (let i = 0; i < 16; i++) {
+        let x = Math.floor(rnd() * 16) * 16;
+        let y = Math.floor(rnd() * 16) * 16;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        for (let s = 0; s < 3; s++) {
+          if (s % 2 === 0) x += (rnd() > 0.5 ? 1 : -1) * 32;
+          else y += (rnd() > 0.5 ? 1 : -1) * 32;
+          ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.fillStyle = accentCss;
+        ctx.beginPath();
+        ctx.arc(x, y, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      break;
+    }
+
+    case 'magma_cracks': {
+      ctx.fillStyle = darkTone;
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 90; i++) {
+        ctx.fillStyle = i % 2 === 0 ? baseCss : '#09090b';
+        ctx.beginPath();
+        ctx.arc(rnd() * size, rnd() * size, 8 + rnd() * 20, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      for (let i = 0; i < 18; i++) {
+        let x = rnd() * size;
+        let y = rnd() * size;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        for (let s = 0; s < 5; s++) {
+          x += (rnd() - 0.5) * 60;
+          y += (rnd() - 0.5) * 60;
+          ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = accentCss;
+        ctx.lineWidth = 4.5;
+        ctx.stroke();
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+      break;
+    }
+
+    case 'marble_gold': {
+      ctx.fillStyle = lightTone;
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 60; i++) {
+        const g = ctx.createRadialGradient(rnd() * size, rnd() * size, 4, rnd() * size, rnd() * size, 52);
+        g.addColorStop(0, hexMix(baseCss, '#ffffff', 0.5));
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.globalAlpha = 0.35;
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, size, size);
+      }
+      ctx.globalAlpha = 0.85;
+      for (let v = 0; v < 14; v++) {
+        let x = rnd() * size;
+        let y = 0;
+        ctx.strokeStyle = v % 3 === 0 ? accentCss : hexMix(baseCss, secondaryCss, 0.35);
+        ctx.lineWidth = v % 3 === 0 ? 2.2 : 1.3;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        for (let step = 0; step < 8; step++) {
+          x += (rnd() - 0.35) * 34;
+          y += size / 8;
+          ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      break;
+    }
+
+    case 'cosmic_nebula': {
+      const cg = ctx.createLinearGradient(0, 0, size, size);
+      cg.addColorStop(0, darkTone);
+      cg.addColorStop(0.5, baseCss);
+      cg.addColorStop(1, hexMix(secondaryCss, accentCss, 0.35));
+      ctx.fillStyle = cg;
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 26; i++) {
+        const x = rnd() * size;
+        const y = rnd() * size;
+        const r = 24 + rnd() * 56;
+        const ng = ctx.createRadialGradient(x, y, 2, x, y, r);
+        ng.addColorStop(0, i % 2 === 0 ? accentCss : lightTone);
+        ng.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = 0.28;
+        ctx.fillStyle = ng;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      for (let s = 0; s < 140; s++) {
+        ctx.fillStyle = s % 7 === 0 ? accentCss : '#ffffff';
+        const r = s % 9 === 0 ? 2 : 1.1;
+        ctx.fillRect(rnd() * size, rnd() * size, r, r);
+      }
+      break;
+    }
+
+    case 'mummy_wraps': {
+      ctx.fillStyle = baseCss;
+      ctx.fillRect(0, 0, size, size);
+      for (let i = -size; i < size * 2; i += 22) {
+        const tone = i % 44 === 0 ? lightTone : hexMix(baseCss, secondaryCss, 0.16);
+        ctx.save();
+        ctx.translate(size / 2, size / 2);
+        ctx.rotate((i % 66 === 0 ? 1 : -1) * 0.22);
+        ctx.fillStyle = tone;
+        ctx.fillRect(-size, i - size / 2, size * 2, 18);
+        ctx.fillStyle = 'rgba(69, 26, 3, 0.38)';
+        ctx.fillRect(-size, i - size / 2 + 18, size * 2, 3);
+        ctx.restore();
+      }
+      for (let g = 0; g < 350; g++) {
+        ctx.fillStyle = 'rgba(120, 53, 15, 0.14)';
+        ctx.fillRect(rnd() * size, rnd() * size, 3, 1.5);
+      }
+      break;
+    }
+
+    case 'crystal_facets': {
+      ctx.fillStyle = darkTone;
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 85; i++) {
+        const cx = rnd() * size;
+        const cy = rnd() * size;
+        const r = 18 + rnd() * 34;
+        ctx.fillStyle = i % 3 === 0 ? lightTone : i % 3 === 1 ? baseCss : hexMix(baseCss, accentCss, 0.45);
+        ctx.globalAlpha = 0.65;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(0) * r, cy + Math.sin(0) * r);
+        for (let k = 1; k <= 4; k++) {
+          const a = (k / 4) * Math.PI * 2 + rnd() * 0.5;
+          ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      break;
+    }
+
+    case 'damascus_steel': {
+      ctx.fillStyle = baseCss;
+      ctx.fillRect(0, 0, size, size);
+      for (let y = 0; y < size; y += 5) {
+        ctx.strokeStyle = y % 10 === 0 ? lightTone : darkTone;
+        ctx.globalAlpha = 0.36;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        for (let x = 0; x <= size; x += 8) {
+          const wy = y + Math.sin(x * 0.055 + y * 0.04) * 6 + Math.cos(x * 0.03 - y * 0.02) * 4;
+          if (x === 0) ctx.moveTo(x, wy);
+          else ctx.lineTo(x, wy);
+        }
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      break;
+    }
+
+    case 'floral_tropical': {
+      ctx.fillStyle = baseCss;
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 38; i++) {
+        const cx = rnd() * size;
+        const cy = rnd() * size;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(rnd() * Math.PI * 2);
+        // Tropical palm leaf
+        ctx.fillStyle = i % 2 === 0 ? '#15803d' : '#10b981';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 18, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      for (let f = 0; f < 16; f++) {
+        const fx = rnd() * size;
+        const fy = rnd() * size;
+        const pCol = f % 2 === 0 ? accentCss : '#fb7185';
+        ctx.fillStyle = pCol;
+        for (let p = 0; p < 5; p++) {
+          const a = (p * Math.PI * 2) / 5;
+          ctx.beginPath();
+          ctx.arc(fx + Math.cos(a) * 6, fy + Math.sin(a) * 6, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(fx, fy, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'harlequin': {
+      const step = 32;
+      for (let y = 0; y < size; y += step) {
+        for (let x = 0; x < size; x += step) {
+          const even = ((x / step) + (y / step)) % 2 === 0;
+          ctx.fillStyle = even ? baseCss : secondaryCss;
+          ctx.beginPath();
+          ctx.moveTo(x + step * 0.5, y);
+          ctx.lineTo(x + step, y + step * 0.5);
+          ctx.lineTo(x + step * 0.5, y + step);
+          ctx.lineTo(x, y + step * 0.5);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = even ? secondaryCss : accentCss;
+          ctx.fillRect(x + step * 0.45, y + step * 0.45, 3, 3);
+        }
+      }
+      break;
+    }
+
+    case 'obsidian_glass': {
+      const og = ctx.createLinearGradient(0, 0, size, size);
+      og.addColorStop(0, '#09090b');
+      og.addColorStop(0.5, baseCss);
+      og.addColorStop(1, '#020617');
+      ctx.fillStyle = og;
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 24; i++) {
+        ctx.strokeStyle = i % 2 === 0 ? accentCss : lightTone;
+        ctx.globalAlpha = 0.28;
+        ctx.lineWidth = 1.6;
+        const x = rnd() * size;
+        const y = rnd() * size;
+        ctx.beginPath();
+        ctx.arc(x, y, 16 + rnd() * 34, rnd() * Math.PI, rnd() * Math.PI + 1.2);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      break;
+    }
+
+    case 'slime_gel': {
+      const sg = ctx.createRadialGradient(128, 128, 12, 128, 128, 175);
+      sg.addColorStop(0, lightTone);
+      sg.addColorStop(0.65, baseCss);
+      sg.addColorStop(1, midShadow);
+      ctx.fillStyle = sg;
+      ctx.fillRect(0, 0, size, size);
+      for (let b = 0; b < 45; b++) {
+        const bx = rnd() * size;
+        const by = rnd() * size;
+        const br = 4 + rnd() * 14;
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = 0.55;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = accentCss;
+        ctx.globalAlpha = 0.25;
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      break;
+    }
+
+    case 'leopard_spots': {
+      ctx.fillStyle = baseCss;
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 65; i++) {
+        const cx = rnd() * size;
+        const cy = rnd() * size;
+        const r = 7 + rnd() * 9;
+        ctx.fillStyle = hexMix(baseCss, accentCss, 0.35);
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = secondaryCss;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0.3 + rnd(), Math.PI * 1.65 + rnd());
+        ctx.stroke();
+      }
+      for (let i = 0; i < 950; i++) {
+        const x = rnd() * size;
+        const y = rnd() * size;
+        ctx.strokeStyle = i % 3 === 0 ? lightTone : 'rgba(0,0,0,0.22)';
+        ctx.globalAlpha = 0.32;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + (rnd() - 0.5) * 3, y + 6 + rnd() * 5);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      break;
+    }
+
+    case 'woven_leather': {
+      const lg = ctx.createLinearGradient(0, 0, size, size);
+      lg.addColorStop(0, baseCss);
+      lg.addColorStop(0.5, midShadow);
+      lg.addColorStop(1, darkTone);
+      ctx.fillStyle = lg;
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 750; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.16)';
+        ctx.fillRect(rnd() * size, rnd() * size, 3 + rnd() * 5, 2 + rnd() * 4);
+      }
+      // Stitched leather panel seams & brass rivets
+      ctx.strokeStyle = accentCss;
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 1.6;
+      for (let p = 32; p < size; p += 64) {
+        ctx.beginPath();
+        ctx.moveTo(p, 0);
+        ctx.lineTo(p, size);
+        ctx.moveTo(0, p);
+        ctx.lineTo(size, p);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      break;
+    }
+
+    case 'tartan_plaid': {
+      ctx.fillStyle = baseCss;
+      ctx.fillRect(0, 0, size, size);
+      ctx.globalAlpha = 0.45;
+      for (let i = 0; i < size; i += 32) {
+        ctx.fillStyle = secondaryCss;
+        ctx.fillRect(i, 0, 14, size);
+        ctx.fillRect(0, i, size, 14);
+      }
+      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = accentCss;
+      ctx.lineWidth = 2;
+      for (let i = 16; i < size; i += 32) {
+        ctx.beginPath();
+        ctx.moveTo(i, 0);
+        ctx.lineTo(i, size);
+        ctx.moveTo(0, i);
+        ctx.lineTo(size, i);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      break;
+    }
+
+    case 'cyber_hex': {
+      ctx.fillStyle = darkTone;
+      ctx.fillRect(0, 0, size, size);
+      const r = 16;
+      const dx = r * 1.5;
+      const dy = r * Math.sqrt(3);
+      for (let row = -1; row < size / dy + 2; row++) {
+        for (let col = -1; col < size / dx + 2; col++) {
+          const cx = col * dx;
+          const cy = row * dy + (col % 2 === 0 ? 0 : dy * 0.5);
+          ctx.fillStyle = (row + col) % 3 === 0 ? midShadow : baseCss;
+          ctx.beginPath();
+          for (let k = 0; k < 6; k++) {
+            const a = (Math.PI / 3) * k;
+            const px = cx + Math.cos(a) * (r - 1.5);
+            const py = cy + Math.sin(a) * (r - 1.5);
+            if (k === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = accentCss;
+          ctx.globalAlpha = 0.48;
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+      }
+      break;
+    }
+
+    case 'glacier_ice': {
+      const ig = ctx.createLinearGradient(0, 0, size, size);
+      ig.addColorStop(0, lightTone);
+      ig.addColorStop(0.5, baseCss);
+      ig.addColorStop(1, secondaryCss);
+      ctx.fillStyle = ig;
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 42; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.28)' : 'rgba(14,116,144,0.22)';
+        ctx.beginPath();
+        const x = rnd() * size;
+        const y = rnd() * size;
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + (rnd() - 0.5) * 68, y + (rnd() - 0.5) * 68);
+        ctx.lineTo(x + (rnd() - 0.5) * 68, y + (rnd() - 0.5) * 68);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = 0.65;
+      ctx.lineWidth = 1.5;
+      for (let i = 0; i < 20; i++) {
+        let x = rnd() * size;
+        let y = rnd() * size;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        for (let s = 0; s < 3; s++) {
+          x += (rnd() - 0.5) * 52;
+          y += (rnd() - 0.5) * 52;
+          ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      break;
+    }
+
+    case 'wood_bark': {
+      ctx.fillStyle = darkTone;
+      ctx.fillRect(0, 0, size, size);
+      for (let x = 0; x < size; x += 6) {
+        const bg = ctx.createLinearGradient(x, 0, x + 6, 0);
+        bg.addColorStop(0, darkTone);
+        bg.addColorStop(0.45, baseCss);
+        bg.addColorStop(1, midShadow);
+        ctx.fillStyle = bg;
+        ctx.fillRect(x, 0, 6, size);
+      }
+      for (let i = 0; i < 120; i++) {
+        ctx.fillStyle = i % 4 === 0 ? accentCss : darkTone;
+        ctx.globalAlpha = i % 4 === 0 ? 0.35 : 0.55;
+        ctx.fillRect(rnd() * size, rnd() * size, 2 + rnd() * 4, 14 + rnd() * 38);
+      }
+      ctx.globalAlpha = 1;
+      break;
+    }
+
+    case 'gold_filigree': {
+      ctx.fillStyle = baseCss;
+      ctx.fillRect(0, 0, size, size);
+      ctx.strokeStyle = accentCss;
+      ctx.lineWidth = 2.2;
+      for (let y = 16; y < size; y += 32) {
+        for (let x = 16; x < size; x += 32) {
+          ctx.beginPath();
+          ctx.arc(x, y, 11, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(x, y, 4, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+      ctx.strokeStyle = hexMix(accentCss, '#ffffff', 0.45);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(4, 4, size - 8, size - 8);
+      break;
+    }
+
+    case 'bioluminescent': {
+      ctx.fillStyle = darkTone;
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 36; i++) {
+        const x = rnd() * size;
+        const y = rnd() * size;
+        const r = 8 + rnd() * 20;
+        const bg = ctx.createRadialGradient(x, y, 1, x, y, r);
+        bg.addColorStop(0, accentCss);
+        bg.addColorStop(0.4, hexMix(baseCss, accentCss, 0.5));
+        bg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = 0.72;
+        ctx.fillStyle = bg;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      break;
+    }
+  }
+
+  const tex = finalizeTexture(c, 4, 2, 2, false);
+  skinSurfaceTextureCache.set(key, tex);
+  return tex;
+}
+

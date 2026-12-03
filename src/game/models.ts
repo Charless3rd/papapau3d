@@ -7,8 +7,10 @@ import {
   SKIN_CATALOG,
   WEAPONS,
   type SkinId,
+  type SkinMaterialFinish,
   type WeaponId,
 } from './types';
+import { getCachedSkinSurfaceTexture } from './textures';
 import {
   buildWeapon3DModel,
   createWeaponMaterialKit,
@@ -360,21 +362,23 @@ export interface PapaPauSkinControls {
   baseSkinHex: number;
   baseEyeColorHex: number;
   baseEyeEmissiveHex: number;
-  skinMat: THREE.MeshStandardMaterial;
-  clothMat: THREE.MeshStandardMaterial;
+  skinMat: THREE.MeshPhysicalMaterial;
+  clothMat: THREE.MeshPhysicalMaterial;
   clawMat: THREE.MeshStandardMaterial;
   eyeMat: THREE.MeshStandardMaterial;
   papaScleraMat: THREE.MeshStandardMaterial;
   mawMat: THREE.MeshStandardMaterial;
-  suitMat: THREE.MeshStandardMaterial;
-  shirtMat: THREE.MeshStandardMaterial;
+  suitMat: THREE.MeshPhysicalMaterial;
+  shirtMat: THREE.MeshPhysicalMaterial;
   tieMat: THREE.MeshStandardMaterial;
-  hatMat: THREE.MeshStandardMaterial;
+  hatMat: THREE.MeshPhysicalMaterial;
   hatBandMat: THREE.MeshStandardMaterial;
   shoeMat: THREE.MeshStandardMaterial;
   facialHairMat: THREE.MeshStandardMaterial;
+  beardMat: THREE.MeshStandardMaterial;
+  blondeMat: THREE.MeshStandardMaterial;
   accentMat: THREE.MeshStandardMaterial;
-  armorMat: THREE.MeshStandardMaterial;
+  armorMat: THREE.MeshPhysicalMaterial;
   crowBeakMat: THREE.MeshStandardMaterial;
   loinclothMesh: THREE.Mesh;
   papaTorsoMesh: THREE.Mesh;
@@ -435,9 +439,18 @@ export interface PapaPauSkinControls {
   samuraiHelmGroup: THREE.Group;
   capGroup: THREE.Group;
   beretGroup: THREE.Group;
+  pirateTricornGroup: THREE.Group;
+  ushankaGroup: THREE.Group;
+  turbanGroup: THREE.Group;
+  jesterCapGroup: THREE.Group;
+  helmetTacticalGroup: THREE.Group;
   neonVisorGroup: THREE.Group;
   monocleGroup: THREE.Group;
   wingsGroup: THREE.Group;
+  wingsFeatheredGroup: THREE.Group;
+  wingsBatGroup: THREE.Group;
+  wingsMechaGroup: THREE.Group;
+  wingsSeraphGroup: THREE.Group;
   jetpackGroup: THREE.Group;
   scarfGroup: THREE.Group;
   backSpikesGroup: THREE.Group;
@@ -446,6 +459,37 @@ export interface PapaPauSkinControls {
   goateeMesh: THREE.Mesh;
   stripedOverlayGroup: THREE.Group;
   camoOverlayGroup: THREE.Group;
+  propTridentGroup: THREE.Group;
+  propKatanasGroup: THREE.Group;
+  propVikingShieldGroup: THREE.Group;
+  propPharaohNemesGroup: THREE.Group;
+  propJackalAnubisGroup: THREE.Group;
+  propMedusaSnakesGroup: THREE.Group;
+  propGasmaskGroup: THREE.Group;
+  propAstronautDomeGroup: THREE.Group;
+  propArcaneStaffGroup: THREE.Group;
+  propDragonCrestGroup: THREE.Group;
+  propSeraphRingsGroup: THREE.Group;
+  propWolfSnoutGroup: THREE.Group;
+  propWendigoAntlersGroup: THREE.Group;
+  propClownRuffGroup: THREE.Group;
+  propCyclopsEyeGroup: THREE.Group;
+  propSteampunkCogsGroup: THREE.Group;
+  propMummyRibbonsGroup: THREE.Group;
+  propPirateHookGroup: THREE.Group;
+  propSkullFlamesGroup: THREE.Group;
+  propWarAxeGroup: THREE.Group;
+  propHaloBladesGroup: THREE.Group;
+  propPlagueBeakGroup: THREE.Group;
+  propKnightVisorGroup: THREE.Group;
+  propShoulderRailgunsGroup: THREE.Group;
+  propTacticalRadioGroup: THREE.Group;
+  propShamanFeathersGroup: THREE.Group;
+  propOniMaskGroup: THREE.Group;
+  propDjHeadphonesGroup: THREE.Group;
+  propBullHornsGroup: THREE.Group;
+  propScorpionTailGroup: THREE.Group;
+  propNvgArrayGroup: THREE.Group;
   lensMat: THREE.MeshStandardMaterial;
 }
 
@@ -507,14 +551,14 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
   shadowPlane.position.y = 0.03;
   group.add(shadowPlane);
 
-  const skinMat = new THREE.MeshStandardMaterial({
+  const skinMat = new THREE.MeshPhysicalMaterial({
     color: 0x8e9093,
     roughness: 0.72,
     metalness: 0.04,
     bumpMap: rigTextures?.skinBump ?? null,
     bumpScale: rigTextures?.skinBump ? 0.015 : 0,
   });
-  const clothMat = new THREE.MeshStandardMaterial({
+  const clothMat = new THREE.MeshPhysicalMaterial({
     color: 0x0b0b0e,
     roughness: 0.92,
     metalness: 0.02,
@@ -1156,14 +1200,14 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
   if (initialWm) initialWm.visible = true;
 
   // --- Skin Modular Accessories ---
-  const suitMat = new THREE.MeshStandardMaterial({
+  const suitMat = new THREE.MeshPhysicalMaterial({
     color: 0x0c0c0e,
     roughness: 0.62,
     metalness: 0.08,
     bumpMap: rigTextures?.fabricBump ?? null,
     bumpScale: rigTextures?.fabricBump ? 0.018 : 0,
   });
-  const shirtMat = new THREE.MeshStandardMaterial({
+  const shirtMat = new THREE.MeshPhysicalMaterial({
     color: 0xf8fafc,
     roughness: 0.55,
     bumpMap: rigTextures?.fabricBump ?? null,
@@ -1174,7 +1218,7 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
     roughness: 0.28,
     metalness: 0.15,
   });
-  const hatMat = new THREE.MeshStandardMaterial({
+  const hatMat = new THREE.MeshPhysicalMaterial({
     color: 0x0c0c0e,
     roughness: 0.6,
     metalness: 0.08,
@@ -1195,6 +1239,7 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
     envMapIntensity: 1.4,
   });
   const blondeMat = new THREE.MeshStandardMaterial({ color: 0xfde047, roughness: 0.52 });
+  const beardMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72 });
 
   // Tailored Suit outfit (sculpted jacket + notched lapels + buttons + collar + Windsor tie + sleeves + trousers)
   const suitGroup = new THREE.Group();
@@ -1495,7 +1540,7 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
     roughness: 0.25,
     metalness: 0.55,
   });
-  const armorMat = new THREE.MeshStandardMaterial({
+  const armorMat = new THREE.MeshPhysicalMaterial({
     color: 0x334155,
     roughness: 0.34,
     metalness: 0.72,
@@ -1525,7 +1570,7 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
     pld.position.set(px, 2.6, 0);
     olympianRobeGroup.add(pld);
   });
-  const olymHairBack = new THREE.Mesh(new THREE.SphereGeometry(0.53, 14, 12), suitMat);
+  const olymHairBack = new THREE.Mesh(new THREE.SphereGeometry(0.53, 14, 12), beardMat);
   olymHairBack.position.set(0, 3.16, -0.06);
   olympianRobeGroup.add(olymRobe, olymSash, olymHairBack);
   olympianRobeGroup.visible = false;
@@ -1822,9 +1867,8 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
   militaryCapGroup.visible = false;
   head.add(militaryCapGroup);
 
-  // Flowing Sculpted Olympian White Beard (Zeus / Poseidon / Odin)
+  // Flowing Sculpted Beard (Zeus / Poseidon / Odin / Pirates / Kings)
   const beardGroup = new THREE.Group();
-  const beardMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72 });
   const beardMain = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.72, 10), beardMat);
   beardMain.rotation.x = Math.PI;
   beardMain.position.set(0, -0.46, 0.34);
@@ -1995,6 +2039,101 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
   beretGroup.visible = false;
   head.add(beretGroup);
 
+  // Pirate Tricorn Hat (3-cornered upturned brim + gold trim + emblem)
+  const pirateTricornGroup = new THREE.Group();
+  const trCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.49, 0.36, 16), hatMat);
+  trCrown.position.set(0, 0.56, 0);
+  pirateTricornGroup.add(trCrown);
+  for (let side = 0; side < 3; side++) {
+    const a = (Math.PI * 2 * side) / 3 + Math.PI / 6;
+    const flap = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.34, 0.06), hatMat);
+    flap.position.set(Math.sin(a) * 0.48, 0.52, Math.cos(a) * 0.48);
+    flap.rotation.y = a;
+    flap.rotation.x = 0.24;
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.055, 0.07), goldTrimMat);
+    trim.position.set(Math.sin(a) * 0.49, 0.69, Math.cos(a) * 0.49);
+    trim.rotation.y = a;
+    trim.rotation.x = 0.24;
+    pirateTricornGroup.add(flap, trim);
+  }
+  const trSkull = new THREE.Mesh(new THREE.OctahedronGeometry(0.1, 0), goldTrimMat);
+  trSkull.position.set(0, 0.62, 0.54);
+  pirateTricornGroup.add(trSkull);
+  pirateTricornGroup.visible = false;
+  head.add(pirateTricornGroup);
+
+  // Fur Winter Ushanka
+  const ushankaGroup = new THREE.Group();
+  const ushTop = new THREE.Mesh(new THREE.CylinderGeometry(0.51, 0.53, 0.36, 16), hatMat);
+  ushTop.position.set(0, 0.45, 0);
+  const ushVisor = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.28, 0.22), beardMat);
+  ushVisor.position.set(0, 0.44, 0.44);
+  [-0.53, 0.53].forEach((ex) => {
+    const earFlap = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.52, 0.36), hatMat);
+    earFlap.position.set(ex, 0.14, 0);
+    earFlap.rotation.z = ex < 0 ? 0.16 : -0.16;
+    ushankaGroup.add(earFlap);
+  });
+  const ushBadge = new THREE.Mesh(new THREE.OctahedronGeometry(0.08, 0), goldTrimMat);
+  ushBadge.position.set(0, 0.48, 0.56);
+  ushankaGroup.add(ushTop, ushVisor, ushBadge);
+  ushankaGroup.visible = false;
+  head.add(ushankaGroup);
+
+  // Jeweled Silk Sultan Turban
+  const turbanGroup = new THREE.Group();
+  const turbWrap1 = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.17, 12, 22), hatMat);
+  turbWrap1.rotation.x = Math.PI / 2;
+  turbWrap1.position.set(0, 0.44, 0);
+  const turbWrap2 = new THREE.Mesh(new THREE.SphereGeometry(0.5, 16, 12), hatMat);
+  turbWrap2.scale.set(1.06, 0.78, 1.06);
+  turbWrap2.position.set(0, 0.56, 0);
+  const turbGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), accentMat);
+  turbGem.position.set(0, 0.54, 0.58);
+  const turbFeather = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.42, 6), goldTrimMat);
+  turbFeather.position.set(0, 0.84, 0.48);
+  turbFeather.rotation.x = -0.22;
+  turbanGroup.add(turbWrap1, turbWrap2, turbGem, turbFeather);
+  turbanGroup.visible = false;
+  head.add(turbanGroup);
+
+  // 3-Pointed Jester Cap with Bells
+  const jesterCapGroup = new THREE.Group();
+  const jstBase = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.52, 0.22, 16), hatMat);
+  jstBase.position.set(0, 0.36, 0);
+  jesterCapGroup.add(jstBase);
+  [-1, 0, 1].forEach((dir) => {
+    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.68, 8), dir === 0 ? accentMat : hatBandMat);
+    horn.position.set(dir * 0.38, 0.64, dir === 0 ? -0.14 : 0.04);
+    horn.rotation.z = -dir * 0.68;
+    horn.rotation.x = dir === 0 ? -0.45 : 0;
+    const bell = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), goldTrimMat);
+    bell.position.set(dir * 0.6, 0.84 - Math.abs(dir) * 0.08, dir === 0 ? -0.28 : 0.04);
+    jesterCapGroup.add(horn, bell);
+  });
+  jesterCapGroup.visible = false;
+  head.add(jesterCapGroup);
+
+  // Modern Ballistic Tactical Combat Helmet
+  const helmetTacticalGroup = new THREE.Group();
+  const tacShell = new THREE.Mesh(
+    new THREE.SphereGeometry(0.55, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62),
+    hatMat,
+  );
+  tacShell.position.set(0, 0.22, -0.02);
+  const tacBrim = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.07, 0.34), hatMat);
+  tacBrim.position.set(0, 0.28, 0.38);
+  [-0.52, 0.52].forEach((rx) => {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 0.42), gunDark);
+    rail.position.set(rx, 0.28, 0.02);
+    helmetTacticalGroup.add(rail);
+  });
+  const tacMount = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.08), gunMetal);
+  tacMount.position.set(0, 0.36, 0.54);
+  helmetTacticalGroup.add(tacShell, tacBrim, tacMount);
+  helmetTacticalGroup.visible = false;
+  head.add(helmetTacticalGroup);
+
   // --- Additional Eyewear ---
   const neonVisorGroup = new THREE.Group();
   const visorBar = new THREE.Mesh(
@@ -2041,20 +2180,96 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
   laurelGroup.visible = false;
   head.add(laurelGroup);
 
-  // --- Back & Torso Accessories ---
+  // --- Back & Torso Accessories (Multi-Style Wings + Sculpted Packs) ---
   const wingsGroup = new THREE.Group();
+  const wingsFeatheredGroup = new THREE.Group();
   [-1, 1].forEach((side) => {
-    for (let f = 0; f < 3; f++) {
+    const armBar = new THREE.Mesh(new THREE.CapsuleGeometry(0.065, 0.72, 6, 8), hatMat);
+    armBar.position.set(side * 0.48, 2.55, -0.4);
+    armBar.rotation.z = -side * 1.1;
+    armBar.rotation.y = -side * 0.25;
+    wingsFeatheredGroup.add(armBar);
+    for (let f = 0; f < 6; f++) {
       const feather = new THREE.Mesh(
-        new THREE.BoxGeometry(1.18 - f * 0.22, 0.26, 0.06),
-        f === 0 ? accentMat : hatMat,
+        new THREE.ConeGeometry(0.14 - f * 0.012, 1.18 - f * 0.14, 5),
+        f < 2 ? accentMat : hatMat,
       );
-      feather.position.set(side * (0.78 - f * 0.12), 2.46 - f * 0.24, -0.44 - f * 0.02);
-      feather.rotation.z = side * (0.38 - f * 0.14);
-      feather.rotation.y = -side * 0.25;
-      wingsGroup.add(feather);
+      feather.scale.set(0.75, 1.0, 0.22);
+      feather.position.set(side * (0.72 + (5 - f) * 0.08), 2.58 - f * 0.18, -0.46 - f * 0.015);
+      feather.rotation.z = side * (1.28 - f * 0.22);
+      feather.rotation.y = -side * 0.28;
+      wingsFeatheredGroup.add(feather);
     }
   });
+  wingsGroup.add(wingsFeatheredGroup);
+
+  const wingsBatGroup = new THREE.Group();
+  const batMembraneMat = new THREE.MeshPhysicalMaterial({
+    color: 0x450a0a,
+    roughness: 0.45,
+    metalness: 0.15,
+    transparent: true,
+    opacity: 0.9,
+    side: THREE.DoubleSide,
+  });
+  [-1, 1].forEach((side) => {
+    const sparTop = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 1.45, 7), armorMat);
+    sparTop.position.set(side * 0.78, 2.86, -0.46);
+    sparTop.rotation.z = -side * 1.05;
+    sparTop.rotation.y = -side * 0.25;
+    const clawTip = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.24, 5), accentMat);
+    clawTip.position.set(side * 1.42, 3.24, -0.62);
+    clawTip.rotation.z = -side * 0.85;
+    const web = new THREE.Mesh(new THREE.ConeGeometry(0.78, 1.38, 3), batMembraneMat);
+    web.scale.set(1.0, 1.0, 0.06);
+    web.position.set(side * 0.85, 2.38, -0.48);
+    web.rotation.z = -side * 1.18;
+    web.rotation.y = -side * 0.24;
+    wingsBatGroup.add(sparTop, clawTip, web);
+  });
+  wingsBatGroup.visible = false;
+  wingsGroup.add(wingsBatGroup);
+
+  const wingsMechaGroup = new THREE.Group();
+  [-1, 1].forEach((side) => {
+    const foilMain = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.34, 0.07), armorMat);
+    foilMain.position.set(side * 0.92, 2.52, -0.45);
+    foilMain.rotation.z = side * 0.28;
+    foilMain.rotation.y = -side * 0.2;
+    const foilTrim = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.1, 0.09), accentMat);
+    foilTrim.position.set(side * 0.94, 2.62, -0.45);
+    foilTrim.rotation.z = side * 0.28;
+    foilTrim.rotation.y = -side * 0.2;
+    const wingPod = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.56, 10), gunMetal);
+    wingPod.rotation.x = Math.PI / 2;
+    wingPod.position.set(side * 1.45, 2.74, -0.5);
+    wingsMechaGroup.add(foilMain, foilTrim, wingPod);
+  });
+  wingsMechaGroup.visible = false;
+  wingsGroup.add(wingsMechaGroup);
+
+  const wingsSeraphGroup = new THREE.Group();
+  [-1, 1].forEach((side) => {
+    // Upper majestic span + lower radiant span
+    for (let tier = 0; tier < 2; tier++) {
+      const yOff = tier === 0 ? 2.72 : 2.15;
+      const zTilt = tier === 0 ? 0.52 : -0.35;
+      for (let f = 0; f < 5; f++) {
+        const feather = new THREE.Mesh(
+          new THREE.ConeGeometry(0.13, 1.35 - tier * 0.22 - f * 0.12, 5),
+          f === 0 ? goldTrimMat : hatMat,
+        );
+        feather.scale.set(0.75, 1.0, 0.2);
+        feather.position.set(side * (0.76 + (4 - f) * 0.1), yOff - f * 0.14, -0.46 - tier * 0.08);
+        feather.rotation.z = side * (1.2 + zTilt - f * 0.18);
+        feather.rotation.y = -side * 0.22;
+        wingsSeraphGroup.add(feather);
+      }
+    }
+  });
+  wingsSeraphGroup.visible = false;
+  wingsGroup.add(wingsSeraphGroup);
+
   wingsGroup.visible = false;
   bodyGroup.add(wingsGroup);
 
@@ -2121,6 +2336,496 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
   camoOverlayGroup.visible = false;
   bodyGroup.add(camoOverlayGroup);
 
+  // ============================================================
+  // 19 UNIQUE SKIN SIGNATURE 3D PROPS
+  // ============================================================
+
+  // 1) Poseidon Golden Trident (held upright in left hand)
+  const propTridentGroup = new THREE.Group();
+  propTridentGroup.position.set(-0.04, -1.24, 0.4);
+  const trShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.036, 2.75, 10), goldTrimMat);
+  trShaft.position.y = 0.25;
+  const trCross = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.08, 0.08), goldTrimMat);
+  trCross.position.y = 1.62;
+  const trCenterProng = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.52, 8), accentMat);
+  trCenterProng.position.y = 1.92;
+  const trLeftProng = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.42, 6), goldTrimMat);
+  trLeftProng.position.set(-0.24, 1.84, 0);
+  const trRightProng = trLeftProng.clone();
+  trRightProng.position.x = 0.24;
+  propTridentGroup.add(trShaft, trCross, trCenterProng, trLeftProng, trRightProng);
+  propTridentGroup.visible = false;
+  leftArm.add(propTridentGroup);
+
+  // 2) Twin Crossed Katanas on back (Oni / Shogun / Cyber Ninja)
+  const propKatanasGroup = new THREE.Group();
+  [-1, 1].forEach((side) => {
+    const katana = new THREE.Group();
+    const scabbard = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.036, 1.92, 8), hatMat);
+    const guard = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.03, 12), goldTrimMat);
+    guard.position.y = 0.98;
+    const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.42, 8), accentMat);
+    hilt.position.y = 1.2;
+    katana.add(scabbard, guard, hilt);
+    katana.position.set(0, 2.24, -0.44 - (side > 0 ? 0.04 : 0));
+    katana.rotation.z = side * 0.56;
+    propKatanasGroup.add(katana);
+  });
+  propKatanasGroup.visible = false;
+  bodyGroup.add(propKatanasGroup);
+
+  // 3) Round Norse Viking Shield on back (Odin)
+  const propVikingShieldGroup = new THREE.Group();
+  propVikingShieldGroup.position.set(0, 2.15, -0.5);
+  const shWood = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.76, 0.08, 20), gunWood);
+  shWood.rotation.x = Math.PI / 2;
+  const shRim = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.06, 8, 24), gunMetal);
+  const shBoss = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 8), goldTrimMat);
+  shBoss.scale.set(1, 1, 0.55);
+  shBoss.position.z = -0.05;
+  propVikingShieldGroup.add(shWood, shRim, shBoss);
+  propVikingShieldGroup.visible = false;
+  bodyGroup.add(propVikingShieldGroup);
+
+  // 4) Pharaoh Nemes Striped Headdress & Uraeus Cobra (Faraó)
+  const propPharaohNemesGroup = new THREE.Group();
+  const nemesCrown = new THREE.Mesh(new THREE.SphereGeometry(0.55, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58), goldTrimMat);
+  nemesCrown.position.set(0, 0.25, -0.02);
+  [-1, 1].forEach((side) => {
+    const flap = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.88, 0.34), armorMat);
+    flap.position.set(side * 0.52, -0.06, 0.04);
+    flap.rotation.z = side * 0.18;
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.12, 0.36), goldTrimMat);
+    band.position.set(side * 0.52, -0.35, 0.04);
+    band.rotation.z = side * 0.18;
+    propPharaohNemesGroup.add(flap, band);
+  });
+  const uraeusStem = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.055, 0.32, 8), goldTrimMat);
+  uraeusStem.position.set(0, 0.56, 0.48);
+  const uraeusHood = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 8), accentMat);
+  uraeusHood.scale.set(1.25, 1.35, 0.6);
+  uraeusHood.position.set(0, 0.72, 0.5);
+  propPharaohNemesGroup.add(nemesCrown, uraeusStem, uraeusHood);
+  propPharaohNemesGroup.visible = false;
+  head.add(propPharaohNemesGroup);
+
+  // 5) Jackal Anubis Ears + Elongated Snout + Gold Egyptian Collar
+  const propJackalAnubisGroup = new THREE.Group();
+  const anSnout = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.21, 0.58, 8), skinMat);
+  anSnout.rotation.x = Math.PI / 2;
+  anSnout.position.set(0, -0.06, 0.56);
+  [-0.23, 0.23].forEach((ex) => {
+    const jEar = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.68, 5), skinMat);
+    jEar.position.set(ex, 0.72, -0.04);
+    jEar.rotation.z = ex < 0 ? 0.08 : -0.08;
+    const jTrim = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.54, 4), goldTrimMat);
+    jTrim.position.set(ex, 0.7, 0.02);
+    propJackalAnubisGroup.add(jEar, jTrim);
+  });
+  const anCollar = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.09, 8, 18), goldTrimMat);
+  anCollar.rotation.x = Math.PI * 0.46;
+  anCollar.position.set(0, -0.44, 0.04);
+  propJackalAnubisGroup.add(anSnout, anCollar);
+  propJackalAnubisGroup.visible = false;
+  head.add(propJackalAnubisGroup);
+
+  // 6) Medusa Writhing Serpents Crown
+  const propMedusaSnakesGroup = new THREE.Group();
+  for (let i = 0; i < 8; i++) {
+    const a = (Math.PI * 2 * i) / 8;
+    const snake = new THREE.Group();
+    const sBody = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.07, 0.48, 7), skinMat);
+    sBody.position.y = 0.24;
+    const sHead = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.18, 6), accentMat);
+    sHead.rotation.x = Math.PI * 0.45;
+    sHead.position.set(0, 0.48, 0.06);
+    snake.add(sBody, sHead);
+    snake.position.set(Math.cos(a) * 0.36, 0.42, Math.sin(a) * 0.36);
+    snake.rotation.z = -Math.cos(a) * 0.55;
+    snake.rotation.x = Math.sin(a) * 0.55;
+    propMedusaSnakesGroup.add(snake);
+  }
+  propMedusaSnakesGroup.visible = false;
+  head.add(propMedusaSnakesGroup);
+
+  // 7) Tactical Twin-Filter Gasmask (Spec Ops / Biohazard)
+  const propGasmaskGroup = new THREE.Group();
+  const gmSnout = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.21, 0.24, 10), gunDark);
+  gmSnout.rotation.x = Math.PI / 2;
+  gmSnout.position.set(0, -0.14, 0.48);
+  [-0.19, 0.19].forEach((fx) => {
+    const canister = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.14, 10), armorMat);
+    canister.rotation.x = Math.PI / 2;
+    canister.rotation.z = fx < 0 ? 0.32 : -0.32;
+    canister.position.set(fx, -0.18, 0.53);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.015, 6, 12), accentMat);
+    ring.position.set(fx, -0.18, 0.6);
+    propGasmaskGroup.add(canister, ring);
+  });
+  propGasmaskGroup.visible = false;
+  head.add(propGasmaskGroup);
+
+  // 8) Translucent Gold-Tinted Astronaut EVA Visor Dome
+  const propAstronautDomeGroup = new THREE.Group();
+  const astroShellMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf59e0b,
+    metalness: 0.72,
+    roughness: 0.06,
+    clearcoat: 1.0,
+    transparent: true,
+    opacity: 0.46,
+    depthWrite: false,
+  });
+  const astroDome = new THREE.Mesh(new THREE.SphereGeometry(0.68, 20, 16), astroShellMat);
+  astroDome.position.set(0, 0.08, 0.02);
+  const astroNeckSeal = new THREE.Mesh(new THREE.TorusGeometry(0.49, 0.08, 8, 20), gunMetal);
+  astroNeckSeal.rotation.x = Math.PI / 2;
+  astroNeckSeal.position.set(0, -0.38, 0);
+  propAstronautDomeGroup.add(astroDome, astroNeckSeal);
+  propAstronautDomeGroup.visible = false;
+  head.add(propAstronautDomeGroup);
+
+  // 9) Arcane Wizard Staff with Floating Glowing Crystal Orb (Rei Mago)
+  const propArcaneStaffGroup = new THREE.Group();
+  propArcaneStaffGroup.position.set(-0.04, -1.24, 0.4);
+  const stShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.032, 2.55, 8), gunWood);
+  stShaft.position.y = 0.18;
+  const stCradle = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.03, 8, 16, Math.PI * 1.35), goldTrimMat);
+  stCradle.position.y = 1.54;
+  stCradle.rotation.z = -Math.PI * 0.18;
+  const stOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 1), accentMat);
+  stOrb.position.y = 1.62;
+  propArcaneStaffGroup.add(stShaft, stCradle, stOrb);
+  propArcaneStaffGroup.visible = false;
+  leftArm.add(propArcaneStaffGroup);
+
+  // 10) Dragon Emperor Crest & Whiskers (Imperador Dragão)
+  const propDragonCrestGroup = new THREE.Group();
+  for (let i = 0; i < 4; i++) {
+    const fin = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.36 - i * 0.04, 5), goldTrimMat);
+    fin.position.set(0, 0.58 - i * 0.08, 0.1 - i * 0.14);
+    fin.rotation.x = -0.42 - i * 0.12;
+    propDragonCrestGroup.add(fin);
+  }
+  [-1, 1].forEach((side) => {
+    const whisker = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.025, 0.56, 6), goldTrimMat);
+    whisker.position.set(side * 0.34, -0.06, 0.45);
+    whisker.rotation.z = side * 1.15;
+    whisker.rotation.y = side * 0.35;
+    propDragonCrestGroup.add(whisker);
+  });
+  propDragonCrestGroup.visible = false;
+  head.add(propDragonCrestGroup);
+
+  // 11) Seraphic Concentric Ophanim Golden Rings (Serafim / Alfa-Omega)
+  const propSeraphRingsGroup = new THREE.Group();
+  propSeraphRingsGroup.position.set(0, 2.28, 0);
+  const sRingA = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.045, 8, 32), goldTrimMat);
+  sRingA.rotation.set(0.65, 0.4, 0.3);
+  const sRingB = new THREE.Mesh(new THREE.TorusGeometry(1.34, 0.04, 8, 32), accentMat);
+  sRingB.rotation.set(-0.55, -0.45, -0.25);
+  propSeraphRingsGroup.add(sRingA, sRingB);
+  propSeraphRingsGroup.visible = false;
+  bodyGroup.add(propSeraphRingsGroup);
+
+  // 12) Wolf/Tiger Snout with Nose & Fangs
+  const propWolfSnoutGroup = new THREE.Group();
+  const wfNose = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 8), pupilMat);
+  wfNose.scale.set(1.25, 0.85, 0.9);
+  wfNose.position.set(0, -0.02, 0.68);
+  [-0.09, 0.09].forEach((fx) => {
+    const fang = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.13, 5), toothMat);
+    fang.rotation.x = Math.PI;
+    fang.position.set(fx, -0.18, 0.62);
+    propWolfSnoutGroup.add(fang);
+  });
+  propWolfSnoutGroup.visible = false;
+  head.add(propWolfSnoutGroup);
+
+  // 13) Branching Wendigo Stag Antlers
+  const propWendigoAntlersGroup = new THREE.Group();
+  const antlerMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.48 });
+  [-1, 1].forEach((side) => {
+    const mainBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.07, 0.95, 7), antlerMat);
+    mainBeam.position.set(side * 0.46, 0.78, -0.04);
+    mainBeam.rotation.z = -side * 0.55;
+    mainBeam.rotation.x = -0.18;
+    const tine1 = new THREE.Mesh(new THREE.ConeGeometry(0.038, 0.42, 6), antlerMat);
+    tine1.position.set(side * 0.52, 0.86, 0.12);
+    tine1.rotation.z = -side * 0.12;
+    tine1.rotation.x = 0.48;
+    const tine2 = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.38, 6), antlerMat);
+    tine2.position.set(side * 0.78, 1.06, -0.1);
+    tine2.rotation.z = -side * 0.25;
+    propWendigoAntlersGroup.add(mainBeam, tine1, tine2);
+  });
+  propWendigoAntlersGroup.visible = false;
+  head.add(propWendigoAntlersGroup);
+
+  // 14) Harlequin Pleated Neck Ruff + Red Clown Nose
+  const propClownRuffGroup = new THREE.Group();
+  const ruffRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.14, 8, 22), shirtMat);
+  ruffRing.rotation.x = Math.PI / 2;
+  ruffRing.position.set(0, 2.72, 0.04);
+  const clownNose = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), tieMat);
+  clownNose.position.set(0, 3.04, 0.58);
+  propClownRuffGroup.add(ruffRing, clownNose);
+  propClownRuffGroup.visible = false;
+  bodyGroup.add(propClownRuffGroup);
+
+  // 15) Giant Single Glowing Cyclops Eye
+  const propCyclopsEyeGroup = new THREE.Group();
+  const cySocket = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.04, 10, 22), armorMat);
+  cySocket.position.set(0, 0.14, 0.43);
+  const cySclera = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 14), papaScleraMat);
+  cySclera.scale.set(1.1, 1.0, 0.45);
+  cySclera.position.set(0, 0.14, 0.42);
+  const cyIris = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 12), eyeMat);
+  cyIris.scale.set(1.0, 1.0, 0.5);
+  cyIris.position.set(0, 0.14, 0.475);
+  const cyPupil = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 10), pupilMat);
+  cyPupil.scale.set(0.65, 1.25, 0.5);
+  cyPupil.position.set(0, 0.14, 0.515);
+  propCyclopsEyeGroup.add(cySocket, cySclera, cyIris, cyPupil);
+  propCyclopsEyeGroup.visible = false;
+  head.add(propCyclopsEyeGroup);
+
+  // 16) Steampunk Brass Gears & Copper Boiler on back
+  const propSteampunkCogsGroup = new THREE.Group();
+  const spGear1 = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.07, 12), goldTrimMat);
+  spGear1.rotation.x = Math.PI / 2;
+  spGear1.position.set(-0.28, 2.48, -0.66);
+  const spGear2 = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.07, 10), goldTrimMat);
+  spGear2.rotation.x = Math.PI / 2;
+  spGear2.position.set(0.26, 2.02, -0.66);
+  const spPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.62, 8), gunGold);
+  spPipe.position.set(0.32, 2.66, -0.5);
+  propSteampunkCogsGroup.add(spGear1, spGear2, spPipe);
+  propSteampunkCogsGroup.visible = false;
+  bodyGroup.add(propSteampunkCogsGroup);
+
+  // 17) Mummy Trailing Linen Ribbons & Emerald Scarab Brooch
+  const propMummyRibbonsGroup = new THREE.Group();
+  const scarab = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 1), accentMat);
+  scarab.position.set(0, 2.24, 0.39);
+  propMummyRibbonsGroup.add(scarab);
+  [-0.36, 0.32].forEach((rx, idx) => {
+    const ribbon = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.88, 0.03), skinMat);
+    ribbon.position.set(rx, 1.72, -0.38);
+    ribbon.rotation.x = 0.28 + idx * 0.08;
+    ribbon.rotation.z = rx < 0 ? 0.14 : -0.14;
+    propMummyRibbonsGroup.add(ribbon);
+  });
+  propMummyRibbonsGroup.visible = false;
+  bodyGroup.add(propMummyRibbonsGroup);
+
+  // 18) Pirate Silver Hook on Left Hand + Crimson Sash
+  const propPirateHookGroup = new THREE.Group();
+  const hkCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 0.18, 10), gunDark);
+  hkCuff.position.set(0, -1.22, 0.36);
+  hkCuff.rotation.x = -0.45;
+  const hkCurve = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.028, 8, 16, Math.PI * 1.35), gunMetal);
+  hkCurve.position.set(0, -1.36, 0.44);
+  hkCurve.rotation.y = Math.PI / 2;
+  propPirateHookGroup.add(hkCuff, hkCurve);
+  propPirateHookGroup.visible = false;
+  leftArm.add(propPirateHookGroup);
+
+  // 19) Exu Caveira Spectral Skull Flames
+  const propSkullFlamesGroup = new THREE.Group();
+  for (let i = 0; i < 6; i++) {
+    const a = (Math.PI * 2 * i) / 6;
+    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.48, 5), accentMat);
+    flame.position.set(Math.cos(a) * 0.34, 0.72 + (i % 2) * 0.1, Math.sin(a) * 0.34);
+    flame.rotation.z = -Math.cos(a) * 0.18;
+    propSkullFlamesGroup.add(flame);
+  }
+  propSkullFlamesGroup.visible = false;
+  head.add(propSkullFlamesGroup);
+
+  // 20) Giant Norse Double-Headed Battleaxe slung on back
+  const propWarAxeGroup = new THREE.Group();
+  propWarAxeGroup.position.set(0, 2.2, -0.48);
+  propWarAxeGroup.rotation.z = 0.48;
+  const axeHaft = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.55, 8), gunWood);
+  const axeHeadL = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.52, 5), gunMetal);
+  axeHeadL.rotation.z = Math.PI / 2;
+  axeHeadL.scale.set(1, 1, 0.18);
+  axeHeadL.position.set(-0.26, 0.85, 0);
+  const axeHeadR = axeHeadL.clone();
+  axeHeadR.rotation.z = -Math.PI / 2;
+  axeHeadR.position.x = 0.26;
+  propWarAxeGroup.add(axeHaft, axeHeadL, axeHeadR);
+  propWarAxeGroup.visible = false;
+  bodyGroup.add(propWarAxeGroup);
+
+  // 21) Floating Hovering Halo Energy Blades behind shoulders
+  const propHaloBladesGroup = new THREE.Group();
+  for (let i = 0; i < 6; i++) {
+    const ang = -Math.PI * 0.4 + (Math.PI * 0.8 * i) / 5;
+    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.085, 1.05, 4), accentMat);
+    blade.scale.set(0.75, 1, 0.25);
+    blade.position.set(Math.sin(ang) * 1.15, 2.45 + Math.cos(ang) * 0.85, -0.45);
+    blade.rotation.z = -ang;
+    propHaloBladesGroup.add(blade);
+  }
+  propHaloBladesGroup.visible = false;
+  bodyGroup.add(propHaloBladesGroup);
+
+  // 22) Venetian Plague Doctor Curved Beak Mask
+  const propPlagueBeakGroup = new THREE.Group();
+  const pbBase = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.72, 10), hatMat);
+  pbBase.rotation.x = Math.PI * 0.56;
+  pbBase.position.set(0, -0.06, 0.68);
+  [-0.18, 0.18].forEach((gx) => {
+    const goggle = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.08, 12), goldTrimMat);
+    goggle.rotation.x = Math.PI / 2;
+    goggle.position.set(gx, 0.13, 0.45);
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.1, 12), accentMat);
+    lens.position.set(gx, 0.13, 0.495);
+    propPlagueBeakGroup.add(goggle, lens);
+  });
+  propPlagueBeakGroup.visible = false;
+  head.add(propPlagueBeakGroup);
+
+  // 23) Medieval Steel Knight Slotted Visor Helm
+  const propKnightVisorGroup = new THREE.Group();
+  const knHelm = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.56, 0.96, 14), gunMetal);
+  knHelm.position.set(0, 0.08, 0.02);
+  const knCrest = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.36, 0.62), accentMat);
+  knCrest.position.set(0, 0.62, -0.04);
+  const knSlit = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.07, 0.12), pupilMat);
+  knSlit.position.set(0, 0.13, 0.51);
+  const knCrossV = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.42, 0.08), goldTrimMat);
+  knCrossV.position.set(0, 0.05, 0.55);
+  const knCrossH = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.08, 0.08), goldTrimMat);
+  knCrossH.position.set(0, 0.13, 0.54);
+  propKnightVisorGroup.add(knHelm, knCrest, knSlit, knCrossV, knCrossH);
+  propKnightVisorGroup.visible = false;
+  head.add(propKnightVisorGroup);
+
+  // 24) Twin Dorsal Shoulder Plasma Railguns
+  const propShoulderRailgunsGroup = new THREE.Group();
+  [-0.78, 0.78].forEach((sx) => {
+    const mount = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 0.42), gunDark);
+    mount.position.set(sx, 2.86, -0.18);
+    const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 0.95), gunMetal);
+    barrel.position.set(sx, 2.94, 0.26);
+    const core = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.88), accentMat);
+    core.position.set(sx, 2.95, 0.3);
+    propShoulderRailgunsGroup.add(mount, barrel, core);
+  });
+  propShoulderRailgunsGroup.visible = false;
+  bodyGroup.add(propShoulderRailgunsGroup);
+
+  // 25) Military Field Radio Pack & Whip Antenna
+  const propTacticalRadioGroup = new THREE.Group();
+  const radBox = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.28), gunDark);
+  radBox.position.set(0, 2.15, -0.44);
+  const radWhip = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.025, 1.35, 6), gunMetal);
+  radWhip.position.set(-0.22, 3.05, -0.48);
+  const radLed = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 6), accentMat);
+  radLed.position.set(0.18, 2.42, -0.58);
+  propTacticalRadioGroup.add(radBox, radWhip, radLed);
+  propTacticalRadioGroup.visible = false;
+  bodyGroup.add(propTacticalRadioGroup);
+
+  // 26) Tribal Shaman Feathered Headdress Crest
+  const propShamanFeathersGroup = new THREE.Group();
+  for (let i = -3; i <= 3; i++) {
+    const f = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.56 - Math.abs(i) * 0.04, 5), i % 2 === 0 ? accentMat : goldTrimMat);
+    f.scale.set(0.8, 1, 0.25);
+    f.position.set(i * 0.14, 0.62 - Math.abs(i) * 0.04, -0.05);
+    f.rotation.z = -i * 0.22;
+    f.rotation.x = -0.18;
+    propShamanFeathersGroup.add(f);
+  }
+  propShamanFeathersGroup.visible = false;
+  head.add(propShamanFeathersGroup);
+
+  // 27) Oni / Samurai Fanged Lower Menpo Mask
+  const propOniMaskGroup = new THREE.Group();
+  const omPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.36, 0.34, 12, 1, false, -Math.PI * 0.42, Math.PI * 0.84), armorMat);
+  omPlate.position.set(0, -0.18, 0.06);
+  [-0.14, 0.14].forEach((fx) => {
+    const tusk = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.18, 6), toothMat);
+    tusk.position.set(fx, -0.08, 0.48);
+    tusk.rotation.x = 0.28;
+    propOniMaskGroup.add(tusk);
+  });
+  propOniMaskGroup.visible = false;
+  head.add(propOniMaskGroup);
+
+  // 28) Sleek Glowing Neon DJ Headphones
+  const propDjHeadphonesGroup = new THREE.Group();
+  const djBand = new THREE.Mesh(new THREE.TorusGeometry(0.53, 0.048, 8, 22, Math.PI), gunDark);
+  djBand.position.set(0, 0.16, 0);
+  propDjHeadphonesGroup.add(djBand);
+  [-0.53, 0.53].forEach((cx) => {
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.12, 16), gunDark);
+    cup.rotation.z = Math.PI / 2;
+    cup.position.set(cx, 0.08, 0);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.025, 8, 16), accentMat);
+    ring.rotation.y = Math.PI / 2;
+    ring.position.set(cx + (cx < 0 ? -0.065 : 0.065), 0.08, 0);
+    propDjHeadphonesGroup.add(cup, ring);
+  });
+  propDjHeadphonesGroup.visible = false;
+  head.add(propDjHeadphonesGroup);
+
+  // 29) Massive Curved Minotaur Bull Horns
+  const propBullHornsGroup = new THREE.Group();
+  [-1, 1].forEach((side) => {
+    const bBase = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.14, 0.45, 8), toothMat);
+    bBase.position.set(side * 0.56, 0.34, 0.04);
+    bBase.rotation.z = -side * 1.25;
+    const bTip = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.48, 8), toothMat);
+    bTip.position.set(side * 0.88, 0.54, 0.22);
+    bTip.rotation.z = -side * 0.32;
+    bTip.rotation.x = 0.52;
+    propBullHornsGroup.add(bBase, bTip);
+  });
+  propBullHornsGroup.visible = false;
+  head.add(propBullHornsGroup);
+
+  // 30) Articulated Armored Scorpion Tail curving overhead
+  const propScorpionTailGroup = new THREE.Group();
+  const tailSegs = [
+    [0, 1.45, -0.58, -0.7],
+    [0, 2.05, -0.92, -0.25],
+    [0, 2.75, -0.95, 0.25],
+    [0, 3.35, -0.72, 0.85],
+    [0, 3.68, -0.32, 1.55],
+  ];
+  tailSegs.forEach(([tx, ty, tz, rx], i) => {
+    const seg = new THREE.Mesh(new THREE.CylinderGeometry(0.14 - i * 0.015, 0.16 - i * 0.015, 0.65, 8), armorMat);
+    seg.position.set(tx, ty, tz);
+    seg.rotation.x = rx;
+    propScorpionTailGroup.add(seg);
+  });
+  const stinger = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.38, 8), accentMat);
+  stinger.position.set(0, 3.66, 0.06);
+  stinger.rotation.x = Math.PI * 0.72;
+  propScorpionTailGroup.add(stinger);
+  propScorpionTailGroup.visible = false;
+  bodyGroup.add(propScorpionTailGroup);
+
+  // 31) Head-Mounted Quad-Lens NVG Tactical Array
+  const propNvgArrayGroup = new THREE.Group();
+  const nvgMount = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.1, 0.16), gunDark);
+  nvgMount.position.set(0, 0.26, 0.54);
+  propNvgArrayGroup.add(nvgMount);
+  [-0.24, -0.09, 0.09, 0.24].forEach((nx) => {
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.22, 10), gunDark);
+    tube.rotation.x = Math.PI / 2;
+    tube.position.set(nx, 0.16, 0.56);
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.048, 10), accentMat);
+    lens.position.set(nx, 0.16, 0.675);
+    propNvgArrayGroup.add(tube, lens);
+  });
+  propNvgArrayGroup.visible = false;
+  head.add(propNvgArrayGroup);
+
   // Fury Aura Ring
   const furyAura = new THREE.Mesh(
     new THREE.RingGeometry(1.15, 1.65, 28),
@@ -2185,6 +2890,8 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
       hatBandMat,
       shoeMat,
       facialHairMat,
+      beardMat,
+      blondeMat,
       accentMat,
       armorMat,
       crowBeakMat,
@@ -2247,9 +2954,18 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
       samuraiHelmGroup,
       capGroup,
       beretGroup,
+      pirateTricornGroup,
+      ushankaGroup,
+      turbanGroup,
+      jesterCapGroup,
+      helmetTacticalGroup,
       neonVisorGroup,
       monocleGroup,
       wingsGroup,
+      wingsFeatheredGroup,
+      wingsBatGroup,
+      wingsMechaGroup,
+      wingsSeraphGroup,
       jetpackGroup,
       scarfGroup,
       backSpikesGroup,
@@ -2258,6 +2974,37 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
       goateeMesh,
       stripedOverlayGroup,
       camoOverlayGroup,
+      propTridentGroup,
+      propKatanasGroup,
+      propVikingShieldGroup,
+      propPharaohNemesGroup,
+      propJackalAnubisGroup,
+      propMedusaSnakesGroup,
+      propGasmaskGroup,
+      propAstronautDomeGroup,
+      propArcaneStaffGroup,
+      propDragonCrestGroup,
+      propSeraphRingsGroup,
+      propWolfSnoutGroup,
+      propWendigoAntlersGroup,
+      propClownRuffGroup,
+      propCyclopsEyeGroup,
+      propSteampunkCogsGroup,
+      propMummyRibbonsGroup,
+      propPirateHookGroup,
+      propSkullFlamesGroup,
+      propWarAxeGroup,
+      propHaloBladesGroup,
+      propPlagueBeakGroup,
+      propKnightVisorGroup,
+      propShoulderRailgunsGroup,
+      propTacticalRadioGroup,
+      propShamanFeathersGroup,
+      propOniMaskGroup,
+      propDjHeadphonesGroup,
+      propBullHornsGroup,
+      propScorpionTailGroup,
+      propNvgArrayGroup,
       lensMat,
     },
     furyAura,
@@ -2270,6 +3017,62 @@ function cssToHex(css: string | undefined, fallback = 0x8e9093): number {
   const clean = css.trim().replace('#', '');
   const parsed = parseInt(clean, 16);
   return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function applyMaterialFinish(mat: THREE.MeshPhysicalMaterial, finish: SkinMaterialFinish, accentHex: number): void {
+  mat.clearcoat = 0;
+  mat.clearcoatRoughness = 0.25;
+  mat.sheen = 0;
+  mat.sheenRoughness = 0.6;
+  mat.iridescence = 0;
+  switch (finish) {
+    case 'metallic':
+      mat.metalness = 0.85;
+      mat.roughness = 0.24;
+      mat.clearcoat = 0.25;
+      break;
+    case 'clearcoat':
+      mat.metalness = 0.22;
+      mat.roughness = 0.2;
+      mat.clearcoat = 0.95;
+      mat.clearcoatRoughness = 0.08;
+      break;
+    case 'crystal':
+      mat.metalness = 0.32;
+      mat.roughness = 0.14;
+      mat.clearcoat = 1.0;
+      mat.clearcoatRoughness = 0.05;
+      mat.iridescence = 0.85;
+      mat.iridescenceIOR = 1.45;
+      break;
+    case 'velvet':
+      mat.metalness = 0.02;
+      mat.roughness = 0.88;
+      mat.sheen = 0.95;
+      mat.sheenRoughness = 0.45;
+      mat.sheenColor.setHex(accentHex);
+      break;
+    case 'satin':
+      mat.metalness = 0.08;
+      mat.roughness = 0.44;
+      mat.sheen = 0.55;
+      mat.sheenRoughness = 0.35;
+      mat.sheenColor.setHex(0xffffff);
+      break;
+    case 'stone':
+      mat.metalness = 0.06;
+      mat.roughness = 0.86;
+      break;
+    case 'matte':
+      mat.metalness = 0.04;
+      mat.roughness = 0.82;
+      break;
+    case 'organic':
+    default:
+      mat.metalness = 0.05;
+      mat.roughness = 0.68;
+      break;
+  }
 }
 
 export function applySkinToPapaPauRig(rig: PapaPauRig, skinId: SkinId): void {
@@ -2312,9 +3115,18 @@ export function applySkinToPapaPauRig(rig: PapaPauRig, skinId: SkinId): void {
   c.samuraiHelmGroup.visible = false;
   c.capGroup.visible = false;
   c.beretGroup.visible = false;
+  c.pirateTricornGroup.visible = false;
+  c.ushankaGroup.visible = false;
+  c.turbanGroup.visible = false;
+  c.jesterCapGroup.visible = false;
+  c.helmetTacticalGroup.visible = false;
   c.neonVisorGroup.visible = false;
   c.monocleGroup.visible = false;
   c.wingsGroup.visible = false;
+  c.wingsFeatheredGroup.visible = false;
+  c.wingsBatGroup.visible = false;
+  c.wingsMechaGroup.visible = false;
+  c.wingsSeraphGroup.visible = false;
   c.jetpackGroup.visible = false;
   c.scarfGroup.visible = false;
   c.backSpikesGroup.visible = false;
@@ -2323,6 +3135,37 @@ export function applySkinToPapaPauRig(rig: PapaPauRig, skinId: SkinId): void {
   c.goateeMesh.visible = false;
   c.stripedOverlayGroup.visible = false;
   c.camoOverlayGroup.visible = false;
+  c.propTridentGroup.visible = false;
+  c.propKatanasGroup.visible = false;
+  c.propVikingShieldGroup.visible = false;
+  c.propPharaohNemesGroup.visible = false;
+  c.propJackalAnubisGroup.visible = false;
+  c.propMedusaSnakesGroup.visible = false;
+  c.propGasmaskGroup.visible = false;
+  c.propAstronautDomeGroup.visible = false;
+  c.propArcaneStaffGroup.visible = false;
+  c.propDragonCrestGroup.visible = false;
+  c.propSeraphRingsGroup.visible = false;
+  c.propWolfSnoutGroup.visible = false;
+  c.propWendigoAntlersGroup.visible = false;
+  c.propClownRuffGroup.visible = false;
+  c.propCyclopsEyeGroup.visible = false;
+  c.propSteampunkCogsGroup.visible = false;
+  c.propMummyRibbonsGroup.visible = false;
+  c.propPirateHookGroup.visible = false;
+  c.propSkullFlamesGroup.visible = false;
+  c.propWarAxeGroup.visible = false;
+  c.propHaloBladesGroup.visible = false;
+  c.propPlagueBeakGroup.visible = false;
+  c.propKnightVisorGroup.visible = false;
+  c.propShoulderRailgunsGroup.visible = false;
+  c.propTacticalRadioGroup.visible = false;
+  c.propShamanFeathersGroup.visible = false;
+  c.propOniMaskGroup.visible = false;
+  c.propDjHeadphonesGroup.visible = false;
+  c.propBullHornsGroup.visible = false;
+  c.propScorpionTailGroup.visible = false;
+  c.propNvgArrayGroup.visible = false;
   c.monsterEyesGroup.visible = false;
   c.humanEyesGroup.visible = false;
   c.skullEyesGroup.visible = false;
@@ -2331,6 +3174,8 @@ export function applySkinToPapaPauRig(rig: PapaPauRig, skinId: SkinId): void {
   c.mustacheMesh.visible = false;
   c.skullSmileGroup.visible = false;
   c.lensMat.color.setHex(0x09090b);
+  c.beardMat.color.setHex(0xf8fafc);
+  c.blondeMat.color.setHex(0xfde047);
 
   const setPapaProportions = (isPapaGaunt: boolean) => {
     c.papaTorsoMesh.visible = isPapaGaunt;
@@ -2449,9 +3294,6 @@ export function applySkinToPapaPauRig(rig: PapaPauRig, skinId: SkinId): void {
       if (skinId === 'exu_bolinha') {
         c.goateeMesh.visible = true;
       }
-      if (skinId === 'exu_omega' || skinId === 'exu_ouro' || skinId === 'exu_tranca') {
-        c.capeGroup.visible = true;
-      }
       setMonsterLimbs(false, false);
       break;
     case 'cape_skull':
@@ -2494,7 +3336,6 @@ export function applySkinToPapaPauRig(rig: PapaPauRig, skinId: SkinId): void {
         c.goldChainMesh.visible = bodyVariant === 'tuxedo_open';
         setMonsterLimbs(false, false);
       }
-      if (skinId === 'thor_trovao') c.capeGroup.visible = true;
       break;
     case 'crow':
       setPapaProportions(false);
@@ -2553,6 +3394,9 @@ export function applySkinToPapaPauRig(rig: PapaPauRig, skinId: SkinId): void {
         c.cosmicEmperorGroup.visible = true;
         c.armorMat.color.setHex(secondary);
         c.stormHaloGroup.visible = true;
+      } else if (bodyVariant === 'royal_armor') {
+        c.royalArmorGroup.visible = true;
+        c.armorMat.color.setHex(secondary);
       } else {
         c.olympianRobeGroup.visible = true;
         c.stormHaloGroup.visible = true;
@@ -2666,7 +3510,7 @@ export function applySkinToPapaPauRig(rig: PapaPauRig, skinId: SkinId): void {
         setColors(primary, eye, accent);
         c.clothMat.color.setHex(skinId === 'papa_pau' ? 0x0b0b0e : secondary);
         c.clawMat.color.setHex(skinId === 'papa_pau' ? 0x222327 : secondary);
-        c.mawMat.color.setHex(skinId === 'papa_pau' || skinId === 'papa_albino' ? 0xb91c1c : secondary);
+        c.mawMat.color.setHex(skinId === 'papa_pau' ? 0xb91c1c : secondary);
         c.hairSpikesGroup.visible = true;
         c.ribGroup.visible = true;
         c.monsterEyesGroup.visible = true;
@@ -2676,11 +3520,71 @@ export function applySkinToPapaPauRig(rig: PapaPauRig, skinId: SkinId): void {
       break;
   }
 
+  // Apply realistic procedural surface textures & PBR finishes per skin
+  const hasHumanFace =
+    def.humanFace !== undefined
+      ? def.humanFace
+      : bodyVariant === 'suit' ||
+        bodyVariant === 'tuxedo_open' ||
+        bodyVariant === 'olympian_robe' ||
+        bodyVariant === 'general_pods' ||
+        def.archetype === 'suit' ||
+        def.archetype === 'fedora' ||
+        def.archetype === 'blonde_boss' ||
+        def.archetype === 'general' ||
+        def.archetype === 'zeus' ||
+        def.archetype === 'angel' ||
+        def.archetype === 'cape_skull' ||
+        def.id === 'farao_ouro' ||
+        def.id === 'shogun_carmim' ||
+        def.id === 'odin_nordico' ||
+        def.id === 'rei_mago';
+
+  if (def.hairCss) {
+    const hHex = cssToHex(def.hairCss, 0x18181b);
+    c.facialHairMat.color.setHex(hHex);
+    c.beardMat.color.setHex(hHex);
+    c.blondeMat.color.setHex(hHex);
+  }
+
+  const outfitTex = getCachedSkinSurfaceTexture(
+    def.surfaceStyle,
+    def.secondaryCss,
+    def.primaryCss,
+    def.accentCss,
+  );
+  const fullBodyTex = getCachedSkinSurfaceTexture(
+    def.surfaceStyle,
+    def.primaryCss,
+    def.secondaryCss,
+    def.accentCss,
+  );
+  const humanFaceTex = getCachedSkinSurfaceTexture(
+    'organic',
+    def.primaryCss,
+    def.secondaryCss,
+    def.accentCss,
+  );
+
+  // Use neutral white multiplier so baked procedural colors render cleanly & Fury/Frost tint works
+  c.skinMat.map = hasHumanFace ? humanFaceTex : fullBodyTex;
+  c.baseSkinHex = 0xffffff;
+  c.skinMat.color.setHex(0xffffff);
+  c.skinMat.needsUpdate = true;
+  applyMaterialFinish(c.skinMat, hasHumanFace ? 'organic' : def.materialFinish, accent);
+
+  [c.suitMat, c.armorMat, c.hatMat].forEach((m) => {
+    m.map = outfitTex;
+    m.color.setHex(0xffffff);
+    m.needsUpdate = true;
+    applyMaterialFinish(m, def.materialFinish, accent);
+  });
+
   if (def.hasCane) {
     c.caneGroup.visible = true;
   }
 
-  // Granular visual trait overrides so every one of the 200 skins is unmistakably unique
+  // Granular visual trait overrides
   if (def.hatStyle !== undefined) {
     c.fedoraGroup.visible = false;
     c.militaryCapGroup.visible = false;
@@ -2693,6 +3597,11 @@ export function applySkinToPapaPauRig(rig: PapaPauRig, skinId: SkinId): void {
     c.samuraiHelmGroup.visible = false;
     c.capGroup.visible = false;
     c.beretGroup.visible = false;
+    c.pirateTricornGroup.visible = false;
+    c.ushankaGroup.visible = false;
+    c.turbanGroup.visible = false;
+    c.jesterCapGroup.visible = false;
+    c.helmetTacticalGroup.visible = false;
     if (def.hatStyle !== 'none') {
       c.hairSpikesGroup.visible = false;
     }
@@ -2726,6 +3635,21 @@ export function applySkinToPapaPauRig(rig: PapaPauRig, skinId: SkinId): void {
         break;
       case 'beret':
         c.beretGroup.visible = true;
+        break;
+      case 'pirate_tricorn':
+        c.pirateTricornGroup.visible = true;
+        break;
+      case 'ushanka':
+        c.ushankaGroup.visible = true;
+        break;
+      case 'turban':
+        c.turbanGroup.visible = true;
+        break;
+      case 'jester_cap':
+        c.jesterCapGroup.visible = true;
+        break;
+      case 'helmet_tactical':
+        c.helmetTacticalGroup.visible = true;
         break;
     }
   }
@@ -2777,6 +3701,15 @@ export function applySkinToPapaPauRig(rig: PapaPauRig, skinId: SkinId): void {
     }
   }
 
+  // Activate requested wing style when wings are visible
+  if (c.wingsGroup.visible) {
+    const ws = def.wingStyle ?? 'feathered';
+    c.wingsFeatheredGroup.visible = ws === 'feathered';
+    c.wingsBatGroup.visible = ws === 'bat';
+    c.wingsMechaGroup.visible = ws === 'mecha';
+    c.wingsSeraphGroup.visible = ws === 'seraph';
+  }
+
   if (def.headgearExtra !== undefined) {
     c.hornsGroup.visible = false;
     c.crownGroup.visible = false;
@@ -2824,6 +3757,120 @@ export function applySkinToPapaPauRig(rig: PapaPauRig, skinId: SkinId): void {
     c.stripedOverlayGroup.visible = true;
   } else if (def.pattern === 'camo') {
     c.camoOverlayGroup.visible = true;
+  }
+
+  // Unique Signature 3D Prop per skin
+  switch (def.uniqueProp) {
+    case 'trident':
+      c.propTridentGroup.visible = true;
+      break;
+    case 'katanas':
+      c.propKatanasGroup.visible = true;
+      break;
+    case 'viking_shield':
+      c.propVikingShieldGroup.visible = true;
+      break;
+    case 'pharaoh_nemes':
+      c.propPharaohNemesGroup.visible = true;
+      c.crownGroup.visible = false;
+      break;
+    case 'jackal_anubis':
+      c.propJackalAnubisGroup.visible = true;
+      c.roundEarsGroup.visible = false;
+      break;
+    case 'medusa_snakes':
+      c.propMedusaSnakesGroup.visible = true;
+      break;
+    case 'gasmask':
+      c.propGasmaskGroup.visible = true;
+      c.mustacheMesh.visible = false;
+      break;
+    case 'astronaut_dome':
+      c.propAstronautDomeGroup.visible = true;
+      break;
+    case 'arcane_staff':
+      c.propArcaneStaffGroup.visible = true;
+      break;
+    case 'dragon_crest':
+      c.propDragonCrestGroup.visible = true;
+      break;
+    case 'seraph_rings':
+      c.propSeraphRingsGroup.visible = true;
+      break;
+    case 'wolf_snout':
+      c.propWolfSnoutGroup.visible = true;
+      break;
+    case 'wendigo_antlers':
+      c.propWendigoAntlersGroup.visible = true;
+      c.hornsGroup.visible = false;
+      break;
+    case 'clown_ruff':
+      c.propClownRuffGroup.visible = true;
+      c.papaNoseMesh.visible = false;
+      break;
+    case 'cyclops_eye':
+      c.propCyclopsEyeGroup.visible = true;
+      c.monsterEyesGroup.visible = false;
+      c.humanEyesGroup.visible = false;
+      break;
+    case 'steampunk_cogs':
+      c.propSteampunkCogsGroup.visible = true;
+      break;
+    case 'mummy_ribbons':
+      c.propMummyRibbonsGroup.visible = true;
+      c.hairSpikesGroup.visible = false;
+      break;
+    case 'pirate_hook':
+      c.propPirateHookGroup.visible = true;
+      if (c.handGroups[0]) c.handGroups[0].visible = false;
+      if (c.clawGroups[0]) c.clawGroups[0].visible = false;
+      break;
+    case 'skull_flames':
+      c.propSkullFlamesGroup.visible = true;
+      break;
+    case 'war_axe':
+      c.propWarAxeGroup.visible = true;
+      break;
+    case 'halo_blades':
+      c.propHaloBladesGroup.visible = true;
+      break;
+    case 'plague_beak':
+      c.propPlagueBeakGroup.visible = true;
+      c.papaNoseMesh.visible = false;
+      c.humanEyesGroup.visible = false;
+      c.monsterEyesGroup.visible = false;
+      break;
+    case 'knight_visor':
+      c.propKnightVisorGroup.visible = true;
+      c.humanEyesGroup.visible = false;
+      c.monsterEyesGroup.visible = false;
+      break;
+    case 'shoulder_railguns':
+      c.propShoulderRailgunsGroup.visible = true;
+      break;
+    case 'tactical_radio':
+      c.propTacticalRadioGroup.visible = true;
+      break;
+    case 'shaman_feathers':
+      c.propShamanFeathersGroup.visible = true;
+      break;
+    case 'oni_mask':
+      c.propOniMaskGroup.visible = true;
+      c.mustacheMesh.visible = false;
+      break;
+    case 'dj_headphones':
+      c.propDjHeadphonesGroup.visible = true;
+      break;
+    case 'bull_horns':
+      c.propBullHornsGroup.visible = true;
+      c.hornsGroup.visible = false;
+      break;
+    case 'scorpion_tail':
+      c.propScorpionTailGroup.visible = true;
+      break;
+    case 'nvg_array':
+      c.propNvgArrayGroup.visible = true;
+      break;
   }
 }
 

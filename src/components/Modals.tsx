@@ -1,4 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  applySkinToPapaPauRig,
+  createPapaPauRig,
+  type PapaPauRig,
+} from '../game/models';
+import {
+  createBrushedMetalBumpMap,
+  createContactShadowTexture,
+  createFabricWeaveBumpMap,
+  createLakersJerseyTexture,
+  createSkinOrganicBumpMap,
+} from '../game/textures';
 import {
   ArrowRight,
   Backpack,
@@ -1512,6 +1526,291 @@ export const RankingModal: React.FC<RankingModalProps> = ({
   );
 };
 
+const SURFACE_STYLE_LABELS: Record<SkinDef['surfaceStyle'], string> = {
+  organic: 'Pele Orgânica',
+  fur: 'Pelagem Realista',
+  scales: 'Escamas Blindadas',
+  pinstripe: 'Risca de Giz',
+  velvet: 'Veludo Nobre',
+  camo_woodland: 'Camuflagem Selva',
+  camo_desert: 'Camuflagem Deserto',
+  camo_arctic: 'Camuflagem Ártica',
+  carbon_circuit: 'Fibra de Carbono',
+  magma_cracks: 'Basalto & Lava',
+  marble_gold: 'Mármore & Ouro',
+  cosmic_nebula: 'Nebulosa Estelar',
+  mummy_wraps: 'Bandagens Linho',
+  crystal_facets: 'Cristal Lapidado',
+  damascus_steel: 'Aço Damasco',
+  floral_tropical: 'Estampa Tropical',
+  tiger_stripes: 'Listras de Tigre',
+  harlequin: 'Losangos Harlequim',
+  obsidian_glass: 'Obsidiana Polida',
+  slime_gel: 'Gel Bioluminescente',
+  leopard_spots: 'Pintado Leopardo',
+  woven_leather: 'Couro Trançado',
+  tartan_plaid: 'Xadrez Tartã',
+  cyber_hex: 'Hexagonal Cyber',
+  glacier_ice: 'Gelo Glacial',
+  wood_bark: 'Casca Ancestral',
+  gold_filigree: 'Filigrana de Ouro',
+  bioluminescent: 'Bioluminescente',
+};
+
+const MATERIAL_FINISH_LABELS: Record<SkinDef['materialFinish'], string> = {
+  organic: 'Orgânico',
+  matte: 'Fosco Tático',
+  velvet: 'Veludo',
+  satin: 'Acetinado',
+  metallic: 'Metálico',
+  clearcoat: 'Verniz Alto-Brilho',
+  crystal: 'Cristal Iridescente',
+  stone: 'Rocha Mineral',
+};
+
+const UNIQUE_PROP_LABELS: Partial<Record<NonNullable<SkinDef['uniqueProp']>, string>> = {
+  trident: 'Tridente Dourado',
+  katanas: 'Katanas Cruzadas',
+  viking_shield: 'Escudo Nórdico',
+  pharaoh_nemes: 'Nemes Faraônico',
+  jackal_anubis: 'Cabeça de Chacal',
+  medusa_snakes: 'Coroa de Serpentes',
+  gasmask: 'Máscara Tática',
+  astronaut_dome: 'Domo EVA Dourado',
+  arcane_staff: 'Cajado Arcano',
+  dragon_crest: 'Crista de Dragão',
+  seraph_rings: 'Anéis de Serafim',
+  wolf_snout: 'Focinho & Presas',
+  wendigo_antlers: 'Galhada Glacial',
+  clown_ruff: 'Gola & Nariz',
+  cyclops_eye: 'Olho Único Gigante',
+  steampunk_cogs: 'Engrenagens a Vapor',
+  mummy_ribbons: 'Faixas & Escaravelho',
+  pirate_hook: 'Gancho Corsário',
+  skull_flames: 'Chamas Espectrais',
+  war_axe: 'Machado de Guerra',
+  halo_blades: 'Lâminas Orbitais',
+  plague_beak: 'Máscara de Bico',
+  knight_visor: 'Elmo de Cavaleiro',
+  shoulder_railguns: 'Canhões nos Ombros',
+  tactical_radio: 'Rádio Tático',
+  shaman_feathers: 'Cocar de Penas',
+  oni_mask: 'Máscara Oni',
+  dj_headphones: 'Fones DJ Luminosos',
+  bull_horns: 'Chifres de Touro',
+  scorpion_tail: 'Cauda de Escorpião',
+  nvg_array: 'Visão Noturna 4x',
+};
+
+function detectSoftwareWebGL(): boolean {
+  try {
+    const probe = document.createElement('canvas');
+    const gl = probe.getContext('webgl2') || probe.getContext('webgl');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const rendererStr = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '') : '';
+    const software = /swiftshader|llvmpipe|softpipe|mesa offscreen/i.test(rendererStr);
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return software;
+  } catch {
+    return false;
+  }
+}
+
+const Skin3DPreviewCanvas: React.FC<{ skinId: SkinId }> = ({ skinId }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const rigRef = useRef<PapaPauRig | null>(null);
+  const skinIdRef = useRef<SkinId>(skinId);
+  const yawRef = useRef<number>(0.35);
+  const dragRef = useRef<{ active: boolean; lastX: number }>({ active: false, lastX: 0 });
+
+  useEffect(() => {
+    skinIdRef.current = skinId;
+    if (rigRef.current) {
+      applySkinToPapaPauRig(rigRef.current, skinId);
+    }
+  }, [skinId]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const width = Math.max(200, container.clientWidth || 260);
+    const height = Math.max(200, container.clientHeight || 260);
+    const isSoftware = detectSoftwareWebGL();
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: !isSoftware,
+      alpha: true,
+      powerPreference: 'high-performance',
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isSoftware ? 1 : 2));
+    renderer.setSize(width, height);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    container.innerHTML = '';
+    container.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(34, width / height, 0.1, 40);
+    camera.position.set(0, 2.35, 6.2);
+    camera.lookAt(0, 1.95, 0);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    scene.environment = envRT.texture;
+    pmrem.dispose();
+
+    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x1e293b, 0.9);
+    const keyLight = new THREE.DirectionalLight(0xfff1d6, 2.2);
+    keyLight.position.set(3.5, 6.5, 4.5);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.1);
+    rimLight.position.set(-4.2, 4.0, -3.5);
+    scene.add(hemi, keyLight, rimLight);
+
+    const pedestal = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.45, 1.62, 0.14, 32),
+      new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.35, metalness: 0.72 }),
+    );
+    pedestal.position.y = -0.07;
+    const pedestalRim = new THREE.Mesh(
+      new THREE.TorusGeometry(1.48, 0.025, 8, 36),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.65, metalness: 0.8, roughness: 0.25 }),
+    );
+    pedestalRim.rotation.x = Math.PI / 2;
+    pedestalRim.position.y = 0.01;
+    scene.add(pedestal, pedestalRim);
+
+    const shadowTex = createContactShadowTexture();
+    const skinBump = createSkinOrganicBumpMap(2);
+    const fabricBump = createFabricWeaveBumpMap(2);
+    const metalBump = createBrushedMetalBumpMap(2);
+    const jerseyTex = createLakersJerseyTexture(2);
+
+    const rig = createPapaPauRig(shadowTex, { skinBump, fabricBump, metalBump, jerseyTex });
+    rig.weaponMount.visible = false;
+    rig.group.position.set(0, 0, 0);
+    applySkinToPapaPauRig(rig, skinIdRef.current);
+    scene.add(rig.group);
+    rigRef.current = rig;
+
+    const handleResize = () => {
+      if (!container) return;
+      const w = Math.max(180, container.clientWidth);
+      const h = Math.max(180, container.clientHeight);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    };
+    window.addEventListener('resize', handleResize);
+
+    let disposed = false;
+    let rafId = 0;
+    let lastTime = performance.now();
+
+    const stepFrame = () => {
+      if (disposed) return;
+      const now = performance.now();
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+
+      if (!dragRef.current.active) {
+        yawRef.current += dt * 0.52;
+      }
+      rig.group.rotation.y = yawRef.current;
+      const t = now * 0.001;
+      rig.bodyGroup.position.y = Math.sin(t * 2.2) * 0.03;
+      if (rig.stormHaloGroup.visible) {
+        rig.stormHaloGroup.rotation.z += dt * 1.1;
+      }
+      if (rig.skinControls.propSeraphRingsGroup.visible) {
+        rig.skinControls.propSeraphRingsGroup.rotation.y += dt * 0.9;
+      }
+      if (rig.skinControls.monsterMawGroup.visible) {
+        rig.jaw.rotation.x = 0.1 + Math.sin(t * 2.5) * 0.04;
+      }
+      renderer.render(scene, camera);
+
+      if (isSoftware) {
+        const gl = renderer.getContext() as WebGL2RenderingContext;
+        if (typeof gl.fenceSync === 'function') {
+          const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+          if (sync) {
+            gl.flush();
+            const poll = () => {
+              if (disposed) {
+                gl.deleteSync(sync);
+                return;
+              }
+              const res = gl.clientWaitSync(sync, 0, 0);
+              if (res === gl.WAIT_FAILED || res === gl.ALREADY_SIGNALED || res === gl.CONDITION_SATISFIED) {
+                gl.deleteSync(sync);
+                rafId = requestAnimationFrame(stepFrame);
+              } else {
+                setTimeout(poll, 4);
+              }
+            };
+            poll();
+            return;
+          }
+        }
+      }
+      rafId = requestAnimationFrame(stepFrame);
+    };
+    rafId = requestAnimationFrame(stepFrame);
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', handleResize);
+      rigRef.current = null;
+      scene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+        if (mesh.material) {
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const m of mats) m.dispose();
+        }
+      });
+      shadowTex.dispose();
+      skinBump.dispose();
+      fabricBump.dispose();
+      metalBump.dispose();
+      jerseyTex.dispose();
+      envRT.dispose();
+      renderer.dispose();
+      container.innerHTML = '';
+    };
+  }, []);
+
+  return (
+    <div
+      ref={containerRef}
+      onPointerDown={(e) => {
+        dragRef.current = { active: true, lastX: e.clientX };
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        if (!dragRef.current.active) return;
+        const dx = e.clientX - dragRef.current.lastX;
+        dragRef.current.lastX = e.clientX;
+        yawRef.current += dx * 0.014;
+      }}
+      onPointerUp={(e) => {
+        dragRef.current.active = false;
+        if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) {
+          (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+        }
+      }}
+      onPointerCancel={() => {
+        dragRef.current.active = false;
+      }}
+      className="w-full h-56 sm:h-64 lg:h-72 rounded-2xl bg-gradient-to-b from-zinc-900 via-zinc-950 to-black border border-zinc-800 cursor-grab active:cursor-grabbing touch-none overflow-hidden select-none"
+    />
+  );
+};
+
 interface SkinsModalProps {
   currentSkinId: SkinId;
   onSelectSkin: (skinId: SkinId) => void;
@@ -1581,6 +1880,7 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
     isSuited || isRobed || isArmored || variant === 'crow_lakers' || variant === 'beast_alpha'
       ? skin.secondaryCss
       : skin.primaryCss;
+  const uProp = skin.uniqueProp ?? 'none';
 
   return (
     <svg viewBox="0 0 64 64" className="w-14 h-14 shrink-0" aria-hidden="true">
@@ -1589,8 +1889,29 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
       {/* Back accessories behind torso/head */}
       {backAcc === 'wings' && (
         <g fill={variant === 'crow_lakers' ? '#18181b' : skin.accentCss} opacity="0.9">
-          <path d="M18 47 Q5 32 9 18 Q19 25 22 42 Z" />
-          <path d="M46 47 Q59 32 55 18 Q45 25 42 42 Z" />
+          {skin.wingStyle === 'bat' ? (
+            <>
+              <path d="M20 46 L5 24 L14 28 L10 17 L22 36 Z" />
+              <path d="M44 46 L59 24 L50 28 L54 17 L42 36 Z" />
+            </>
+          ) : skin.wingStyle === 'mecha' ? (
+            <>
+              <polygon points="20,45 5,27 8,21 22,36" />
+              <polygon points="44,45 59,27 56,21 42,36" />
+            </>
+          ) : skin.wingStyle === 'seraph' ? (
+            <>
+              <path d="M18 46 Q4 30 8 14 Q18 22 22 40 Z" />
+              <path d="M46 46 Q60 30 56 14 Q46 22 42 40 Z" />
+              <path d="M20 52 Q8 46 11 36 Q18 41 23 48 Z" opacity="0.75" />
+              <path d="M44 52 Q56 46 53 36 Q46 41 41 48 Z" opacity="0.75" />
+            </>
+          ) : (
+            <>
+              <path d="M18 47 Q5 32 9 18 Q19 25 22 42 Z" />
+              <path d="M46 47 Q59 32 55 18 Q45 25 42 42 Z" />
+            </>
+          )}
         </g>
       )}
       {backAcc === 'cape' && (
@@ -1614,6 +1935,63 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
             </>
           )}
         </g>
+      )}
+
+      {/* Katanas / Viking Shield / Steampunk Cogs / Seraph Rings */}
+      {uProp === 'katanas' && (
+        <g stroke="#facc15" strokeWidth="2.2" strokeLinecap="round">
+          <line x1="12" y1="14" x2="50" y2="54" />
+          <line x1="52" y1="14" x2="14" y2="54" />
+        </g>
+      )}
+      {uProp === 'viking_shield' && (
+        <g>
+          <circle cx="32" cy="43" r="14" fill="#7c2d12" stroke="#94a3b8" strokeWidth="2.2" />
+          <circle cx="32" cy="43" r="4" fill="#facc15" />
+        </g>
+      )}
+      {uProp === 'steampunk_cogs' && (
+        <g stroke="#f59e0b" strokeWidth="2" fill="none">
+          <circle cx="13" cy="36" r="5" strokeDasharray="3 2" />
+          <circle cx="51" cy="38" r="4.5" strokeDasharray="3 2" />
+        </g>
+      )}
+      {uProp === 'seraph_rings' && (
+        <g fill="none" stroke="#facc15" strokeWidth="1.4" opacity="0.85">
+          <ellipse cx="32" cy="34" rx="22" ry="9" transform="rotate(-24 32 34)" />
+          <ellipse cx="32" cy="34" rx="22" ry="9" transform="rotate(24 32 34)" />
+        </g>
+      )}
+      {uProp === 'halo_blades' && (
+        <g fill={skin.accentCss} opacity="0.9">
+          <polygon points="10,20 14,13 17,21" />
+          <polygon points="54,20 50,13 47,21" />
+          <polygon points="8,36 12,29 14,38" />
+          <polygon points="56,36 52,29 50,38" />
+        </g>
+      )}
+      {uProp === 'shoulder_railguns' && (
+        <g>
+          <rect x="7" y="33" width="11" height="5" rx="1.2" fill="#334155" stroke={skin.accentCss} strokeWidth="0.9" />
+          <rect x="46" y="33" width="11" height="5" rx="1.2" fill="#334155" stroke={skin.accentCss} strokeWidth="0.9" />
+          <circle cx="9" cy="35.5" r="1.3" fill={skin.accentCss} />
+          <circle cx="55" cy="35.5" r="1.3" fill={skin.accentCss} />
+        </g>
+      )}
+      {uProp === 'tactical_radio' && (
+        <g>
+          <rect x="47" y="35" width="5" height="9" rx="1" fill="#18181b" stroke={skin.accentCss} strokeWidth="0.8" />
+          <line x1="49.5" y1="35" x2="49.5" y2="23" stroke={skin.accentCss} strokeWidth="1.5" strokeLinecap="round" />
+        </g>
+      )}
+      {uProp === 'scorpion_tail' && (
+        <path
+          d="M38 52 Q55 44 52 24 Q49 14 42 17"
+          fill="none"
+          stroke={skin.accentCss}
+          strokeWidth="3"
+          strokeLinecap="round"
+        />
       )}
 
       {/* Zeus / Cosmic Emperor orbiting storm halo */}
@@ -1650,7 +2028,7 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
         </g>
       )}
 
-      {/* Halo / Laurel / Antenna above head */}
+      {/* Halo / Laurel / Antenna / Skull Flames above head */}
       {headgearExtra === 'halo' && (
         <ellipse
           cx="32"
@@ -1677,6 +2055,13 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
           strokeLinecap="round"
         />
       )}
+      {uProp === 'skull_flames' && (
+        <g fill={skin.accentCss} opacity="0.85">
+          <polygon points="22,16 25,7 29,15" />
+          <polygon points="29,14 32,5 35,14" />
+          <polygon points="35,15 39,7 42,16" />
+        </g>
+      )}
 
       {/* Torso */}
       {isPapaFace ? (
@@ -1685,15 +2070,52 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
         <path d="M15 56 C15 41, 49 41, 49 56 Z" fill={torsoFill} />
       )}
 
-      {pattern === 'striped' && (
-        <g stroke={skin.accentCss} strokeWidth="1.4" opacity="0.7">
-          <line x1="22" y1="45" x2="22" y2="56" />
-          <line x1="27" y1="44" x2="27" y2="56" />
-          <line x1="37" y1="44" x2="37" y2="56" />
-          <line x1="42" y1="45" x2="42" y2="56" />
+      {/* Surface Texture Indicators */}
+      {(pattern === 'striped' || skin.surfaceStyle === 'tiger_stripes') && (
+        <g stroke={skin.surfaceStyle === 'tiger_stripes' ? '#18181b' : skin.accentCss} strokeWidth="1.5" opacity="0.8">
+          <line x1="22" y1="45" x2="24" y2="56" />
+          <line x1="27" y1="44" x2="28" y2="56" />
+          <line x1="37" y1="44" x2="36" y2="56" />
+          <line x1="42" y1="45" x2="40" y2="56" />
         </g>
       )}
-      {pattern === 'camo' && (
+      {skin.surfaceStyle === 'harlequin' && (
+        <g fill={skin.secondaryCss} opacity="0.85">
+          <polygon points="26,44 30,49 26,54 22,49" />
+          <polygon points="38,44 42,49 38,54 34,49" />
+        </g>
+      )}
+      {skin.surfaceStyle === 'mummy_wraps' && (
+        <g stroke="#78350f" strokeWidth="1.2" opacity="0.65">
+          <line x1="19" y1="46" x2="44" y2="51" />
+          <line x1="19" y1="53" x2="45" y2="48" />
+        </g>
+      )}
+      {skin.surfaceStyle === 'magma_cracks' && (
+        <path d="M23 55 L28 48 L33 52 L39 45" fill="none" stroke={skin.accentCss} strokeWidth="1.6" />
+      )}
+      {skin.surfaceStyle === 'leopard_spots' && (
+        <g fill={skin.secondaryCss} opacity="0.72">
+          <circle cx="24" cy="48" r="2" />
+          <circle cx="38" cy="49" r="2.2" />
+          <circle cx="31" cy="52" r="1.8" />
+        </g>
+      )}
+      {skin.surfaceStyle === 'tartan_plaid' && (
+        <g stroke={skin.accentCss} strokeWidth="1.2" opacity="0.65">
+          <line x1="20" y1="48" x2="44" y2="48" />
+          <line x1="20" y1="53" x2="44" y2="53" />
+          <line x1="26" y1="44" x2="26" y2="56" />
+          <line x1="38" y1="44" x2="38" y2="56" />
+        </g>
+      )}
+      {skin.surfaceStyle === 'cyber_hex' && (
+        <path d="M22 49 L27 46 L32 49 L37 46 L42 49" fill="none" stroke={skin.accentCss} strokeWidth="1.3" opacity="0.85" />
+      )}
+      {(skin.surfaceStyle === 'glacier_ice' || skin.surfaceStyle === 'wood_bark' || skin.surfaceStyle === 'gold_filigree' || skin.surfaceStyle === 'bioluminescent') && (
+        <path d="M23 53 L29 46 L35 52 L41 46" fill="none" stroke={skin.accentCss} strokeWidth="1.3" opacity="0.78" />
+      )}
+      {(pattern === 'camo' || skin.surfaceStyle.startsWith('camo_')) && (
         <g fill={skin.accentCss} opacity="0.55">
           <circle cx="22" cy="50" r="2.8" />
           <circle cx="39" cy="49" r="3" />
@@ -1769,13 +2191,17 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
           )}
         </>
       )}
-      {isPapaFace && (
+      {isPapaFace && uProp !== 'mummy_ribbons' && (
         <g stroke="#27272a" strokeWidth="1.2" strokeLinecap="round" opacity="0.72">
           <line x1="25" y1="47" x2="29" y2="47" />
           <line x1="35" y1="47" x2="39" y2="47" />
           <line x1="26" y1="51" x2="29" y2="51" />
           <line x1="35" y1="51" x2="38" y2="51" />
         </g>
+      )}
+      {uProp === 'mummy_ribbons' && <polygon points="32,45 35,49 32,53 29,49" fill="#10b981" />}
+      {uProp === 'clown_ruff' && (
+        <path d="M20 42 Q26 46 32 42 Q38 46 44 42" fill="none" stroke="#f8fafc" strokeWidth="3" strokeLinecap="round" />
       )}
       {backAcc === 'scarf' && (
         <rect x="21" y="40" width="22" height="4.5" rx="2" fill={skin.accentCss} />
@@ -1784,29 +2210,48 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
         <path d="M24 44 Q32 51 40 44" fill="none" stroke="#facc15" strokeWidth="2.4" />
       )}
 
-      {/* Golden cane for Exu Bolinha / cane skins */}
+      {/* Hand-held Unique Props (Cane / Trident / Arcane Staff / Pirate Hook) */}
       {skin.hasCane && (
         <g>
           <line x1="53" y1="39" x2="53" y2="57" stroke="#18181b" strokeWidth="2.4" strokeLinecap="round" />
           <circle cx="53" cy="38" r="2.7" fill="#facc15" stroke="#78350f" strokeWidth="0.6" />
         </g>
       )}
+      {uProp === 'trident' && (
+        <g stroke="#facc15" strokeWidth="2" strokeLinecap="round">
+          <line x1="11" y1="18" x2="11" y2="57" />
+          <path d="M7 18 V24 H15 V18" fill="none" />
+          <line x1="11" y1="14" x2="11" y2="24" />
+        </g>
+      )}
+      {uProp === 'arcane_staff' && (
+        <g>
+          <line x1="11" y1="22" x2="11" y2="57" stroke="#78350f" strokeWidth="2.2" strokeLinecap="round" />
+          <circle cx="11" cy="18" r="4" fill="#a855f7" stroke="#facc15" strokeWidth="1" />
+        </g>
+      )}
+      {uProp === 'pirate_hook' && (
+        <path d="M11 49 V54 Q11 58 15 56" fill="none" stroke="#cbd5e1" strokeWidth="2.3" strokeLinecap="round" />
+      )}
+      {uProp === 'war_axe' && (
+        <g>
+          <line x1="11" y1="22" x2="11" y2="57" stroke="#78350f" strokeWidth="2.3" strokeLinecap="round" />
+          <path d="M6 21 Q11 26 6 32 L11 29 L16 32 Q11 26 16 21 Z" fill="#cbd5e1" stroke="#475569" strokeWidth="0.6" />
+        </g>
+      )}
 
       {/* Head */}
       {isPapaFace ? (
         <g>
-          {/* Pointed Goblin/Elf Ears */}
           <polygon points="21,27 12,24 20,33" fill={skin.primaryCss} stroke="#18181b" strokeWidth="0.8" />
           <polygon points="43,27 52,24 44,33" fill={skin.primaryCss} stroke="#18181b" strokeWidth="0.8" />
-          {/* Gaunt angular skull */}
           <path
             d="M22 17 Q32 15 42 17 L44 26 L41 34 L37 41 Q32 42 27 41 L23 34 L20 26 Z"
             fill={skin.primaryCss}
             stroke="#18181b"
             strokeWidth="0.9"
           />
-          {/* Sparse wispy dark stray hairs */}
-          {hatStyle === 'none' && (
+          {hatStyle === 'none' && uProp !== 'mummy_ribbons' && (
             <g stroke="#18181b" strokeWidth="1.1" strokeLinecap="round">
               <line x1="24" y1="17" x2="22" y2="12" />
               <line x1="28" y1="16" x2="28" y2="11" />
@@ -1817,10 +2262,10 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
         </g>
       ) : (
         <g>
-          {variant === 'beast_alpha' && (
+          {(variant === 'beast_alpha' || uProp === 'jackal_anubis') && (
             <g fill={skin.primaryCss}>
-              <polygon points="21,21 17,9 26,18" />
-              <polygon points="43,21 47,9 38,18" />
+              <polygon points="21,21 17,7 26,18" />
+              <polygon points="43,21 47,7 38,18" />
             </g>
           )}
           <rect
@@ -1834,7 +2279,31 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
         </g>
       )}
 
-      {/* Cyber Hair Spikes */}
+      {/* Medusa Snakes / Wendigo Antlers / Dragon Crest / Pharaoh Nemes */}
+      {uProp === 'medusa_snakes' && (
+        <g stroke="#10b981" strokeWidth="2.2" fill="none" strokeLinecap="round">
+          <path d="M23 19 Q17 11 21 8" />
+          <path d="M28 18 Q26 9 30 7" />
+          <path d="M36 18 Q38 9 34 7" />
+          <path d="M41 19 Q47 11 43 8" />
+        </g>
+      )}
+      {uProp === 'wendigo_antlers' && (
+        <g stroke="#e2e8f0" strokeWidth="2" fill="none" strokeLinecap="round">
+          <path d="M22 19 L14 8 M18 13 L21 8 M15 11 L11 12" />
+          <path d="M42 19 L50 8 M46 13 L43 8 M49 11 L53 12" />
+        </g>
+      )}
+      {uProp === 'dragon_crest' && (
+        <polygon points="32,18 28,9 32,13 36,9" fill="#facc15" />
+      )}
+      {uProp === 'pharaoh_nemes' && (
+        <g>
+          <path d="M16 40 L20 16 H44 L48 40 L43 41 L41 21 H23 L21 41 Z" fill="#1e40af" stroke="#facc15" strokeWidth="1.2" />
+          <circle cx="32" cy="17" r="2" fill="#facc15" />
+        </g>
+      )}
+
       {arch === 'cyber' && !isPapaFace && hatStyle === 'none' && (
         <g fill={skin.accentCss}>
           <polygon points="24,18 27,10 30,18" />
@@ -1848,14 +2317,35 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
           <polygon points="43,21 50,9 38,18" />
         </g>
       )}
-      {headgearExtra === 'crown' && (
+      {headgearExtra === 'crown' && uProp !== 'pharaoh_nemes' && (
         <polygon
           points="21,19 23,11 28,16 32,9 36,16 41,11 43,19"
           fill={skin.accentCss}
         />
       )}
+      {uProp === 'bull_horns' && (
+        <g fill="#fef3c7" stroke="#78350f" strokeWidth="0.7">
+          <path d="M21 22 Q10 18 11 9 Q15 15 22 18 Z" />
+          <path d="M43 22 Q54 18 53 9 Q49 15 42 18 Z" />
+        </g>
+      )}
+      {uProp === 'shaman_feathers' && (
+        <g stroke="#facc15" strokeWidth="2.2" strokeLinecap="round">
+          <line x1="25" y1="18" x2="19" y2="7" stroke={skin.accentCss} />
+          <line x1="29" y1="17" x2="27" y2="6" stroke="#ef4444" />
+          <line x1="35" y1="17" x2="37" y2="6" stroke="#38bdf8" />
+          <line x1="39" y1="18" x2="45" y2="7" stroke={skin.accentCss} />
+        </g>
+      )}
+      {uProp === 'dj_headphones' && (
+        <g>
+          <path d="M19 28 C19 14, 45 14, 45 28" fill="none" stroke={skin.accentCss} strokeWidth="2.4" />
+          <rect x="16.5" y="24" width="4.5" height="9" rx="2" fill="#18181b" stroke={skin.accentCss} strokeWidth="1" />
+          <rect x="43" y="24" width="4.5" height="9" rx="2" fill="#18181b" stroke={skin.accentCss} strokeWidth="1" />
+        </g>
+      )}
       {arch === 'blonde_boss' && hatStyle === 'none' && (
-        <rect x="20" y="14" width="24" height="7" rx="3" fill="#fde047" />
+        <rect x="20" y="14" width="24" height="7" rx="3" fill={skin.hairCss || '#fde047'} />
       )}
 
       {/* Hats & Helmets */}
@@ -1918,6 +2408,12 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
           <polygon points="32,12 24,5 29,12 32,7 35,12 40,5" fill={skin.accentCss} />
         </g>
       )}
+      {hatStyle === 'pirate_tricorn' && (
+        <g>
+          <path d="M14 19 L22 9 L32 14 L42 9 L50 19 Z" fill={skin.secondaryCss} stroke="#f59e0b" strokeWidth="1.2" />
+          <circle cx="32" cy="15" r="1.8" fill="#facc15" />
+        </g>
+      )}
       {hatStyle === 'cap' && (
         <g>
           <rect x="19" y="11" width="26" height="8" rx="3" fill={skin.secondaryCss} />
@@ -1931,9 +2427,42 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
           <rect x="20" y="17" width="24" height="2.5" fill={skin.accentCss} />
         </g>
       )}
+      {hatStyle === 'ushanka' && (
+        <g>
+          <rect x="18" y="10" width="28" height="10" rx="3" fill={skin.secondaryCss} stroke="#18181b" strokeWidth="0.8" />
+          <rect x="16" y="18" width="5" height="10" rx="2" fill={skin.secondaryCss} />
+          <rect x="43" y="18" width="5" height="10" rx="2" fill={skin.secondaryCss} />
+          <circle cx="32" cy="14" r="2" fill={skin.accentCss} />
+        </g>
+      )}
+      {hatStyle === 'turban' && (
+        <g>
+          <ellipse cx="32" cy="15" rx="14" ry="7" fill={skin.secondaryCss} stroke={skin.accentCss} strokeWidth="0.9" />
+          <circle cx="32" cy="13" r="2.4" fill={skin.accentCss} />
+        </g>
+      )}
+      {hatStyle === 'jester_cap' && (
+        <g>
+          <path d="M21 18 Q13 9 12 15 Q18 17 26 17 Z" fill={skin.secondaryCss} />
+          <path d="M43 18 Q51 9 52 15 Q46 17 38 17 Z" fill={skin.accentCss} />
+          <circle cx="12" cy="15" r="2" fill="#facc15" />
+          <circle cx="52" cy="15" r="2" fill="#facc15" />
+        </g>
+      )}
+      {hatStyle === 'helmet_tactical' && (
+        <g>
+          <path d="M18 21 C18 10, 46 10, 46 21 Z" fill={skin.secondaryCss} stroke="#09090b" strokeWidth="0.8" />
+          <rect x="27" y="12" width="10" height="4" rx="1" fill={skin.accentCss} opacity="0.85" />
+        </g>
+      )}
 
       {/* Eyewear / Eyes */}
-      {eyewear === 'neon_visor' ? (
+      {uProp === 'cyclops_eye' ? (
+        <g>
+          <circle cx="32" cy="26.5" r="6" fill="#fef08a" stroke={skin.accentCss} strokeWidth="1.6" />
+          <ellipse cx="32" cy="26.5" rx="2" ry="4" fill="#09090b" />
+        </g>
+      ) : eyewear === 'neon_visor' ? (
         <rect x="22" y="25" width="20" height="5.5" rx="2.5" fill={skin.accentCss} />
       ) : eyewear === 'shades' || eyewear === 'gold_shades' ? (
         <g>
@@ -1961,7 +2490,6 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
         </g>
       ) : isPapaFace ? (
         <g>
-          {/* Giant wide cream-yellow eyes with eerie lime/accent rim and big black pupils */}
           <circle cx="26.5" cy="25.5" r="4.6" fill={skin.eyeCss} stroke={skin.accentCss} strokeWidth="1.4" />
           <circle cx="37.5" cy="25.5" r="4.6" fill={skin.eyeCss} stroke={skin.accentCss} strokeWidth="1.4" />
           <circle cx="26" cy="25.2" r="2.6" fill="#09090b" />
@@ -1980,10 +2508,53 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
         </g>
       )}
 
+      {/* Clown Red Nose */}
+      {uProp === 'clown_ruff' && <circle cx="32" cy="30" r="2.8" fill="#dc2626" />}
+
+      {/* Tactical Gasmask / Plague Beak / Knight Visor / Oni Mask / NVG */}
+      {uProp === 'gasmask' && (
+        <g>
+          <circle cx="25" cy="35" r="3.4" fill="#27272a" stroke={skin.accentCss} strokeWidth="1" />
+          <circle cx="39" cy="35" r="3.4" fill="#27272a" stroke={skin.accentCss} strokeWidth="1" />
+          <rect x="28" y="32" width="8" height="6" rx="2" fill="#18181b" />
+        </g>
+      )}
+      {uProp === 'plague_beak' && (
+        <g>
+          <polygon points="27,27 37,27 32,39" fill="#d6d3d1" stroke="#18181b" strokeWidth="0.8" />
+          <circle cx="27" cy="25" r="2.8" fill="#18181b" stroke={skin.accentCss} strokeWidth="0.9" />
+          <circle cx="37" cy="25" r="2.8" fill="#18181b" stroke={skin.accentCss} strokeWidth="0.9" />
+        </g>
+      )}
+      {uProp === 'knight_visor' && (
+        <g>
+          <rect x="21" y="21" width="22" height="15" rx="3" fill="#64748b" stroke="#0f172a" strokeWidth="0.9" />
+          <line x1="24" y1="26" x2="40" y2="26" stroke="#09090b" strokeWidth="2.2" />
+        </g>
+      )}
+      {uProp === 'oni_mask' && (
+        <g>
+          <path d="M23 31 H41 L37 39 H27 Z" fill="#dc2626" stroke="#18181b" strokeWidth="0.7" />
+          <polygon points="26,31 27,27 29,31" fill="#f8fafc" />
+          <polygon points="35,31 37,27 38,31" fill="#f8fafc" />
+        </g>
+      )}
+      {uProp === 'nvg_array' && (
+        <g>
+          <rect x="21" y="19" width="22" height="3.5" rx="1" fill="#18181b" />
+          <circle cx="24" cy="23.5" r="2.3" fill="#18181b" stroke="#22c55e" strokeWidth="1.1" />
+          <circle cx="29" cy="23.5" r="2.3" fill="#18181b" stroke="#22c55e" strokeWidth="1.1" />
+          <circle cx="35" cy="23.5" r="2.3" fill="#18181b" stroke="#22c55e" strokeWidth="1.1" />
+          <circle cx="40" cy="23.5" r="2.3" fill="#18181b" stroke="#22c55e" strokeWidth="1.1" />
+        </g>
+      )}
+
       {/* Authentic Papa-Pau sharp nose, plump crimson O-lips & white drool */}
       {isPapaFace && (
         <g>
-          <path d="M32 27 L31 30.5 L33 31" fill="none" stroke="#18181b" strokeWidth="1" strokeLinecap="round" />
+          {uProp !== 'clown_ruff' && (
+            <path d="M32 27 L31 30.5 L33 31" fill="none" stroke="#18181b" strokeWidth="1" strokeLinecap="round" />
+          )}
           <ellipse cx="32" cy="36.2" rx="5.2" ry="4.1" fill="#991b1b" stroke="#09090b" strokeWidth="0.7" />
           <ellipse cx="32" cy="36.4" rx="2.7" ry="2.4" fill="#09090b" />
           <path
@@ -1995,18 +2566,23 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
 
       {/* Facial hair */}
       {facialHair === 'mustache' && (
-        <path d="M25 34 Q28.5 32 32 34 Q35.5 32 39 34" fill="none" stroke="#18181b" strokeWidth="2.3" strokeLinecap="round" />
+        <path d="M25 34 Q28.5 32 32 34 Q35.5 32 39 34" fill="none" stroke={skin.hairCss || '#18181b'} strokeWidth="2.3" strokeLinecap="round" />
       )}
       {facialHair === 'goatee' && (
-        <polygon points="29,35 35,35 32,41" fill="#18181b" />
+        <polygon points="29,35 35,35 32,41" fill={skin.hairCss || '#18181b'} />
       )}
       {facialHair === 'full_beard' && (
-        <polygon points="24,33 40,33 32,45" fill="#f8fafc" />
+        <polygon points="24,33 40,33 32,45" fill={skin.hairCss || '#f8fafc'} />
       )}
 
       {/* Crow Beak */}
       {(variant === 'crow_lakers' || arch === 'crow') && (
         <polygon points="29,30 35,30 32,37.5" fill="#facc15" stroke="#78350f" strokeWidth="0.5" />
+      )}
+
+      {/* Translucent Gold Astronaut EVA Dome */}
+      {uProp === 'astronaut_dome' && (
+        <circle cx="32" cy="29" r="14.5" fill="#f59e0b" fillOpacity="0.28" stroke="#fbbf24" strokeWidth="1.5" />
       )}
     </svg>
   );
@@ -2077,7 +2653,7 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
   };
 
   const equippedSkin = useMemo(
-    () => SKIN_CATALOG.find((s) => s.id === currentSkinId),
+    () => SKIN_CATALOG.find((s) => s.id === currentSkinId) ?? SKIN_CATALOG[0],
     [currentSkinId],
   );
 
@@ -2090,19 +2666,24 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
     { id: 'cosmico', label: `Cósmico (${categoryCounts.cosmico})` },
   ];
 
+  const propLabel =
+    equippedSkin.uniqueProp && equippedSkin.uniqueProp !== 'none'
+      ? UNIQUE_PROP_LABELS[equippedSkin.uniqueProp]
+      : null;
+
   return (
-    <div className="fixed inset-0 bg-zinc-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-50">
-      <div className="max-w-4xl w-full max-h-[92dvh] flex flex-col theme-surface backdrop-blur-md border-2 border-amber-400/80 rounded-3xl p-4 sm:p-5 text-white shadow-2xl">
+    <div className="fixed inset-0 bg-zinc-950/92 flex items-center justify-center p-2.5 sm:p-4 z-50">
+      <div className="max-w-5xl w-full max-h-[93dvh] flex flex-col bg-zinc-900 border-2 border-amber-400/80 rounded-3xl p-4 sm:p-5 text-white shadow-2xl">
         <div className="flex justify-between items-center mb-2.5 shrink-0 gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <Palette className="w-6 h-6 text-amber-300 theme-accent-text shrink-0" />
             <div className="min-w-0">
               <h2 className="font-game text-lg sm:text-2xl text-amber-300 theme-accent-text leading-none truncate">
-                Menu de Skins 3D ({SKIN_CATALOG.length} Skins)
+                Menu de Skins 3D ({SKIN_CATALOG.length} Skins Únicas)
               </h2>
               <p className="text-[11px] sm:text-xs text-zinc-400 mt-1 truncate">
-                Todas as {SKIN_CATALOG.length} skins liberadas · Equipada:{' '}
-                <span className="text-emerald-300 theme-secondary-text font-semibold">{equippedSkin?.name ?? 'Clássico'}</span>
+                Cada skin possui material PBR e traço 3D exclusivos · Equipada:{' '}
+                <span className="text-emerald-300 theme-secondary-text font-semibold">{equippedSkin.name}</span>
               </p>
             </div>
           </div>
@@ -2132,7 +2713,7 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={`Buscar entre as ${SKIN_CATALOG.length} skins (ex: Zé Pilintra, Malandro, Zeus, Samurai, Faraó...)`}
+            placeholder={`Buscar entre as ${SKIN_CATALOG.length} skins (ex: Zé Pilintra, Tigre, Poseidon, Anúbis, Samurai...)`}
             className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl pl-9 pr-3 py-2 text-xs sm:text-sm text-white outline-none"
           />
         </div>
@@ -2153,46 +2734,74 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
           ))}
         </div>
 
-        <div
-          ref={gridScrollRef}
-          className="flex-1 min-h-0 overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 content-start"
-        >
-          {pageItems.length === 0 ? (
-            <div className="col-span-full text-center text-zinc-500 text-sm py-10">
-              Nenhuma skin encontrada para &ldquo;{search}&rdquo;.
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[270px_1fr] gap-3">
+          {/* Live Interactive 3D Studio Preview */}
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 flex flex-col gap-2 shrink-0">
+            <Skin3DPreviewCanvas skinId={equippedSkin.id} />
+            <div className="min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-game text-sm sm:text-base text-amber-300 truncate">{equippedSkin.name}</h3>
+                <span className="text-[10px] font-semibold text-zinc-400 shrink-0">Arraste 360°</span>
+              </div>
+              <p className="text-[11px] text-zinc-400 mt-1 line-clamp-3">{equippedSkin.desc}</p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <span className="text-[10px] bg-zinc-900 border border-zinc-700 text-zinc-200 px-2 py-0.5 rounded-md">
+                  {SURFACE_STYLE_LABELS[equippedSkin.surfaceStyle]}
+                </span>
+                <span className="text-[10px] bg-zinc-900 border border-zinc-700 text-amber-200 px-2 py-0.5 rounded-md">
+                  {MATERIAL_FINISH_LABELS[equippedSkin.materialFinish]}
+                </span>
+                {propLabel && (
+                  <span className="text-[10px] bg-emerald-950/70 border border-emerald-700/70 text-emerald-300 px-2 py-0.5 rounded-md">
+                    {propLabel}
+                  </span>
+                )}
+              </div>
             </div>
-          ) : (
-            pageItems.map((skin) => {
-              const equipped = skin.id === currentSkinId;
-              return (
-                <button
-                  key={skin.id}
-                  onClick={() => onSelectSkin(skin.id)}
-                  className={`text-left rounded-2xl border-2 p-2.5 flex items-center gap-2.5 transition cursor-pointer ${
-                    equipped
-                      ? 'bg-amber-950/50 border-amber-400 shadow-lg'
-                      : 'bg-zinc-950 border-zinc-800 hover:border-zinc-500'
-                  }`}
-                >
-                  <SkinAvatarPreview skin={skin} />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="font-game text-xs sm:text-sm text-white truncate">
-                        {skin.name}
-                      </span>
-                      {equipped && (
-                        <span className="bg-emerald-500 text-zinc-950 text-[9px] font-bold px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0">
-                          <Check className="w-2.5 h-2.5" />
-                          <span>USO</span>
+          </div>
+
+          {/* Skin Selection Cards Grid */}
+          <div
+            ref={gridScrollRef}
+            className="min-h-0 overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 gap-2.5 content-start"
+          >
+            {pageItems.length === 0 ? (
+              <div className="col-span-full text-center text-zinc-500 text-sm py-10">
+                Nenhuma skin encontrada para &ldquo;{search}&rdquo;.
+              </div>
+            ) : (
+              pageItems.map((skin) => {
+                const equipped = skin.id === currentSkinId;
+                return (
+                  <button
+                    key={skin.id}
+                    onClick={() => onSelectSkin(skin.id)}
+                    className={`text-left rounded-2xl border-2 p-2.5 flex items-center gap-2.5 transition cursor-pointer ${
+                      equipped
+                        ? 'bg-amber-950/50 border-amber-400 shadow-lg'
+                        : 'bg-zinc-950 border-zinc-800 hover:border-zinc-500'
+                    }`}
+                  >
+                    <SkinAvatarPreview skin={skin} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="font-game text-xs sm:text-sm text-white truncate">
+                          {skin.name}
                         </span>
-                      )}
+                        {equipped && (
+                          <span className="bg-emerald-500 text-zinc-950 text-[9px] font-bold px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0">
+                            <Check className="w-2.5 h-2.5" />
+                            <span>USO</span>
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-zinc-400 mt-0.5 line-clamp-2">{skin.desc}</p>
                     </div>
-                    <p className="text-[11px] text-zinc-400 mt-0.5 line-clamp-2">{skin.desc}</p>
-                  </div>
-                </button>
-              );
-            })
-          )}
+                  </button>
+                );
+              })
+            )}
+          </div>
         </div>
 
         {/* Pagination Footer */}
@@ -2201,6 +2810,17 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
             {items.length} skin{items.length !== 1 ? 's' : ''} · Página {safePage} de {totalPages}
           </span>
           <div className="flex items-center gap-1.5">
+            {totalPages > 2 && (
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setPage(1)}
+                className="hidden sm:inline-flex bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 border border-zinc-700 rounded-xl px-2 py-1.5 text-zinc-300 font-num cursor-pointer disabled:cursor-default"
+                title="Primeira página"
+              >
+                1
+              </button>
+            )}
             <button
               type="button"
               disabled={safePage <= 1}
@@ -2219,6 +2839,17 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
               <span>Próxima</span>
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
+            {totalPages > 2 && (
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage(totalPages)}
+                className="hidden sm:inline-flex bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 border border-zinc-700 rounded-xl px-2 py-1.5 text-zinc-300 font-num cursor-pointer disabled:cursor-default"
+                title="Última página"
+              >
+                {totalPages}
+              </button>
+            )}
           </div>
         </div>
       </div>
