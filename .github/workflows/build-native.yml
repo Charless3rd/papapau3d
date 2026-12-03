@@ -1,0 +1,84 @@
+name: Build APK & Windows EXE
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'URL do servidor online (opcional, ex: https://seu-app.run.app)'
+        required: false
+        default: ''
+  push:
+    branches:
+      - main
+
+jobs:
+  build-android-apk:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web bundle
+        env:
+          VITE_SERVER_URL: ${{ github.event.inputs.server_url }}
+        run: npm run build
+
+      - name: Init & sync Capacitor Android
+        run: |
+          if [ ! -d "android" ]; then npx cap add android; fi
+          npx cap sync android
+
+      - name: Build Debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: papa-pau-3d-android-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
+  build-windows-exe:
+    name: Build Windows EXE
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies & Electron packager
+        run: |
+          npm ci
+          npm install --no-save electron electron-builder
+
+      - name: Build Windows EXE (Installer + Portable)
+        env:
+          VITE_SERVER_URL: ${{ github.event.inputs.server_url }}
+        run: |
+          npm run build
+          npm run build:server
+          npx electron-builder --config electron-builder.json --win
+
+      - name: Upload EXE artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: papa-pau-3d-windows-exe
+          path: release/*.exe

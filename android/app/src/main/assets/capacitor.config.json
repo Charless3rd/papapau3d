@@ -1,0 +1,14 @@
+{
+	"appId": "com.papapau3d.game",
+	"appName": "Papa-Pau 3D",
+	"webDir": "dist",
+	"backgroundColor": "#09090b",
+	"server": {
+		"androidScheme": "https",
+		"cleartext": true
+	},
+	"android": {
+		"allowMixedContent": true,
+		"backgroundColor": "#09090b"
+	}
+}

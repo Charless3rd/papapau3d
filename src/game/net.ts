@@ -1,3 +1,4 @@
+import { getServerBase, isNativeCapacitorApp } from './serverConfig';
 import type {
   ActiveGlobalThemeState,
   ActiveRoomEvent,
@@ -154,11 +155,18 @@ export class MultiplayerClient {
 
   private openSocket(): void {
     if (!this.active) return;
-    this.callbacks.onConnectionChange(false, true);
 
-    const configuredServer = (import.meta.env.VITE_SERVER_URL as string | undefined)
-      ?.trim()
-      .replace(/\/+$/, '');
+    const configuredServer = getServerBase();
+    if (!configuredServer && isNativeCapacitorApp()) {
+      this.active = false;
+      this.callbacks.onConnectionChange(false, false);
+      this.callbacks.onError(
+        'Configure o endereço do servidor online (ou faça build com VITE_SERVER_URL) para jogar Multiplayer no APK.',
+      );
+      return;
+    }
+
+    this.callbacks.onConnectionChange(false, true);
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = configuredServer
       ? `${configuredServer.replace(/^http/i, 'ws')}/ws`

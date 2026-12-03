@@ -32,7 +32,9 @@ const MAX_ROOMS = 64;
 const MAX_PLAYERS_PER_ROOM = 16;
 const SUPER_OWNER_NICK = 'PapadorMaster';
 const SUPER_OWNER_KEY = 'papadormaster';
-const DATA_DIR = path.resolve(__dirname, 'data');
+const DATA_DIR = process.env.DATA_DIR
+  ? path.resolve(process.env.DATA_DIR)
+  : path.resolve(__dirname, 'data');
 const STORE_PATH = path.resolve(DATA_DIR, 'accounts.json');
 const SESSION_COOKIE = 'papapau_sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -553,6 +555,24 @@ function clearSessionCookie(req: Request, res: Response): void {
   res.setHeader('Set-Cookie', attrs.join('; '));
 }
 
+function isTrustedNativeOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol === 'capacitor:' || parsed.protocol === 'ionic:' || parsed.protocol === 'app:') {
+      return true;
+    }
+    if (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 function verifyMutationRequest(req: Request): boolean {
   const xrw = req.headers['x-requested-with'];
   const origin = req.headers.origin;
@@ -560,7 +580,9 @@ function verifyMutationRequest(req: Request): boolean {
   if (origin && host) {
     try {
       const originHost = new URL(origin).host;
-      if (originHost !== host) return false;
+      if (originHost !== host && !(isTrustedNativeOrigin(origin) && xrw === 'XMLHttpRequest')) {
+        return false;
+      }
     } catch {
       return false;
     }
@@ -903,6 +925,33 @@ async function startServer(): Promise<void> {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '16kb' }));
+
+  app.use('/api', (req, res, next) => {
+    const origin = req.headers.origin;
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    if (origin) {
+      let allowed = false;
+      try {
+        if (new URL(origin).host === host || isTrustedNativeOrigin(origin)) {
+          allowed = true;
+        }
+      } catch {
+        allowed = false;
+      }
+      if (allowed) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Credentials', 'true');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      }
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, rooms: rooms.size });
@@ -1394,13 +1443,22 @@ async function startServer(): Promise<void> {
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        watch: null,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    if (fs.existsSync(distDir)) {
+    const candidates = [
+      process.env.DIST_DIR ? path.resolve(process.env.DIST_DIR) : '',
+      path.resolve(__dirname, 'dist'),
+      path.resolve(__dirname, '..', 'dist'),
+    ].filter(Boolean);
+    const distDir = candidates.find((dir) => fs.existsSync(path.join(dir, 'index.html')));
+    if (distDir) {
       app.use(express.static(distDir));
       app.get('*', (_req, res) => {
         res.sendFile(path.join(distDir, 'index.html'));
@@ -3875,8 +3933,9 @@ async function startServer(): Promise<void> {
     }
   }, 15000);
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Papa-Pau 3D server listening on http://0.0.0.0:${PORT}`);
+  const listenHost = process.env.HOST || '0.0.0.0';
+  httpServer.listen(PORT, listenHost, () => {
+    console.log(`Papa-Pau 3D server listening on http://${listenHost}:${PORT}`);
   });
 
   const shutdown = () => {
