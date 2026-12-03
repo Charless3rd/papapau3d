@@ -1140,7 +1140,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <Crosshair className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
                 <span className="font-game font-bold text-emerald-200">1ª PESSOA</span>
                 <span className="text-emerald-100/85">
-                  · Clique p/ mirar (ESC solta) · Segure Botão Direito p/ Mira Avançada &amp; Zoom · V troca câmera
+                  · Clique p/ travar mira · ESC e TAB mantêm cursor · Botão Direito Mira Avançada &amp; Zoom · V troca câmera (solta cursor)
                 </span>
               </div>
             )}

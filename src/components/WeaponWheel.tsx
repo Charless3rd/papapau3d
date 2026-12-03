@@ -109,224 +109,8 @@ function computeWeaponStats(w: WeaponDef) {
   return { damage, fireRate, accuracy, range };
 }
 
-type SilhouetteKind =
-  | 'pistol'
-  | 'revolver'
-  | 'atomizer'
-  | 'flare'
-  | 'smg'
-  | 'micro_smg'
-  | 'shotgun'
-  | 'double_barrel'
-  | 'assault_rifle'
-  | 'bullpup'
-  | 'lmg'
-  | 'sniper'
-  | 'minigun'
-  | 'railgun'
-  | 'rpg'
-  | 'grenade_launcher';
+import { WeaponSilhouette } from './weaponIcons';
 
-function getSilhouetteKind(w: WeaponDef): SilhouetteKind {
-  const id = w.id;
-  if (id === 'up_n_atomizer') return 'atomizer';
-  if (id === 'pistola_sinalizadora' || id === 'pistola_choque') return 'flare';
-  if (id.startsWith('revolver_') || id === 'pistola_perico') return 'revolver';
-  if (w.category === 'pistols') return 'pistol';
-
-  if (id === 'micro_smg' || id === 'mini_smg') return 'micro_smg';
-  if (w.category === 'smgs') return 'smg';
-
-  if (
-    id === 'escopeta_cano_duplo' ||
-    id === 'escopeta_cano_serrado' ||
-    id === 'mosquete'
-  ) {
-    return 'double_barrel';
-  }
-  if (w.category === 'shotguns') return 'shotgun';
-
-  if (id === 'rifle_bullpup_mk2' || id === 'rifle_avancado') return 'bullpup';
-  if (w.category === 'assault_rifles') return 'assault_rifle';
-
-  if (w.category === 'lmgs') return 'lmg';
-  if (w.category === 'snipers') return 'sniper';
-
-  if (id === 'minigun' || id === 'arauto_da_viuva' || id === 'admin_minigun') return 'minigun';
-  if (id === 'canhao_eletrico') return 'railgun';
-  if (id === 'lanca_foguetes' || id === 'lanca_misseis_teleguiado') return 'rpg';
-  return 'grenade_launcher';
-}
-
-const WeaponSilhouette: React.FC<{ weapon: WeaponDef; active: boolean }> = ({ weapon, active }) => {
-  const kind = getSilhouetteKind(weapon);
-  const body = active ? '#ffffff' : '#bcc5d1';
-  const dark = active ? '#7ca3c7' : '#4b5563';
-  const stroke = '#09090b';
-
-  return (
-    <g
-      stroke={stroke}
-      strokeWidth="2.1"
-      strokeLinejoin="round"
-      strokeLinecap="round"
-    >
-      {kind === 'pistol' && (
-        <g>
-          <path d="M-24,-8 L22,-8 L22,-1 L10,-1 L7,3 L-5,3 L-8,16 L-19,16 L-15,0 L-24,-1 Z" fill={body} />
-          <path d="M-19,-11 L-15,-11 L-15,-8 L-19,-8 Z M16,-11 L20,-11 L20,-8 L16,-8 Z" fill={dark} />
-          <path d="M-4,0 L4,0 L3,6 L-5,6 Z" fill="none" strokeWidth="1.6" />
-          <rect x="-15" y="1" width="7" height="12" rx="1" fill={dark} />
-        </g>
-      )}
-
-      {kind === 'revolver' && (
-        <g>
-          <path d="M-24,-5 L-11,-9 L26,-9 L26,-3 L6,-3 L4,3 L-7,3 L-11,16 L-21,15 L-16,1 Z" fill={body} />
-          <rect x="-6" y="-8" width="12" height="9" rx="1.5" fill={dark} />
-          <path d="M-3,3 L4,3 L2,8 L-5,8 Z" fill="none" strokeWidth="1.5" />
-        </g>
-      )}
-
-      {kind === 'flare' && (
-        <g>
-          <path d="M-22,-9 L18,-9 L18,0 L6,0 L3,4 L-6,4 L-9,16 L-19,16 L-15,1 L-22,1 Z" fill={body} />
-          <rect x="2" y="-7" width="16" height="5" fill={dark} />
-          <path d="M-4,0 L3,0 L2,6 L-5,6 Z" fill="none" strokeWidth="1.5" />
-        </g>
-      )}
-
-      {kind === 'atomizer' && (
-        <g>
-          <path d="M-24,-6 L4,-10 L14,-6 L26,-4 L26,2 L14,4 L4,5 L-6,5 L-10,17 L-20,16 L-15,2 L-24,1 Z" fill={body} />
-          <line x1="16" y1="-9" x2="16" y2="7" stroke={body} strokeWidth="2.4" />
-          <line x1="21" y1="-7" x2="21" y2="5" stroke={body} strokeWidth="2.2" />
-          <circle cx="0" cy="-2" r="3.5" fill={dark} />
-        </g>
-      )}
-
-      {kind === 'micro_smg' && (
-        <g>
-          <path d="M-24,-7 L16,-7 L16,1 L26,1 L26,4 L16,4 L16,5 L-20,5 L-20,-1 L-24,-1 Z" fill={body} />
-          <rect x="-8" y="5" width="9" height="14" rx="1" fill={dark} />
-          <rect x="-6" y="18" width="6" height="6" fill={body} />
-          <path d="M-22,-7 L-28,-3 L-28,4 L-20,4" fill="none" strokeWidth="2" />
-        </g>
-      )}
-
-      {kind === 'smg' && (
-        <g>
-          <path d="M-34,-5 L-18,-9 L18,-9 L22,-5 L34,-5 L34,-1 L20,-1 L16,4 L-4,4 L-8,14 L-16,14 L-12,4 L-34,7 Z" fill={body} />
-          <rect x="-2" y="4" width="6" height="14" rx="1" transform="rotate(8 -2 4)" fill={dark} />
-          <rect x="10" y="4" width="5" height="9" rx="1" fill={dark} />
-          <rect x="-8" y="-13" width="12" height="4" fill={dark} />
-        </g>
-      )}
-
-      {kind === 'shotgun' && (
-        <g>
-          <path d="M-40,2 L-22,-5 L20,-5 L40,-5 L40,-1 L16,-1 L14,3 L34,3 L34,6 L10,6 L-12,6 L-19,12 L-38,14 Z" fill={body} />
-          <rect x="8" y="-1" width="18" height="6" rx="1" fill={dark} />
-          <path d="M-14,5 L-9,5 L-11,10 L-16,10 Z" fill="none" strokeWidth="1.5" />
-        </g>
-      )}
-
-      {kind === 'double_barrel' && (
-        <g>
-          <path d="M-38,3 L-20,-4 L40,-4 L40,2 L-6,2 L-16,10 L-36,12 Z" fill={body} />
-          <line x1="-8" y1="-1" x2="39" y2="-1" stroke={dark} strokeWidth="1.6" />
-          <rect x="-20" y="-3" width="13" height="6" fill={dark} />
-        </g>
-      )}
-
-      {kind === 'assault_rifle' && (
-        <g>
-          <path d="M-40,-1 L-20,-7 L16,-7 L24,-4 L40,-4 L40,-1 L24,-1 L22,2 L-8,2 L-12,12 L-19,12 L-16,2 L-40,7 Z" fill={body} />
-          <path d="M-3,2 L4,2 L8,16 L0,17 Z" fill={dark} />
-          <rect x="-8" y="-12" width="16" height="5" rx="1" fill={dark} />
-          <rect x="12" y="2" width="4" height="7" fill={dark} />
-        </g>
-      )}
-
-      {kind === 'bullpup' && (
-        <g>
-          <path d="M-34,-7 L18,-7 L24,-4 L38,-4 L38,0 L24,0 L20,3 L-30,5 L-34,9 Z" fill={body} />
-          <path d="M-6,-13 L14,-13 L16,-7 L-8,-7 Z" fill={dark} />
-          <rect x="-24" y="4" width="8" height="12" rx="1" fill={dark} />
-          <rect x="-10" y="3" width="6" height="11" rx="1" fill={body} />
-        </g>
-      )}
-
-      {kind === 'lmg' && (
-        <g>
-          <path d="M-44,-3 L-22,-8 L18,-8 L22,-5 L44,-5 L44,-1 L22,-1 L20,3 L-12,3 L-16,13 L-23,13 L-20,3 L-44,8 Z" fill={body} />
-          <rect x="-6" y="3" width="15" height="13" rx="1.5" fill={dark} />
-          <rect x="-12" y="-12" width="18" height="4" fill={dark} />
-          <line x1="20" y1="3" x2="26" y2="12" stroke={dark} strokeWidth="2.2" />
-          <line x1="20" y1="3" x2="16" y2="12" stroke={dark} strokeWidth="2.2" />
-        </g>
-      )}
-
-      {kind === 'sniper' && (
-        <g>
-          <path d="M-44,0 L-22,-5 L16,-5 L44,-5 L46,-7 L46,-1 L44,-3 L16,-3 L10,3 L-12,3 L-16,13 L-23,13 L-20,3 L-44,8 Z" fill={body} />
-          <path d="M-12,-13 L14,-13 L16,-10 L12,-9 L-10,-9 L-14,-10 Z" fill={dark} />
-          <line x1="-5" y1="-9" x2="-5" y2="-5" stroke={stroke} strokeWidth="2" />
-          <line x1="6" y1="-9" x2="6" y2="-5" stroke={stroke} strokeWidth="2" />
-          <rect x="-4" y="3" width="11" height="8" rx="1" fill={dark} />
-          <line x1="14" y1="3" x2="19" y2="12" stroke={dark} strokeWidth="2" />
-        </g>
-      )}
-
-      {kind === 'minigun' && (
-        <g>
-          {/* Rear chainsaw handle & motor */}
-          <path d="M-44,-2 L-36,-8 L-22,-8 L-18,-10 L6,-10 L10,-6 L10,8 L-18,8 L-26,6 L-44,6 Z" fill={body} />
-          <path d="M-42,0 L-32,0 L-32,4 L-42,4 Z" fill="none" strokeWidth="1.8" />
-          {/* Top vertical carry handle */}
-          <path d="M-12,-10 L-12,-17 L-3,-17 L-3,-10" fill="none" stroke={body} strokeWidth="3.2" />
-          <rect x="-15" y="-19" width="15" height="3.5" rx="1" fill={dark} />
-          {/* Lower ammo drum */}
-          <rect x="-18" y="6" width="16" height="9" rx="2" fill={dark} />
-          {/* 6-barrel cluster + clamp collars */}
-          <rect x="10" y="-5" width="35" height="2.4" fill={body} />
-          <rect x="10" y="-1.2" width="35" height="2.4" fill={body} />
-          <rect x="10" y="2.6" width="35" height="2.4" fill={body} />
-          <rect x="22" y="-6.5" width="3.5" height="13" fill={dark} />
-          <rect x="38" y="-6.5" width="3.5" height="13" fill={dark} />
-        </g>
-      )}
-
-      {kind === 'railgun' && (
-        <g>
-          <path d="M-42,-2 L-22,-8 L14,-8 L44,-6 L44,-1 L16,-1 L16,2 L44,2 L44,6 L14,6 L-12,6 L-17,14 L-25,14 L-21,5 L-42,7 Z" fill={body} />
-          <rect x="16" y="-2" width="24" height="5" fill={dark} />
-          <rect x="-12" y="-13" width="20" height="5" fill={dark} />
-        </g>
-      )}
-
-      {kind === 'rpg' && (
-        <g>
-          <path d="M-40,-5 L22,-5 L22,4 L-40,4 L-44,6 L-44,-7 Z" fill={body} />
-          <path d="M22,-4 L34,-8 L44,0 L34,8 L22,3 Z" fill={dark} />
-          <rect x="-12" y="4" width="6" height="11" fill={dark} />
-          <rect x="4" y="4" width="5" height="10" fill={dark} />
-          <rect x="-16" y="-10" width="9" height="5" fill={dark} />
-        </g>
-      )}
-
-      {kind === 'grenade_launcher' && (
-        <g>
-          <path d="M-36,-2 L-18,-7 L-6,-7 L-4,-11 L10,-11 L12,-6 L36,-6 L36,2 L12,2 L10,9 L-6,9 L-8,3 L-18,3 L-22,12 L-29,12 L-25,3 L-36,7 Z" fill={body} />
-          <circle cx="3" cy="-1" r="7.5" fill={dark} />
-          <circle cx="0" cy="-3" r="1.8" fill={stroke} stroke="none" />
-          <circle cx="6" cy="-3" r="1.8" fill={stroke} stroke="none" />
-          <circle cx="3" cy="2" r="1.8" fill={stroke} stroke="none" />
-        </g>
-      )}
-    </g>
-  );
-};
 
 export const WeaponWheel: React.FC<WeaponWheelProps> = ({
   open,
@@ -337,6 +121,7 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
   onClose,
 }) => {
   const wheelBoxRef = useRef<HTMLDivElement | null>(null);
+  const virtualCursorRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const themeUi = globalTheme ? getGlobalThemeDef(globalTheme.id)?.ui ?? null : null;
   const wheelAccent = themeUi?.accentHex ?? '#60b5ff';
   const wheelSecondary = themeUi?.secondaryHex ?? '#bae6fd';
@@ -371,7 +156,9 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
   >({});
 
   useEffect(() => {
-    if (!open || !currentWeapon) return;
+    if (!open) return;
+    virtualCursorRef.current = { x: 0, y: 0 };
+    if (!currentWeapon) return;
     const slot = getSlotForWeapon(currentWeapon);
     setSelectedSlot(slot);
     setRememberedWeaponBySlot((prev) => ({
@@ -453,21 +240,10 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [open, onClose, stepWithinSlot]);
 
-  // Radial mouse tracking across the full viewport while open (with center deadzone for < > buttons)
-  const updateSlotFromClientPoint = useCallback(
-    (clientX: number, clientY: number) => {
-      const el = wheelBoxRef.current;
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      const dx = clientX - cx;
-      const dy = clientY - cy;
+  const updateSlotFromDelta = useCallback(
+    (dx: number, dy: number, minDeadzone = 20) => {
       const dist = Math.hypot(dx, dy);
-      const scale = rect.width / SVG_SIZE;
-      const innerDeadzone = (R_INNER - 4) * scale;
-      if (dist < innerDeadzone) return;
-
+      if (dist < minDeadzone) return;
       let ang = Math.atan2(dy, dx) - START_OFFSET;
       while (ang < 0) ang += Math.PI * 2;
       while (ang >= Math.PI * 2) ang -= Math.PI * 2;
@@ -480,10 +256,42 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
     [selectedSlot, activateSlot],
   );
 
+  // Radial mouse tracking across the full viewport while open (supports both unlocked & FPS pointer-locked movement)
+  const updateSlotFromClientPoint = useCallback(
+    (clientX: number, clientY: number) => {
+      const el = wheelBoxRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const dx = clientX - cx;
+      const dy = clientY - cy;
+      const scale = rect.width / SVG_SIZE;
+      const innerDeadzone = (R_INNER - 4) * scale;
+      updateSlotFromDelta(dx, dy, innerDeadzone);
+    },
+    [updateSlotFromDelta],
+  );
+
   useEffect(() => {
     if (!open) return;
     const onWinPointerMove = (e: PointerEvent) => {
       if (e.pointerType === 'touch') return;
+      if (document.pointerLockElement) {
+        const vx = virtualCursorRef.current.x + (e.movementX || 0);
+        const vy = virtualCursorRef.current.y + (e.movementY || 0);
+        const len = Math.hypot(vx, vy);
+        const maxR = 160;
+        if (len > maxR) {
+          virtualCursorRef.current.x = (vx / len) * maxR;
+          virtualCursorRef.current.y = (vy / len) * maxR;
+        } else {
+          virtualCursorRef.current.x = vx;
+          virtualCursorRef.current.y = vy;
+        }
+        updateSlotFromDelta(virtualCursorRef.current.x, virtualCursorRef.current.y, 24);
+        return;
+      }
       updateSlotFromClientPoint(e.clientX, e.clientY);
     };
     const onWinWheel = (e: WheelEvent) => {
@@ -496,7 +304,7 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
       window.removeEventListener('pointermove', onWinPointerMove);
       window.removeEventListener('wheel', onWinWheel, { capture: true });
     };
-  }, [open, updateSlotFromClientPoint, stepWithinSlot]);
+  }, [open, updateSlotFromClientPoint, updateSlotFromDelta, stepWithinSlot]);
 
   if (!open || !activeWeapon) return null;
 

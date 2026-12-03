@@ -261,6 +261,7 @@ export default function App() {
 
   useEffect(() => {
     document.body.dataset.gameStatus = hud.status;
+    const releaseForWheel = weaponWheelOpen && hud.cameraMode !== 'first_person';
     if (
       showInventory ||
       showSkins ||
@@ -272,11 +273,11 @@ export default function App() {
       showRanking ||
       showPublicRooms ||
       mobileMenuOpen ||
-      weaponWheelOpen ||
+      releaseForWheel ||
       hud.phasePromptOpen ||
       hud.status !== 'PLAYING'
     ) {
-      engineRef.current?.exitPointerLock();
+      engineRef.current?.exitPointerLock(true);
     }
   }, [
     showInventory,
@@ -290,6 +291,7 @@ export default function App() {
     showPublicRooms,
     mobileMenuOpen,
     weaponWheelOpen,
+    hud.cameraMode,
     hud.phasePromptOpen,
     hud.status,
   ]);
@@ -825,6 +827,16 @@ export default function App() {
         setShowInventory((v) => !v);
       }
       if (e.code === 'Escape') {
+        const hadFullModal =
+          showInventory ||
+          showSkins ||
+          showAdmin ||
+          showOwner ||
+          showAdminAbuse ||
+          showRanking ||
+          showPublicRooms ||
+          showChangelog ||
+          showSettings;
         setWeaponWheelOpen(false);
         setShowInventory(false);
         setShowSkins(false);
@@ -835,13 +847,21 @@ export default function App() {
         setShowPublicRooms(false);
         setShowChangelog(false);
         setShowSettings(false);
+        if (hud.status === 'PLAYING' && hud.cameraMode === 'first_person') {
+          e.preventDefault();
+          if (hadFullModal) {
+            engineRef.current?.requestFirstPersonLock();
+          }
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     hud.status,
+    hud.cameraMode,
     authUser,
+    showInventory,
     showRanking,
     showSkins,
     showAdmin,

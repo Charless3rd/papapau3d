@@ -2,16 +2,25 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SoundEngine } from './audio';
 import {
+  createBarkNormalMap,
+  createBarkTexture,
+  createBrushedMetalBumpMap,
   createBunkerRoofTexture,
   createBunkerWallTexture,
   createCayoOceanTexture,
   createCityFloorTexture,
   createContactShadowTexture,
   createCorrugatedMetalTexture,
+  createFabricWeaveBumpMap,
   createForestFloorTexture,
   createLakersCourtTexture,
   createLakersJerseyTexture,
   createMilitaryFloorTexture,
+  createMoonGlowTexture,
+  createPineFoliageTexture,
+  createRockNormalMap,
+  createRockTexture,
+  createSkinOrganicBumpMap,
   createSkyscraperTexture,
   createSpaceDeckTextures,
   createSpongeTexture,
@@ -63,15 +72,20 @@ import {
   createMushroomImpRig,
   createObsidianReactorGroup,
   createOrbitalCoreTowerGroup,
+  createOrganicBushGeometry,
+  createPalmTreeGeometries,
   createPapaPauRig,
+  createPerimeterTreeGeometries,
   createPhaseBossRig,
   createPineTreeGroup,
+  createSculptedRockGeometry,
   createSkyscraperGroup,
   createSpaceSolarArrayGroup,
   createSpongeRig,
   createStadiumStandGroup,
   createTankRig,
   createTwinBridgeTowersGroup,
+  createUrbanTreeGeometries,
   createVolcanoSpireGroup,
   createZeusBossRig,
   applySkinToPapaPauRig,
@@ -429,6 +443,7 @@ export class PapaPau3DEngine {
   private muzzleFlashLight: THREE.PointLight;
   private muzzleFlashTimer = 0;
   private moonMesh: THREE.Mesh;
+  private moonGlowSprite!: THREE.Sprite;
   private starfieldPoints: THREE.Points;
 
   private floorMesh: THREE.Mesh;
@@ -447,6 +462,15 @@ export class PapaPau3DEngine {
   private bunkerWallTex: THREE.CanvasTexture;
   private cityFloorTex: THREE.CanvasTexture;
   private bunkerRoofTex: THREE.CanvasTexture;
+  private barkTex: THREE.CanvasTexture;
+  private barkNormalTex: THREE.CanvasTexture;
+  private foliageTex: THREE.CanvasTexture;
+  private rockTex: THREE.CanvasTexture;
+  private rockNormalTex: THREE.CanvasTexture;
+  private brushedMetalBumpTex: THREE.CanvasTexture;
+  private fabricBumpTex: THREE.CanvasTexture;
+  private skinBumpTex: THREE.CanvasTexture;
+  private moonGlowTex: THREE.CanvasTexture;
   private skyscraperTextures: THREE.CanvasTexture[] = [];
   private jerseyTex: THREE.CanvasTexture;
   private spongeTex: THREE.CanvasTexture;
@@ -517,6 +541,8 @@ export class PapaPau3DEngine {
   private camZoom = 1.0;
   private pointerLocked = false;
   private pointerLockReason: 'none' | 'fps' | 'roblox_orbit' = 'none';
+  private fpLockDesired = false;
+  private fpFreeMoveInitialized = false;
   private orbitDragActive = false;
   private orbitPointerLockActive = false;
   private orbitLockOriginX = 0;
@@ -778,6 +804,15 @@ export class PapaPau3DEngine {
     this.bunkerWallTex = createBunkerWallTexture(maxAniso);
     this.cityFloorTex = createCityFloorTexture(maxAniso);
     this.bunkerRoofTex = createBunkerRoofTexture(maxAniso);
+    this.barkTex = createBarkTexture(maxAniso);
+    this.barkNormalTex = createBarkNormalMap(maxAniso);
+    this.foliageTex = createPineFoliageTexture(maxAniso);
+    this.rockTex = createRockTexture(maxAniso);
+    this.rockNormalTex = createRockNormalMap(maxAniso);
+    this.brushedMetalBumpTex = createBrushedMetalBumpMap(maxAniso);
+    this.fabricBumpTex = createFabricWeaveBumpMap(maxAniso);
+    this.skinBumpTex = createSkinOrganicBumpMap(maxAniso);
+    this.moonGlowTex = createMoonGlowTexture();
     this.skyscraperTextures = [
       createSkyscraperTexture(maxAniso, '#fde047'),
       createSkyscraperTexture(maxAniso, '#38bdf8'),
@@ -798,7 +833,7 @@ export class PapaPau3DEngine {
     this.hemiLight = new THREE.HemisphereLight(0x60a5fa, 0x0f1f14, 0.85);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xc7d2fe, 1.8);
+    this.keyLight = new THREE.DirectionalLight(0xc7d2fe, 1.88);
     this.keyLight.position.set(45, 78, 35);
     this.keyLight.castShadow = !this.isSoftwareGl;
     this.keyLight.shadow.mapSize.width = this.isTouchDevice ? 1024 : 2048;
@@ -815,7 +850,7 @@ export class PapaPau3DEngine {
     this.scene.add(this.keyLight);
     this.scene.add(this.keyLight.target);
 
-    this.rimLight = new THREE.DirectionalLight(0x34d399, 0.55);
+    this.rimLight = new THREE.DirectionalLight(0x34d399, 0.65);
     this.rimLight.position.set(-55, 30, -45);
     this.scene.add(this.rimLight);
 
@@ -826,11 +861,24 @@ export class PapaPau3DEngine {
     this.muzzleFlashLight = new THREE.PointLight(0xfde047, 0, 28, 1.4);
     this.scene.add(this.muzzleFlashLight);
 
-    // Full Moon in night sky
+    // Full Moon in night sky + atmospheric radial halo
     this.moonMesh = new THREE.Mesh(
       new THREE.SphereGeometry(24, 24, 24),
       new THREE.MeshBasicMaterial({ color: 0xe0f2fe, fog: false }),
     );
+    this.moonGlowSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.moonGlowTex,
+        color: 0xe0f2fe,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    this.moonGlowSprite.scale.set(135, 135, 1);
+    this.moonMesh.add(this.moonGlowSprite);
     this.moonMesh.position.set(280, 230, -340);
     this.scene.add(this.moonMesh);
 
@@ -936,7 +984,11 @@ export class PapaPau3DEngine {
     this.scene.add(this.worldPropsGroup, this.thematicPropsGroup, this.actorsGroup, this.fxGroup);
 
     // Hero Rig + Skill FX meshes
-    this.playerRig = createPapaPauRig(this.shadowTex);
+    this.playerRig = createPapaPauRig(this.shadowTex, {
+      skinBump: this.skinBumpTex,
+      fabricBump: this.fabricBumpTex,
+      metalBump: this.brushedMetalBumpTex,
+    });
     applySkinToPapaPauRig(this.playerRig, this.currentSkinId);
     this.actorsGroup.add(this.playerRig.group);
 
@@ -1649,6 +1701,8 @@ export class PapaPau3DEngine {
 
     const enableAtmosphere = !this.potatoMode && settings.atmosphereFx;
     this.scene.environment = enableAtmosphere ? (this.envRT?.texture ?? null) : null;
+    this.scene.environmentIntensity = enableAtmosphere ? 1.18 : 0;
+    this.moonGlowSprite.visible = enableAtmosphere;
     this.rimLight.visible = enableAtmosphere;
     this.playerLight.visible = enableAtmosphere;
     this.muzzleFlashLight.visible = enableAtmosphere;
@@ -1697,16 +1751,33 @@ export class PapaPau3DEngine {
   }
 
   private buildNaturalPerimeter(): void {
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.92 });
-    const rockGeo = new THREE.DodecahedronGeometry(9.5, 1);
+    const rockMat = new THREE.MeshStandardMaterial({
+      color: 0x94a3b8,
+      map: this.rockTex,
+      normalMap: this.rockNormalTex,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughness: 0.9,
+    });
+    const rockGeo = createSculptedRockGeometry(9.5, 1, 202, true);
 
     // Dense three-ring outer forest & rocky outcrops framing the expanded playable map
     const treeCount = this.isTouchDevice ? 180 : 340;
     const dummy = new THREE.Object3D();
-    const trunkGeo = new THREE.CylinderGeometry(0.95, 1.55, 11, 7);
-    const crownGeo = new THREE.ConeGeometry(7.8, 22, 8);
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x231712, roughness: 0.92 });
-    const crownMat = new THREE.MeshStandardMaterial({ color: 0x112b1e, roughness: 0.85 });
+    const { trunkGeo, foliageGeo: crownGeo } = createPerimeterTreeGeometries();
+    const trunkMat = new THREE.MeshStandardMaterial({
+      color: 0xc2ab9b,
+      map: this.barkTex,
+      normalMap: this.barkNormalTex,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughness: 0.92,
+    });
+    const crownMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.foliageTex,
+      bumpMap: this.surfaceBumpTex,
+      bumpScale: 0.08,
+      roughness: 0.84,
+    });
 
     const instTrunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
     const instCrowns = new THREE.InstancedMesh(crownGeo, crownMat, treeCount);
@@ -1735,25 +1806,22 @@ export class PapaPau3DEngine {
       pz += jitter;
 
       const s = 1.25 + Math.random() * 0.9;
-      dummy.position.set(px, 5.5 * s, pz);
-      dummy.scale.set(s, s, s);
-      dummy.rotation.y = Math.random() * Math.PI * 2;
+      dummy.position.set(px, 0, pz);
+      dummy.scale.set(s * 1.15, s * 1.35, s * 1.15);
+      dummy.rotation.set(0, Math.random() * Math.PI * 2, 0);
       dummy.updateMatrix();
       instTrunks.setMatrixAt(i, dummy.matrix);
-
-      dummy.position.set(px, 16.5 * s, pz);
-      dummy.updateMatrix();
       instCrowns.setMatrixAt(i, dummy.matrix);
       instCrowns.setColorAt(
         i,
-        new THREE.Color().setHSL(0.41, 0.4, 0.1 + Math.random() * 0.08),
+        new THREE.Color().setHSL(0.41, 0.4, 0.14 + Math.random() * 0.1),
       );
 
       if (i % 5 === 0) {
         const rock = new THREE.Mesh(rockGeo, rockMat);
-        rock.position.set(px * 0.97, 3.2, pz * 0.97);
-        rock.scale.set(1.4 + Math.random() * 1.1, 0.9 + Math.random() * 0.8, 1.4 + Math.random() * 1.1);
-        rock.rotation.set(Math.random(), Math.random(), Math.random());
+        rock.position.set(px * 0.97, -0.35, pz * 0.97);
+        rock.scale.set(1.35 + Math.random() * 1.0, 0.85 + Math.random() * 0.7, 1.35 + Math.random() * 1.0);
+        rock.rotation.set(0, Math.random() * Math.PI * 2, 0);
         this.perimeterGroup.add(rock);
       }
     }
@@ -1971,6 +2039,7 @@ export class PapaPau3DEngine {
       this.thematicAnimatedMeshes = [];
       this.moonMesh.scale.setScalar(1);
       (this.moonMesh.material as THREE.MeshBasicMaterial).color.setHex(0xe0f2fe);
+      (this.moonGlowSprite.material as THREE.SpriteMaterial).color.setHex(0xe0f2fe);
       this.playerLight.color.setHex(0xa3e635);
       this.rethemeWorldObjects(null);
     }
@@ -2036,7 +2105,12 @@ export class PapaPau3DEngine {
       }
       if (tooClose) continue;
 
-      const tree = createPineTreeGroup(placed);
+      const tree = createPineTreeGroup(placed, {
+        bark: this.barkTex,
+        barkNormal: this.barkNormalTex,
+        foliage: this.foliageTex,
+        bump: this.surfaceBumpTex,
+      });
       const sc = 1.15 + rand() * 0.9;
       tree.position.set(tx, 0, tz);
       tree.scale.setScalar(sc);
@@ -2060,8 +2134,14 @@ export class PapaPau3DEngine {
 
     // Instanced forest bushes & ferns for lush undergrowth (non-blocking ground cover)
     const bushCount = 720;
-    const bushGeo = new THREE.IcosahedronGeometry(1.35, 1);
-    const bushMat = new THREE.MeshStandardMaterial({ color: 0x163826, roughness: 0.9 });
+    const bushGeo = createOrganicBushGeometry(1.25, 33);
+    const bushMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.foliageTex,
+      bumpMap: this.surfaceBumpTex,
+      bumpScale: 0.08,
+      roughness: 0.88,
+    });
     const instBushes = new THREE.InstancedMesh(bushGeo, bushMat, bushCount);
     const dummy = new THREE.Object3D();
 
@@ -2074,16 +2154,16 @@ export class PapaPau3DEngine {
       } while (Math.hypot(bx, bz) < 16);
 
       const sx = 1.0 + rand() * 1.6;
-      const sy = 0.7 + rand() * 0.85;
+      const sy = 0.75 + rand() * 0.85;
       const sz = 1.0 + rand() * 1.6;
-      dummy.position.set(bx, 0.55 * sy, bz);
+      dummy.position.set(bx, -0.05, bz);
       dummy.scale.set(sx, sy, sz);
       dummy.rotation.set(0, rand() * Math.PI * 2, 0);
       dummy.updateMatrix();
       instBushes.setMatrixAt(i, dummy.matrix);
       instBushes.setColorAt(
         i,
-        new THREE.Color().setHSL(0.37 + rand() * 0.06, 0.42, 0.14 + rand() * 0.1),
+        new THREE.Color().setHSL(0.37 + rand() * 0.06, 0.42, 0.42 + rand() * 0.25),
       );
     }
     instBushes.instanceMatrix.needsUpdate = true;
@@ -2093,8 +2173,14 @@ export class PapaPau3DEngine {
 
     // Instanced mossy boulders
     const rockCount = 240;
-    const rockGeo = new THREE.DodecahedronGeometry(1.45, 0);
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0x263238, roughness: 0.94 });
+    const rockGeo = createSculptedRockGeometry(1.5, 1, 77, true);
+    const rockMat = new THREE.MeshStandardMaterial({
+      color: 0x94a3b8,
+      map: this.rockTex,
+      normalMap: this.rockNormalTex,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughness: 0.92,
+    });
     const instRocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
     for (let i = 0; i < rockCount; i++) {
       let rx = 0;
@@ -2103,9 +2189,9 @@ export class PapaPau3DEngine {
         rx = (rand() - 0.5) * (HALF_WORLD * 1.88);
         rz = (rand() - 0.5) * (HALF_WORLD * 1.88);
       } while (Math.hypot(rx, rz) < 18);
-      dummy.position.set(rx, 0.55, rz);
-      dummy.scale.set(1.1 + rand() * 1.3, 0.65 + rand() * 0.65, 1.1 + rand() * 1.3);
-      dummy.rotation.set(rand(), rand(), rand());
+      dummy.position.set(rx, -0.05, rz);
+      dummy.scale.set(1.1 + rand() * 1.3, 0.75 + rand() * 0.7, 1.1 + rand() * 1.3);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
       dummy.updateMatrix();
       instRocks.setMatrixAt(i, dummy.matrix);
     }
@@ -2118,7 +2204,12 @@ export class PapaPau3DEngine {
       const lx = (rand() - 0.5) * (HALF_WORLD * 1.78);
       const lz = (rand() - 0.5) * (HALF_WORLD * 1.78);
       if (Math.hypot(lx, lz) < 18) continue;
-      const log = createForestFallenLogGroup();
+      const log = createForestFallenLogGroup({
+        bark: this.barkTex,
+        barkNormal: this.barkNormalTex,
+        foliage: this.foliageTex,
+        bump: this.surfaceBumpTex,
+      });
       log.position.set(lx, 0, lz);
       log.scale.setScalar(1.4);
       log.rotation.y = rand() * Math.PI * 2;
@@ -2247,7 +2338,12 @@ export class PapaPau3DEngine {
         }
       }
       if (tooClose) continue;
-      const tree = createPineTreeGroup(placed);
+      const tree = createPineTreeGroup(placed, {
+        bark: this.barkTex,
+        barkNormal: this.barkNormalTex,
+        foliage: this.foliageTex,
+        bump: this.surfaceBumpTex,
+      });
       const sc = 1.2 + rand() * 0.8;
       tree.position.set(tx, 0, tz);
       tree.scale.setScalar(sc);
@@ -2274,6 +2370,7 @@ export class PapaPau3DEngine {
       this.thematicAnimatedMeshes = [];
       this.moonMesh.scale.setScalar(1);
       (this.moonMesh.material as THREE.MeshBasicMaterial).color.setHex(0xe0f2fe);
+      (this.moonGlowSprite.material as THREE.SpriteMaterial).color.setHex(0xe0f2fe);
       this.playerLight.color.setHex(0xa3e635);
       this.rethemeWorldObjects(null);
     }
@@ -2757,30 +2854,53 @@ export class PapaPau3DEngine {
       [-126, -194], [126, -194], [-126, 194], [126, 194],
       [-194, -126], [194, -126], [-194, 126], [194, 126],
     ];
-    const planterBoxGeo = new THREE.BoxGeometry(4.2, 1.3, 4.2);
-    const planterBoxMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 });
-    const urbanCanopyGeo = new THREE.DodecahedronGeometry(2.4, 0);
-    const urbanCanopyMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.82 });
+    const { planterGeo, trunkGeo: urbanTrunkGeo, foliageGeo: urbanCanopyGeo } = createUrbanTreeGeometries();
+    const planterBoxMat = new THREE.MeshStandardMaterial({
+      color: 0x475569,
+      map: this.rockTex,
+      normalMap: this.rockNormalTex,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughness: 0.88,
+    });
+    const urbanTrunkMat = new THREE.MeshStandardMaterial({
+      color: 0x8a6d56,
+      map: this.barkTex,
+      normalMap: this.barkNormalTex,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughness: 0.92,
+    });
+    const urbanCanopyMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.foliageTex,
+      bumpMap: this.surfaceBumpTex,
+      bumpScale: 0.07,
+      roughness: 0.82,
+    });
 
-    const instPlanters = new THREE.InstancedMesh(planterBoxGeo, planterBoxMat, planterCoords.length);
+    const instPlanters = new THREE.InstancedMesh(planterGeo, planterBoxMat, planterCoords.length);
+    const instUrbanTrunks = new THREE.InstancedMesh(urbanTrunkGeo, urbanTrunkMat, planterCoords.length);
     const instCanopies = new THREE.InstancedMesh(urbanCanopyGeo, urbanCanopyMat, planterCoords.length);
     planterCoords.forEach(([px, pz], i) => {
-      dummy.position.set(px, 0.65, pz);
-      dummy.rotation.set(0, (i * 0.4) % Math.PI, 0);
-      dummy.scale.set(1, 1, 1);
+      dummy.position.set(px, 0, pz);
+      dummy.rotation.set(0, (i * 0.65) % (Math.PI * 2), 0);
+      dummy.scale.set(1.15, 1.15, 1.15);
       dummy.updateMatrix();
       instPlanters.setMatrixAt(i, dummy.matrix);
-
-      dummy.position.set(px, 3.6, pz);
-      dummy.scale.set(1, 1.3, 1);
-      dummy.updateMatrix();
+      instUrbanTrunks.setMatrixAt(i, dummy.matrix);
       instCanopies.setMatrixAt(i, dummy.matrix);
+      instCanopies.setColorAt(
+        i,
+        new THREE.Color().setHSL(0.35 + (i % 4) * 0.015, 0.52, 0.34 + (i % 3) * 0.05),
+      );
     });
     instPlanters.instanceMatrix.needsUpdate = true;
+    instUrbanTrunks.instanceMatrix.needsUpdate = true;
     instCanopies.instanceMatrix.needsUpdate = true;
+    if (instCanopies.instanceColor) instCanopies.instanceColor.needsUpdate = true;
     instPlanters.computeBoundingSphere();
+    instUrbanTrunks.computeBoundingSphere();
     instCanopies.computeBoundingSphere();
-    this.worldPropsGroup.add(instPlanters, instCanopies);
+    this.worldPropsGroup.add(instPlanters, instUrbanTrunks, instCanopies);
   }
 
   private buildCayoPericoMap(): void {
@@ -3192,36 +3312,53 @@ export class PapaPau3DEngine {
       palmCoords.push([px, pz, 1.6 + rng() * 1.15]);
     }
 
-    const palmTrunkGeo = new THREE.CylinderGeometry(0.32, 0.58, 6.8, 6);
-    const palmTrunkMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.9 });
-    const palmCrownGeo = new THREE.ConeGeometry(3.8, 2.3, 7);
-    const palmCrownMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.78 });
+    const { trunkGeo: palmTrunkGeo, frondGeo: palmCrownGeo, coconutGeo: palmCocoGeo } = createPalmTreeGeometries();
+    const palmTrunkMat = new THREE.MeshStandardMaterial({
+      color: 0x8a5a36,
+      map: this.barkTex,
+      normalMap: this.barkNormalTex,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughness: 0.9,
+    });
+    const palmCrownMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.foliageTex,
+      bumpMap: this.surfaceBumpTex,
+      bumpScale: 0.06,
+      roughness: 0.78,
+    });
+    const palmCocoMat = new THREE.MeshStandardMaterial({
+      color: 0x5c3417,
+      bumpMap: this.surfaceBumpTex,
+      bumpScale: 0.08,
+      roughness: 0.75,
+    });
 
     const instPalmTrunks = new THREE.InstancedMesh(palmTrunkGeo, palmTrunkMat, palmCoords.length);
     const instPalmCrowns = new THREE.InstancedMesh(palmCrownGeo, palmCrownMat, palmCoords.length);
+    const instPalmCocos = new THREE.InstancedMesh(palmCocoGeo, palmCocoMat, palmCoords.length);
     palmCoords.forEach(([px, pz, sc], i) => {
-      const leanX = (rng() - 0.5) * 0.18;
-      const leanZ = (rng() - 0.5) * 0.18;
+      const leanX = (rng() - 0.5) * 0.1;
+      const leanZ = (rng() - 0.5) * 0.1;
       const baseY = Math.hypot(px + 2 * S, pz - 86 * S) < 78 ? 1.44 : 0.92;
-      dummy.position.set(px, baseY + 3.3 * sc, pz);
+      const sPalm = sc * 0.82;
+      dummy.position.set(px, baseY - 0.12, pz);
       dummy.rotation.set(leanX, rng() * Math.PI * 2, leanZ);
-      dummy.scale.setScalar(sc);
+      dummy.scale.setScalar(sPalm);
       dummy.updateMatrix();
       instPalmTrunks.setMatrixAt(i, dummy.matrix);
-
-      dummy.position.set(px + leanZ * 2.4, baseY + 6.8 * sc, pz + leanX * 2.4);
-      dummy.rotation.set(0, rng() * Math.PI * 2, 0);
-      dummy.scale.set(sc * 1.15, sc * 0.9, sc * 1.15);
-      dummy.updateMatrix();
       instPalmCrowns.setMatrixAt(i, dummy.matrix);
-      instPalmCrowns.setColorAt(i, new THREE.Color().setHSL(0.32 + rng() * 0.05, 0.62, 0.28 + rng() * 0.08));
+      instPalmCocos.setMatrixAt(i, dummy.matrix);
+      instPalmCrowns.setColorAt(i, new THREE.Color().setHSL(0.32 + rng() * 0.05, 0.6, 0.34 + rng() * 0.1));
     });
     instPalmTrunks.instanceMatrix.needsUpdate = true;
     instPalmCrowns.instanceMatrix.needsUpdate = true;
+    instPalmCocos.instanceMatrix.needsUpdate = true;
     if (instPalmCrowns.instanceColor) instPalmCrowns.instanceColor.needsUpdate = true;
     instPalmTrunks.computeBoundingSphere();
     instPalmCrowns.computeBoundingSphere();
-    this.worldPropsGroup.add(instPalmTrunks, instPalmCrowns);
+    instPalmCocos.computeBoundingSphere();
+    this.worldPropsGroup.add(instPalmTrunks, instPalmCrowns, instPalmCocos);
 
     // Tropical Jungle Shrubs
     const shrubCoords: [number, number][] = [];
@@ -3234,17 +3371,23 @@ export class PapaPau3DEngine {
       if (sx > -108 * S && sx < -42 * S && sz > -90 * S && sz < -60 * S) continue;
       shrubCoords.push([sx, sz]);
     }
-    const shrubGeo = new THREE.IcosahedronGeometry(2.1, 0);
-    const shrubMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.88 });
+    const shrubGeo = createOrganicBushGeometry(1.85, 51);
+    const shrubMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.foliageTex,
+      bumpMap: this.surfaceBumpTex,
+      bumpScale: 0.08,
+      roughness: 0.86,
+    });
     const instShrubs = new THREE.InstancedMesh(shrubGeo, shrubMat, shrubCoords.length);
     shrubCoords.forEach(([sx, sz], i) => {
       const baseY = Math.hypot(sx + 2 * S, sz - 86 * S) < 78 ? 1.44 : 0.92;
-      dummy.position.set(sx, baseY + 0.95, sz);
+      dummy.position.set(sx, baseY - 0.05, sz);
       dummy.rotation.set(0, rng() * Math.PI * 2, 0);
-      dummy.scale.set(0.95 + rng() * 0.95, 0.65 + rng() * 0.55, 0.95 + rng() * 0.95);
+      dummy.scale.set(0.95 + rng() * 0.95, 0.7 + rng() * 0.55, 0.95 + rng() * 0.95);
       dummy.updateMatrix();
       instShrubs.setMatrixAt(i, dummy.matrix);
-      instShrubs.setColorAt(i, new THREE.Color().setHSL(0.33 + rng() * 0.06, 0.55, 0.22 + rng() * 0.1));
+      instShrubs.setColorAt(i, new THREE.Color().setHSL(0.33 + rng() * 0.06, 0.55, 0.28 + rng() * 0.12));
     });
     instShrubs.instanceMatrix.needsUpdate = true;
     if (instShrubs.instanceColor) instShrubs.instanceColor.needsUpdate = true;
@@ -3423,8 +3566,15 @@ export class PapaPau3DEngine {
     // Instanced Floating Asteroid Belt Ring framing the Orbital Station
     const rng = createSeededRng(6066);
     const astCount = 160;
-    const astGeo = new THREE.DodecahedronGeometry(6.5, 0);
-    const astMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.85, metalness: 0.25 });
+    const astGeo = createSculptedRockGeometry(6.5, 1, 99, false);
+    const astMat = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      map: this.rockTex,
+      normalMap: this.rockNormalTex,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughness: 0.85,
+      metalness: 0.25,
+    });
     const instAst = new THREE.InstancedMesh(astGeo, astMat, astCount);
     const dummy = new THREE.Object3D();
     for (let i = 0; i < astCount; i++) {
@@ -3459,7 +3609,11 @@ export class PapaPau3DEngine {
       let rp = this.remotePlayers.get(p.id);
       const nextSkin: SkinId = p.skinId || 'papa_pau';
       if (!rp) {
-        const rig = createPapaPauRig(this.shadowTex);
+        const rig = createPapaPauRig(this.shadowTex, {
+          skinBump: this.skinBumpTex,
+          fabricBump: this.fabricBumpTex,
+          metalBump: this.brushedMetalBumpTex,
+        });
         applySkinToPapaPauRig(rig, nextSkin);
 
         const ring = new THREE.Mesh(
@@ -5845,6 +5999,7 @@ export class PapaPau3DEngine {
     this.moonMesh.visible = true;
     this.moonMesh.scale.setScalar(def.world.moonScale);
     (this.moonMesh.material as THREE.MeshBasicMaterial).color.setHex(def.moonHex);
+    (this.moonGlowSprite.material as THREE.SpriteMaterial).color.setHex(def.moonHex);
 
     this.rimLight.color.setHex(def.world.rimHex);
     this.playerLight.color.setHex(def.world.playerLightHex);
@@ -7973,7 +8128,49 @@ export class PapaPau3DEngine {
     );
   }
 
-  public exitPointerLock(): void {
+  private lockEscapeKeyForFps(): void {
+    try {
+      const kb = (navigator as Navigator & {
+        keyboard?: { lock?: (keys?: string[]) => Promise<void>; unlock?: () => void };
+      }).keyboard;
+      const res = kb?.lock?.(['Escape']);
+      if (res && typeof res.catch === 'function') {
+        res.catch(() => {});
+      }
+    } catch {
+      // Ignore unsupported Keyboard Lock API
+    }
+  }
+
+  private unlockEscapeKeyForFps(): void {
+    try {
+      const kb = (navigator as Navigator & {
+        keyboard?: { unlock?: () => void };
+      }).keyboard;
+      kb?.unlock?.();
+    } catch {
+      // Ignore
+    }
+  }
+
+  public requestFirstPersonLock(): void {
+    if (this.status !== 'PLAYING' || this.cameraMode !== 'first_person' || this.isSoloPaused()) return;
+    this.fpLockDesired = true;
+    this.fpFreeMoveInitialized = false;
+    this.renderer.domElement.style.cursor = 'none';
+    this.requestCanvasPointerLock('fps');
+  }
+
+  public exitPointerLock(forceRelease = false): void {
+    if (
+      !forceRelease &&
+      this.cameraMode === 'first_person' &&
+      this.fpLockDesired &&
+      this.status === 'PLAYING' &&
+      !this.isSoloPaused()
+    ) {
+      return;
+    }
     try {
       if (document.pointerLockElement === this.renderer.domElement) {
         document.exitPointerLock?.();
@@ -7984,18 +8181,22 @@ export class PapaPau3DEngine {
     this.pointerLocked = false;
     this.pointerLockReason = 'none';
     this.orbitPointerLockActive = false;
-    this.renderer.domElement.style.cursor = '';
+    if (forceRelease || this.cameraMode !== 'first_person' || !this.fpLockDesired) {
+      this.renderer.domElement.style.cursor = '';
+    }
   }
 
   private endRobloxOrbitDrag(): void {
     const hadOrbitLock = this.orbitPointerLockActive || this.pointerLockReason === 'roblox_orbit';
     this.orbitDragActive = false;
     this.orbitPointerLockActive = false;
-    this.renderer.domElement.style.cursor = '';
+    if (this.cameraMode !== 'first_person' || !this.fpLockDesired) {
+      this.renderer.domElement.style.cursor = '';
+    }
     if (this.pointerLockReason === 'roblox_orbit') {
       this.pointerLockReason = 'none';
       if (document.pointerLockElement === this.renderer.domElement) {
-        this.exitPointerLock();
+        this.exitPointerLock(true);
       }
     }
     if (hadOrbitLock) {
@@ -8005,6 +8206,11 @@ export class PapaPau3DEngine {
 
   private requestCanvasPointerLock(reason: 'fps' | 'roblox_orbit' = 'fps'): void {
     this.pointerLockReason = reason;
+    if (reason === 'fps') {
+      this.fpLockDesired = true;
+      this.renderer.domElement.style.cursor = 'none';
+      this.lockEscapeKeyForFps();
+    }
     try {
       const el = this.renderer.domElement as HTMLCanvasElement & {
         requestPointerLock?: () => Promise<void> | void;
@@ -8144,8 +8350,13 @@ export class PapaPau3DEngine {
       this.adsHeldMouse = false;
       this.adsTouchToggled = false;
       this.adsBlend = 0;
-      if (this.pointerLockReason === 'fps') {
-        this.exitPointerLock();
+      this.fpLockDesired = false;
+      this.fpFreeMoveInitialized = false;
+      this.unlockEscapeKeyForFps();
+      if (this.pointerLockReason === 'fps' || this.pointerLocked) {
+        this.exitPointerLock(true);
+      } else {
+        this.renderer.domElement.style.cursor = '';
       }
       if (this.isFixedCameraMode()) {
         this.endRobloxOrbitDrag();
@@ -8154,6 +8365,12 @@ export class PapaPau3DEngine {
       this.endRobloxOrbitDrag();
       if (prev !== 'first_person') {
         this.fpPitch = 0;
+      }
+      if (this.status === 'PLAYING' && !this.isSoloPaused()) {
+        this.fpLockDesired = true;
+        this.fpFreeMoveInitialized = false;
+        this.renderer.domElement.style.cursor = 'none';
+        this.requestCanvasPointerLock('fps');
       }
     }
     if (mode === 'fixed_rear') {
@@ -8229,7 +8446,11 @@ export class PapaPau3DEngine {
     this.clearInputHeldState();
     this.endRobloxOrbitDrag();
     if (next) {
-      this.exitPointerLock();
+      this.exitPointerLock(true);
+    } else if (this.cameraMode === 'first_person' && this.status === 'PLAYING' && this.fpLockDesired) {
+      this.fpFreeMoveInitialized = false;
+      this.renderer.domElement.style.cursor = 'none';
+      this.requestCanvasPointerLock('fps');
     }
   }
 
@@ -8245,7 +8466,7 @@ export class PapaPau3DEngine {
     this.player.weaponIndex = clamped;
     this.updateWeaponVisual();
     const w = WEAPONS[this.player.weaponIndex];
-    this.sound.playSkill('vortex');
+    this.sound.playWeaponSwitch();
     this.addFloatingText(this.player.x, 6, this.player.z, w.name, w.color);
     this.emitHudSnapshot();
   }
@@ -8264,7 +8485,7 @@ export class PapaPau3DEngine {
     this.player.weaponIndex = next;
     this.updateWeaponVisual();
     const w = WEAPONS[this.player.weaponIndex];
-    this.sound.playSkill('vortex');
+    this.sound.playWeaponSwitch();
     this.addFloatingText(this.player.x, 6, this.player.z, w.name, w.color);
     this.emitHudSnapshot();
   }
@@ -9233,7 +9454,7 @@ export class PapaPau3DEngine {
     this.actorsGroup.remove(v.mesh);
     this.vehicles.splice(idx, 1);
     this.player.kills++;
-    this.sound.playEat(10);
+    this.sound.playExplosion(1.15);
     const isAir = v.type === 'jet' || v.type === 'attack_heli';
     this.createParticles(v.x, isAir ? 10.5 : 2.8, v.z, 0xf97316, 22, 24);
     const labelMap: Record<VehicleEntity['type'], string> = {
@@ -10775,6 +10996,7 @@ export class PapaPau3DEngine {
       if (pb.y <= 0.18 && pb.vy < 0) {
         this.createParticles(pb.x, 0.25, pb.z, pb.explosive ? 0xf97316 : 0xfacc15, pb.explosive ? 16 : 5, 16);
         if (pb.explosive) {
+          this.sound.playExplosion(1.0);
           this.screenShake = Math.max(this.screenShake, 0.9);
           for (let k = this.hunters.length - 1; k >= 0; k--) {
             const other = this.hunters[k];
@@ -10794,6 +11016,9 @@ export class PapaPau3DEngine {
       }
 
       const triggerSpecialImpact = (ix: number, iy: number, iz: number) => {
+        if (pb.explosive) {
+          this.sound.playExplosion(0.95);
+        }
         if (pb.firework) {
           this.createParticles(ix, iy + 0.8, iz, 0xf472b6, 10, 26);
           this.createParticles(ix, iy + 1.0, iz, 0x38bdf8, 10, 26);
@@ -11512,6 +11737,24 @@ export class PapaPau3DEngine {
       }
     }
     if (this.status !== 'PLAYING') return;
+    if (e.code === 'Escape' && this.cameraMode === 'first_person') {
+      e.preventDefault();
+      this.fpLockDesired = true;
+      this.renderer.domElement.style.cursor = 'none';
+      if (!this.pointerLocked) {
+        this.requestCanvasPointerLock('fps');
+      }
+      return;
+    }
+    if (
+      e.code !== 'KeyV' &&
+      this.cameraMode === 'first_person' &&
+      this.fpLockDesired &&
+      !this.pointerLocked
+    ) {
+      this.renderer.domElement.style.cursor = 'none';
+      this.requestCanvasPointerLock('fps');
+    }
     if (e.code === 'KeyQ' || e.code === 'Digit1') this.useSkill('s1');
     if (e.code === 'KeyE' || e.code === 'Digit2') this.useSkill('s2');
     if (e.code === 'KeyR' || e.code === 'Digit3') this.useSkill('s3');
@@ -11538,7 +11781,9 @@ export class PapaPau3DEngine {
           }
           this.tabWheelOpened = true;
           this.clearInputHeldState();
-          this.exitPointerLock();
+          if (this.cameraMode !== 'first_person') {
+            this.exitPointerLock(true);
+          }
           this.callbacks.onSetWeaponWheelOpen?.(true);
         }, 160);
       }
@@ -11574,6 +11819,28 @@ export class PapaPau3DEngine {
 
   private onKeyUp = (e: KeyboardEvent): void => {
     this.keys[e.code] = false;
+    if (
+      e.code === 'Escape' &&
+      this.status === 'PLAYING' &&
+      this.cameraMode === 'first_person' &&
+      !this.isSoloPaused()
+    ) {
+      e.preventDefault();
+      this.fpLockDesired = true;
+      this.renderer.domElement.style.cursor = 'none';
+      if (!this.pointerLocked) {
+        this.requestCanvasPointerLock('fps');
+      }
+    } else if (
+      e.code !== 'KeyV' &&
+      this.status === 'PLAYING' &&
+      this.cameraMode === 'first_person' &&
+      this.fpLockDesired &&
+      !this.pointerLocked &&
+      !this.isSoloPaused()
+    ) {
+      this.requestCanvasPointerLock('fps');
+    }
     if (e.code === 'Tab') {
       if (this.tabHoldTimer !== null) {
         window.clearTimeout(this.tabHoldTimer);
@@ -11615,6 +11882,24 @@ export class PapaPau3DEngine {
     const locked = document.pointerLockElement === this.renderer.domElement;
     if (!locked && this.orbitPointerLockActive) {
       this.pointerLockReason = 'none';
+    }
+    if (
+      !locked &&
+      this.cameraMode === 'first_person' &&
+      this.fpLockDesired &&
+      this.status === 'PLAYING' &&
+      !this.isSoloPaused()
+    ) {
+      // Browser forced pointer unlock (e.g. Escape); keep cursor hidden and re-request FPS lock
+      this.renderer.domElement.style.cursor = 'none';
+      this.fpFreeMoveInitialized = false;
+      this.requestCanvasPointerLock('fps');
+    } else if (!locked) {
+      if (this.cameraMode !== 'first_person' || !this.fpLockDesired) {
+        this.renderer.domElement.style.cursor = '';
+      }
+    } else if (this.cameraMode === 'first_person') {
+      this.renderer.domElement.style.cursor = 'none';
     }
     if (this.pointerLocked !== locked) {
       this.pointerLocked = locked;
@@ -11664,6 +11949,7 @@ export class PapaPau3DEngine {
     const ySign = this.graphicsSettings.invertLookY ? -1 : 1;
 
     if (this.cameraMode === 'first_person') {
+      if (this.tabWheelOpened) return;
       const zoomLookMult = Math.max(
         0.18,
         this.camera.fov / Math.max(20, this.graphicsSettings.firstPersonFov),
@@ -11678,15 +11964,24 @@ export class PapaPau3DEngine {
         );
         return;
       }
-      if (this.adsHeldMouse || this.orbitDragActive) {
-        const dx = e.clientX - this.orbitDragLastX;
-        const dy = (e.clientY - this.orbitDragLastY) * ySign;
+      if (this.fpLockDesired || this.adsHeldMouse || this.orbitDragActive) {
+        this.renderer.domElement.style.cursor = 'none';
+        if (!this.fpFreeMoveInitialized && !this.adsHeldMouse && !this.orbitDragActive) {
+          this.orbitDragLastX = e.clientX;
+          this.orbitDragLastY = e.clientY;
+          this.fpFreeMoveInitialized = true;
+          return;
+        }
+        const rawDx = e.movementX ? e.movementX : e.clientX - this.orbitDragLastX;
+        const rawDy = e.movementY ? e.movementY : e.clientY - this.orbitDragLastY;
         this.orbitDragLastX = e.clientX;
         this.orbitDragLastY = e.clientY;
-        this.camYaw -= dx * 0.0052 * mouseSens * zoomLookMult;
+        const dx = Math.max(-120, Math.min(120, rawDx));
+        const dy = Math.max(-120, Math.min(120, rawDy)) * ySign;
+        this.camYaw -= dx * 0.0046 * mouseSens * zoomLookMult;
         this.fpPitch = Math.max(
           -0.85,
-          Math.min(0.85, this.fpPitch - dy * 0.0046 * mouseSens * zoomLookMult),
+          Math.min(0.85, this.fpPitch - dy * 0.0042 * mouseSens * zoomLookMult),
         );
         return;
       }

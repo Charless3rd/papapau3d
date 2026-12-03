@@ -280,83 +280,116 @@ export function createEnemyEventCosmeticGroup(style: EnemyEventStyle): THREE.Gro
   const g = new THREE.Group();
   const primaryMat = new THREE.MeshStandardMaterial({
     color: style.primaryHex,
-    roughness: 0.45,
-    metalness: 0.15,
+    roughness: 0.42,
+    metalness: 0.18,
   });
   const secondaryMat = new THREE.MeshStandardMaterial({
     color: style.secondaryHex,
-    roughness: 0.4,
-    metalness: 0.2,
+    roughness: 0.36,
+    metalness: 0.24,
   });
-  const glowMat = new THREE.MeshBasicMaterial({ color: style.emissiveHex });
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: style.emissiveHex,
+    emissive: style.emissiveHex,
+    emissiveIntensity: 0.9,
+    roughness: 0.08,
+    metalness: 0.15,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+  });
+  const glowMat = new THREE.MeshStandardMaterial({
+    color: style.emissiveHex,
+    emissive: style.emissiveHex,
+    emissiveIntensity: 1.45,
+    roughness: 0.22,
+  });
 
   switch (style.propKind) {
     case 'santa_hat': {
-      const brim = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.12, 8, 16), secondaryMat);
+      const brim = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.12, 10, 20), secondaryMat);
       brim.rotation.x = Math.PI / 2;
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.44, 0.92, 10), primaryMat);
-      cone.position.y = 0.44;
-      cone.rotation.z = -0.18;
-      const pom = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), secondaryMat);
-      pom.position.set(0.14, 0.9, 0);
-      g.add(brim, cone, pom);
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.44, 0.72, 14), primaryMat);
+      cone.position.y = 0.34;
+      cone.rotation.z = -0.16;
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.38, 10), primaryMat);
+      tip.position.set(0.16, 0.72, 0);
+      tip.rotation.z = -0.78;
+      const pom = new THREE.Mesh(new THREE.SphereGeometry(0.145, 10, 10), secondaryMat);
+      pom.position.set(0.32, 0.78, 0);
+      g.add(brim, cone, tip, pom);
       break;
     }
     case 'pumpkin_spooky': {
-      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.44, 10, 8), primaryMat);
-      cap.scale.set(1.15, 0.78, 1.15);
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.44, 14, 10), primaryMat);
+      cap.scale.set(1.18, 0.78, 1.18);
       cap.position.y = 0.22;
-      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 0.28, 6), secondaryMat);
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.12, 0.3, 8), secondaryMat);
       stem.position.y = 0.58;
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.06, 6, 16), glowMat);
+      stem.rotation.z = 0.15;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.055, 8, 20), glowMat);
       ring.rotation.x = Math.PI / 2;
       ring.position.y = 0.16;
       g.add(cap, stem, ring);
       break;
     }
     case 'party_tophat': {
-      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.08, 14), secondaryMat);
-      const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.36, 0.72, 12), primaryMat);
+      const brimProfile = [
+        new THREE.Vector2(0.36, 0),
+        new THREE.Vector2(0.54, -0.02),
+        new THREE.Vector2(0.64, 0.03),
+      ];
+      const brim = new THREE.Mesh(new THREE.LatheGeometry(brimProfile, 20), secondaryMat);
+      const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.36, 0.74, 16), primaryMat);
       hat.position.y = 0.38;
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.39, 0.14, 12), glowMat);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.38, 0.14, 16), glowMat);
       band.position.y = 0.16;
       g.add(brim, hat, band);
       break;
     }
     case 'carnival_plume': {
-      const band = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.09, 8, 16), glowMat);
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.09, 10, 20), glowMat);
       band.rotation.x = Math.PI / 2;
-      g.add(band);
-      for (let i = -2; i <= 2; i++) {
+      const jewel = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), glassMat);
+      jewel.position.set(0, 0.12, 0.44);
+      g.add(band, jewel);
+      for (let i = -3; i <= 3; i++) {
         const feather = new THREE.Mesh(
-          new THREE.ConeGeometry(0.14, 0.78, 6),
+          new THREE.ConeGeometry(0.11, 0.84 - Math.abs(i) * 0.06, 7),
           i % 2 === 0 ? primaryMat : secondaryMat,
         );
-        feather.position.set(i * 0.17, 0.42 - Math.abs(i) * 0.06, -0.05);
-        feather.rotation.z = -i * 0.24;
+        feather.scale.set(1.0, 1.0, 0.35);
+        feather.position.set(i * 0.13, 0.44 - Math.abs(i) * 0.05, -0.05);
+        feather.rotation.z = -i * 0.2;
         g.add(feather);
       }
       break;
     }
     case 'straw_hat': {
-      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.78, 0.07, 16), secondaryMat);
-      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.44, 0.45, 12), secondaryMat);
+      const brimProfile = [
+        new THREE.Vector2(0.42, 0.0),
+        new THREE.Vector2(0.66, -0.04),
+        new THREE.Vector2(0.8, 0.03),
+      ];
+      const brim = new THREE.Mesh(new THREE.LatheGeometry(brimProfile, 22), secondaryMat);
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.44, 0.46, 16), secondaryMat);
       crown.position.y = 0.24;
-      const ribbon = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.43, 0.12, 12), primaryMat);
+      const ribbon = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.43, 0.12, 16), primaryMat);
       ribbon.position.y = 0.12;
       g.add(brim, crown, ribbon);
       break;
     }
     case 'bunny_ears': {
-      const band = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.06, 6, 14), secondaryMat);
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.06, 8, 18), secondaryMat);
       band.rotation.x = Math.PI / 2;
       g.add(band);
       [-0.2, 0.2].forEach((ex, idx) => {
-        const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.52, 6, 8), primaryMat);
-        ear.position.set(ex, 0.42, 0);
+        const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.54, 6, 10), primaryMat);
+        ear.scale.set(1, 1, 0.55);
+        ear.position.set(ex, 0.44, 0);
         ear.rotation.z = idx === 0 ? 0.18 : -0.18;
-        const inner = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.36, 4, 6), glowMat);
-        inner.position.set(ex, 0.42, 0.06);
+        const inner = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.38, 4, 8), glowMat);
+        inner.scale.set(1, 1, 0.4);
+        inner.position.set(ex, 0.44, 0.05);
         inner.rotation.z = ear.rotation.z;
         g.add(ear, inner);
       });
@@ -364,24 +397,25 @@ export function createEnemyEventCosmeticGroup(style: EnemyEventStyle): THREE.Gro
     }
     case 'propeller_cap': {
       const dome = new THREE.Mesh(
-        new THREE.SphereGeometry(0.44, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
+        new THREE.SphereGeometry(0.44, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
         primaryMat,
       );
-      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.07, 0.36), secondaryMat);
-      visor.position.set(0, 0.04, 0.42);
-      const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.24, 6), glowMat);
+      const visor = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.44, 0.05, 14, 1, false, -0.9, 1.8), secondaryMat);
+      visor.position.set(0, 0.04, 0.12);
+      visor.rotation.x = 0.15;
+      const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.24, 8), glowMat);
       pin.position.y = 0.52;
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.04, 0.13), secondaryMat);
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.035, 0.13), secondaryMat);
       blade.position.y = 0.62;
       g.add(dome, visor, pin, blade);
       break;
     }
     case 'brazil_crest': {
       const helm = new THREE.Mesh(
-        new THREE.SphereGeometry(0.45, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58),
+        new THREE.SphereGeometry(0.45, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
         primaryMat,
       );
-      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.42, 0.72), secondaryMat);
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.42, 0.74), secondaryMat);
       fin.position.y = 0.46;
       const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), glowMat);
       star.position.set(0, 0.46, 0.42);
@@ -389,73 +423,85 @@ export function createEnemyEventCosmeticGroup(style: EnemyEventStyle): THREE.Gro
       break;
     }
     case 'laurel_crown': {
-      const wreath = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.09, 8, 18), primaryMat);
+      const wreath = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.08, 8, 20), primaryMat);
       wreath.rotation.x = Math.PI / 2;
       wreath.position.y = 0.08;
       g.add(wreath);
-      for (let i = 0; i < 6; i++) {
-        const a = (Math.PI * 2 * i) / 6;
-        const leaf = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), glowMat);
+      for (let i = 0; i < 8; i++) {
+        const a = (Math.PI * 2 * i) / 8;
+        const leaf = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), glowMat);
+        leaf.scale.set(0.8, 1.4, 0.6);
         leaf.position.set(Math.cos(a) * 0.46, 0.22, Math.sin(a) * 0.46);
+        leaf.rotation.y = -a;
         g.add(leaf);
       }
       break;
     }
     case 'beach_gear': {
-      const hatBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.72, 0.06, 14), secondaryMat);
-      const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.42, 0.34, 12), primaryMat);
+      const brimProfile = [
+        new THREE.Vector2(0.4, 0),
+        new THREE.Vector2(0.64, -0.04),
+        new THREE.Vector2(0.75, 0.02),
+      ];
+      const hatBrim = new THREE.Mesh(new THREE.LatheGeometry(brimProfile, 20), secondaryMat);
+      const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.42, 0.34, 14), primaryMat);
       dome.position.y = 0.18;
-      const shades = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.16, 0.16), glowMat);
+      const shades = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.16, 0.16), glassMat);
       shades.position.set(0, -0.22, 0.4);
       g.add(hatBrim, dome, shades);
       break;
     }
     case 'sakura_bloom': {
-      const crown = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.06, 8, 16), primaryMat);
+      const crown = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.06, 8, 20), primaryMat);
       crown.rotation.x = Math.PI / 2;
       g.add(crown);
-      for (let i = 0; i < 5; i++) {
-        const a = (Math.PI * 2 * i) / 5;
-        const blossom = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), i % 2 === 0 ? secondaryMat : glowMat);
-        blossom.scale.set(1.2, 0.6, 1.2);
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI * 2 * i) / 6;
+        const blossom = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), i % 2 === 0 ? secondaryMat : glowMat);
+        blossom.scale.set(1.25, 0.55, 1.25);
         blossom.position.set(Math.cos(a) * 0.44, 0.14, Math.sin(a) * 0.44);
         g.add(blossom);
       }
       break;
     }
     case 'cyber_visor': {
-      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.06, 8, 18), glowMat);
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.055, 8, 22), glowMat);
       halo.rotation.x = Math.PI / 2;
       halo.position.y = 0.26;
-      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.2, 0.24), glowMat);
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.2, 0.24), glassMat);
       visor.position.set(0, -0.22, 0.38);
       [-0.24, 0.24].forEach((ax) => {
-        const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.5, 6), secondaryMat);
+        const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.5, 8), secondaryMat);
         ant.position.set(ax, 0.32, 0);
-        g.add(ant);
+        const tip = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), glowMat);
+        tip.position.set(ax, 0.58, 0);
+        g.add(ant, tip);
       });
       g.add(halo, visor);
       break;
     }
     case 'pirate_tricorn': {
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.62, 0.32, 3), new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.6 }));
+      const tricornMat = new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.58 });
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.62, 0.32, 3), tricornMat);
       base.position.y = 0.18;
-      const trim = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.06, 6, 14), secondaryMat);
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.4, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), tricornMat);
+      dome.position.y = 0.2;
+      const trim = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.06, 8, 16), secondaryMat);
       trim.rotation.x = Math.PI / 2;
       trim.position.y = 0.24;
       const emblem = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), glowMat);
-      emblem.position.set(0, 0.22, 0.46);
-      g.add(base, trim, emblem);
+      emblem.position.set(0, 0.24, 0.46);
+      g.add(base, dome, trim, emblem);
       break;
     }
     case 'samurai_kabuto': {
-      const bowl = new THREE.Mesh(new THREE.SphereGeometry(0.48, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.6), primaryMat);
-      const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.66, 0.24, 10, 1, true), primaryMat);
+      const bowl = new THREE.Mesh(new THREE.SphereGeometry(0.48, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.6), primaryMat);
+      const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.68, 0.26, 12, 1, true), primaryMat);
       skirt.position.y = 0.04;
       [-0.28, 0.28].forEach((hx, idx) => {
-        const horn = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.56, 0.08), secondaryMat);
+        const horn = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.58, 5), secondaryMat);
         horn.position.set(hx, 0.48, 0.34);
-        horn.rotation.z = idx === 0 ? 0.5 : -0.5;
+        horn.rotation.z = idx === 0 ? 0.52 : -0.52;
         g.add(horn);
       });
       const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), glowMat);
@@ -464,19 +510,25 @@ export function createEnemyEventCosmeticGroup(style: EnemyEventStyle): THREE.Gro
       break;
     }
     case 'pharaoh_nemes': {
-      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.48, 0.56, 8), primaryMat);
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.48, 0.56, 10), primaryMat);
       crown.position.y = 0.26;
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.47, 0.14, 8), secondaryMat);
+      const wingL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.56, 0.22), secondaryMat);
+      wingL.position.set(-0.46, 0.02, 0.14);
+      wingL.rotation.z = 0.2;
+      const wingR = wingL.clone();
+      wingR.position.x = 0.46;
+      wingR.rotation.z = -0.2;
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.47, 0.14, 10), secondaryMat);
       band.position.y = 0.12;
       const cobra = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), glowMat);
       cobra.position.set(0, 0.36, 0.46);
-      g.add(crown, band, cobra);
+      g.add(crown, wingL, wingR, band, cobra);
       break;
     }
     case 'dino_spikes': {
       for (let i = 0; i < 4; i++) {
         const plate = new THREE.Mesh(
-          new THREE.ConeGeometry(0.18, 0.48, 4),
+          new THREE.ConeGeometry(0.18, 0.52, 5),
           i % 2 === 0 ? primaryMat : glowMat,
         );
         plate.position.set(0, 0.26 - i * 0.12, 0.22 - i * 0.28);
@@ -496,23 +548,29 @@ export function createEnemyEventCosmeticGroup(style: EnemyEventStyle): THREE.Gro
       break;
     }
     case 'ice_crown': {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.05, 6, 16), primaryMat);
+      band.rotation.x = Math.PI / 2;
+      band.position.y = 0.04;
+      g.add(band);
       for (let i = 0; i < 6; i++) {
         const a = (Math.PI * 2 * i) / 6;
-        const spire = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.62, 5), i % 2 === 0 ? primaryMat : glowMat);
-        spire.position.set(Math.cos(a) * 0.36, 0.26, Math.sin(a) * 0.36);
+        const spire = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.64, 5), i % 2 === 0 ? glassMat : glowMat);
+        spire.position.set(Math.cos(a) * 0.36, 0.28, Math.sin(a) * 0.36);
         g.add(spire);
       }
       break;
     }
     case 'demon_horns': {
       [-0.28, 0.28].forEach((hx, idx) => {
-        const horn = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.68, 7), glowMat);
-        horn.position.set(hx, 0.32, 0.08);
-        horn.rotation.z = idx === 0 ? 0.42 : -0.42;
-        horn.rotation.x = 0.22;
-        g.add(horn);
+        const hornBase = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.45, 8), glowMat);
+        hornBase.position.set(hx, 0.24, 0.08);
+        hornBase.rotation.z = idx === 0 ? 0.52 : -0.52;
+        const hornTip = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.38, 7), glowMat);
+        hornTip.position.set(hx * 1.48, 0.54, 0.16);
+        hornTip.rotation.z = idx === 0 ? 0.15 : -0.15;
+        g.add(hornBase, hornTip);
       });
-      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.05, 6, 16), primaryMat);
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.05, 8, 20), primaryMat);
       halo.rotation.x = Math.PI / 2;
       halo.position.y = 0.18;
       g.add(halo);
