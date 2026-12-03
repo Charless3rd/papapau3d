@@ -1,6 +1,7 @@
 import type {
   AdminMpAction,
   AdminRoomSettings,
+  AnnouncementAudience,
   GamePhase,
   GlobalAnnouncementBanner,
   ItemId,
@@ -8,6 +9,7 @@ import type {
   NetLootState,
   NetPlayerState,
   NetProjectileEvent,
+  RoomTier,
   RoomVisibility,
   SkinId,
 } from './types';
@@ -27,6 +29,7 @@ export interface RoomJoinedPayload {
 export interface AdminSyncPayload {
   meters?: number;
   hp?: number;
+  maxHp?: number;
   x?: number;
   z?: number;
   godMode?: boolean;
@@ -35,6 +38,9 @@ export interface AdminSyncPayload {
   shieldActive?: boolean;
   stripShield?: boolean;
   frozenMs?: number;
+  invisMs?: number;
+  fxConfetti?: boolean;
+  fxPulse?: boolean;
   meteorStorm?: Array<{ x: number; z: number }>;
 }
 
@@ -74,6 +80,7 @@ export class MultiplayerClient {
   private playerName = 'Papa-Pau';
   private skinId: SkinId = 'papa_pau';
   private visibility: RoomVisibility = 'public';
+  private roomTier: RoomTier = 'normal';
   private roomTitle = '';
   private reconnectTimer: number | null = null;
   private reconnectAttempts = 0;
@@ -89,6 +96,7 @@ export class MultiplayerClient {
     skinId: SkinId = 'papa_pau',
     visibility: RoomVisibility = 'public',
     roomTitle = '',
+    roomTier: RoomTier = 'normal',
   ): void {
     this.disconnect();
     this.active = true;
@@ -96,6 +104,7 @@ export class MultiplayerClient {
     this.playerName = playerName.trim() || 'Papa-Pau';
     this.skinId = skinId;
     this.visibility = visibility;
+    this.roomTier = roomTier;
     this.roomTitle = roomTitle.trim();
     this.reconnectAttempts = 0;
     this.openedOnce = false;
@@ -149,6 +158,7 @@ export class MultiplayerClient {
         skinId: this.skinId,
         visibility: this.visibility,
         roomTitle: this.roomTitle,
+        roomTier: this.roomTier,
       });
     };
 
@@ -237,7 +247,10 @@ export class MultiplayerClient {
             id: String(msg.id || Date.now()),
             title: String(msg.title || 'ANÚNCIO GLOBAL'),
             text: String(msg.text || ''),
-            byName: String(msg.byName || 'Admin'),
+            byName: String(msg.byName || 'Owner'),
+            isOwner: Boolean(msg.isOwner),
+            audience: (msg.audience as AnnouncementAudience | undefined) ?? 'all',
+            audienceLabel: typeof msg.audienceLabel === 'string' ? msg.audienceLabel : undefined,
             ts: Number(msg.ts || Date.now()),
           });
           break;
@@ -378,7 +391,12 @@ export class MultiplayerClient {
     this.send({ type: 'chat:send', text });
   }
 
-  public sendAdminAction(adminKey: string, payload: AdminMpAction): void {
-    this.send({ type: 'admin:action', ...(adminKey ? { adminKey } : {}), ...payload });
+  public sendAdminAction(adminKey: string, payload: AdminMpAction, ownerKey = ''): void {
+    this.send({
+      type: 'admin:action',
+      ...(adminKey ? { adminKey } : {}),
+      ...(ownerKey ? { ownerKey } : {}),
+      ...payload,
+    });
   }
 }

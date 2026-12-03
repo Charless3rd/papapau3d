@@ -23,6 +23,8 @@ export type GamePhase =
 export type GameStatus = 'MENU' | 'PLAYING' | 'GAMEOVER';
 
 export * from './weapons';
+export * from './panelActions';
+import type { AnnouncementAudience, PanelRole, RoomTier } from './panelActions';
 
 export type ItemId =
   | 'medkit'
@@ -80,6 +82,7 @@ import type { SkinId } from './skins';
 export interface AuthUser {
   nick: string;
   isAdmin: boolean;
+  isOwner: boolean;
 }
 
 export interface FloatingLabel {
@@ -96,6 +99,7 @@ export interface NetPlayerState {
   name: string;
   skinId?: SkinId;
   isAdmin?: boolean;
+  isOwner?: boolean;
   colorHex: number;
   colorCss: string;
   x: number;
@@ -171,6 +175,8 @@ export interface PublicRoomInfo {
   speedArena: boolean;
   lowGravity: boolean;
   vampirePvp: boolean;
+  roomTier?: RoomTier;
+  roomLocked?: boolean;
 }
 
 export interface ChatBubbleLabel {
@@ -180,6 +186,7 @@ export interface ChatBubbleLabel {
   y: number;
   text: string;
   isAdmin: boolean;
+  isOwner?: boolean;
   colorCss: string;
   alpha: number;
 }
@@ -189,6 +196,9 @@ export interface GlobalAnnouncementBanner {
   title: string;
   text: string;
   byName: string;
+  isOwner?: boolean;
+  audience?: AnnouncementAudience;
+  audienceLabel?: string;
   ts: number;
 }
 
@@ -198,6 +208,7 @@ export interface NetChatMessage {
   name: string;
   colorCss: string;
   isAdmin: boolean;
+  isOwner?: boolean;
   text: string;
   ts: number;
 }
@@ -211,12 +222,18 @@ export interface AdminRoomSettings {
   chatMutedAll: boolean;
   visibility?: RoomVisibility;
   hostName?: string;
+  roomTier?: RoomTier;
+  roomLocked?: boolean;
+  slowChat?: boolean;
+  fastRespawn?: boolean;
 }
 
 export type AdminMpAction =
+  | { action: 'panel_action'; role: PanelRole; actionId: string; targetId?: string }
   | { action: 'announce'; text: string }
-  | { action: 'global_announce'; title?: string; text: string }
+  | { action: 'global_announce'; title?: string; text: string; audience?: AnnouncementAudience }
   | { action: 'set_visibility'; visibility: RoomVisibility }
+  | { action: 'set_room_tier'; tier: RoomTier }
   | { action: 'toggle_pvp' }
   | { action: 'toggle_damage_mult' }
   | { action: 'loot_rain' }
@@ -250,6 +267,10 @@ export interface MultiplayerHudState {
   connecting: boolean;
   roomCode: string;
   visibility: RoomVisibility;
+  roomTier: RoomTier;
+  roomLocked: boolean;
+  slowChat: boolean;
+  fastRespawn: boolean;
   hostName: string;
   playerId: string | null;
   playersOnline: number;
@@ -308,6 +329,8 @@ export interface HudSnapshot {
   godMode: boolean;
   speedBoost: boolean;
   adminUnlocked: boolean;
+  ownerUnlocked: boolean;
+  panelToggles: Record<string, boolean>;
   superDamage: boolean;
   megaMagnet: boolean;
   infiniteFury: boolean;

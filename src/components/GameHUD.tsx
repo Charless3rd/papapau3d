@@ -53,6 +53,7 @@ interface GameHUDProps {
   onOpenInventory: () => void;
   onOpenSkins: () => void;
   onOpenAdmin: () => void;
+  onOpenOwner: () => void;
   onLeaveRoom?: () => void;
   onUseSkill: (slot: SkillSlot) => void;
   onAdvancePhase: () => void;
@@ -124,6 +125,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onOpenInventory,
   onOpenSkins,
   onOpenAdmin,
+  onOpenOwner,
   onLeaveRoom,
   onUseSkill,
   onAdvancePhase,
@@ -159,7 +161,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const isMp = hud.multiplayer.mode === 'multiplayer';
   const totalInv = hud.inventory.reduce((sum, item) => sum + item.qty, 0);
   const isArmed = hud.weaponsUnlocked;
-  const maxWeapons = hud.adminUnlocked ? WEAPONS.length : REGULAR_WEAPON_MAX_INDEX + 1;
+  const maxWeapons = hud.ownerUnlocked ? WEAPONS.length : REGULAR_WEAPON_MAX_INDEX + 1;
   const phaseMeta = PHASE_META[hud.phase];
 
   // Track unread chat messages when collapsed on mobile
@@ -399,12 +401,26 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 {roomCardExpanded && (
                   <>
                     <div className="space-y-0.5 mt-1 pt-1 border-t border-zinc-800/80">
+                      {hud.multiplayer.roomTier !== 'normal' && (
+                        <div className="mb-1 flex items-center justify-between gap-1 bg-amber-500/15 border border-amber-400/50 rounded px-1.5 py-0.5 text-[9px] font-bold text-amber-200 uppercase">
+                          <span>
+                            {hud.multiplayer.roomTier === 'vip'
+                              ? 'Sala VIP Owner'
+                              : hud.multiplayer.roomTier === 'evento'
+                                ? 'Sala Evento'
+                                : 'Sala Especial'}
+                          </span>
+                          {hud.multiplayer.roomLocked && <span>Trancada</span>}
+                        </div>
+                      )}
                       {(() => {
-                        const normalPlayers = hud.multiplayer.leaderboard.filter((p) => !p.isAdmin);
+                        const normalPlayers = hud.multiplayer.leaderboard.filter(
+                          (p) => !p.isAdmin && !p.isOwner,
+                        );
                         if (normalPlayers.length === 0) {
                           return (
                             <div className="text-[10px] text-zinc-500 px-1 py-0.5">
-                              Apenas admins na sala (fora do ranking)
+                              Apenas staff na sala (fora do ranking)
                             </div>
                           );
                         }
@@ -597,6 +613,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       <Crown className="w-4 h-4 text-rose-400" />
                       <span>Painel Admin</span>
                     </button>
+                    <button
+                      onClick={() => {
+                        onOpenOwner();
+                        setMobileMenuOpen(false);
+                      }}
+                      className="w-full bg-zinc-900 hover:bg-zinc-800 border border-amber-400/75 rounded-xl px-2.5 py-1.5 text-amber-200 font-game text-xs flex items-center gap-2"
+                    >
+                      <Crown className="w-4 h-4 text-amber-400" />
+                      <span>Painel Owner</span>
+                    </button>
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         onClick={onToggleMusic}
@@ -669,6 +695,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 >
                   <Crown className="w-4 h-4 text-rose-400" />
                   <span className="font-game text-xs text-rose-300">Admin</span>
+                </button>
+
+                <button
+                  onClick={onOpenOwner}
+                  className={`bg-zinc-950/90 hover:bg-zinc-800 border rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 ${
+                    hud.ownerUnlocked ? 'border-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.4)]' : 'border-amber-500/75'
+                  }`}
+                  title="Painel Owner (Donos)"
+                >
+                  <Crown className="w-4 h-4 text-amber-400" />
+                  <span className="font-game text-xs text-amber-300">Owner</span>
                 </button>
 
                 {onLeaveRoom && (
@@ -827,11 +864,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 ) : (
                   hud.multiplayer.chatMessages.map((msg) => (
                     <div key={msg.id} className="break-words">
-                      {msg.isAdmin && (
+                      {msg.isOwner ? (
+                        <span className="bg-amber-400/25 border border-amber-400/70 text-amber-300 text-[9px] font-bold px-1 py-0.2 rounded mr-1">
+                          OWNER
+                        </span>
+                      ) : msg.isAdmin ? (
                         <span className="bg-rose-500/25 border border-rose-400/60 text-rose-300 text-[9px] font-bold px-1 py-0.2 rounded mr-1">
                           ADMIN
                         </span>
-                      )}
+                      ) : null}
                       <span style={{ color: msg.colorCss }} className="font-bold mr-1">
                         {msg.name}:
                       </span>
@@ -1107,7 +1148,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       <WeaponWheel
         open={weaponWheelOpen}
         currentWeaponIndex={hud.weaponIndex}
-        adminUnlocked={hud.adminUnlocked}
+        ownerUnlocked={hud.ownerUnlocked}
         onSelectWeapon={onSelectWeapon}
         onClose={onCloseWeaponWheel}
       />

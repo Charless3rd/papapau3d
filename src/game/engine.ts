@@ -100,9 +100,11 @@ import {
   NetPlayerState,
   NetProjectileEvent,
   PHASE_META,
+  PanelRole,
   PhaseBannerInfo,
   REGULAR_WEAPON_MAX_INDEX,
   RemoteTagLabel,
+  RoomTier,
   RoomVisibility,
   SkinId,
   SkillSlot,
@@ -424,6 +426,7 @@ export class PapaPau3DEngine {
   private camLook = new THREE.Vector3(0, 1.5, 0);
 
   private adminUnlocked = false;
+  private ownerUnlocked = false;
   private adminGodMode = false;
   private adminSpeedBoost = false;
   private superDamage = false;
@@ -435,8 +438,9 @@ export class PapaPau3DEngine {
   private droneFireTimer = 0;
   private adminUsedThisRun = false;
   private adminKey = '';
+  private ownerKey = '';
 
-  // 15 New Solo Admin State Flags & Timers
+  // Solo Admin / Owner State Flags & Timers
   private soloOneHitKill = false;
   private soloAutoAim = false;
   private soloVampireMode = false;
@@ -446,6 +450,15 @@ export class PapaPau3DEngine {
   private soloInvisibleTimer = 0;
   private soloUnlimitedDash = false;
   private soloWeaponsPhase1 = false;
+  private soloDamageMult = 1;
+  private soloSpeedMult = 1;
+  private soloDashCdMult = 1;
+  private soloSkillCdMult = 1;
+  private soloBiteReachMult = 1;
+  private soloMagnetMult = 1;
+  private noCooldownMode = false;
+  private panelToggles: Record<string, boolean> = {};
+  private fogBaseDensity = 0.0046;
 
   // Player state
   private player = {
@@ -542,13 +555,18 @@ export class PapaPau3DEngine {
   private netChatMessages: NetChatMessage[] = [];
   private netChatMuted = false;
   private netVisibility: RoomVisibility = 'public';
+  private netRoomTier: RoomTier = 'normal';
+  private netRoomLocked = false;
+  private netSlowChat = false;
+  private netFastRespawn = false;
   private netHostName = '';
   private netFrozenTimer = 0;
+  private netInvisibleTimer = 0;
   private netSyncTimer = 0;
   private remotePlayers = new Map<string, RemotePlayerActor>();
   private chatBubblesByPlayer = new Map<
     string,
-    Array<{ id: string; text: string; isAdmin: boolean; colorCss: string; createdAt: number }>
+    Array<{ id: string; text: string; isAdmin: boolean; isOwner: boolean; colorCss: string; createdAt: number }>
   >();
 
   // Shared projectile/particle geometries
@@ -944,6 +962,10 @@ export class PapaPau3DEngine {
         this.netVampirePvp = Boolean(data.settings?.vampirePvp);
         this.netChatMutedAll = Boolean(data.settings?.chatMutedAll);
         this.netVisibility = data.settings?.visibility ?? this.netVisibility;
+        this.netRoomTier = data.settings?.roomTier ?? this.netRoomTier;
+        this.netRoomLocked = Boolean(data.settings?.roomLocked);
+        this.netSlowChat = Boolean(data.settings?.slowChat);
+        this.netFastRespawn = Boolean(data.settings?.fastRespawn);
         this.netHostName = data.settings?.hostName ?? this.netHostName;
         this.netChatMessages = Array.isArray(data.chatHistory) ? data.chatHistory : [];
         this.netChatMuted = Boolean(data.chatMuted);
@@ -971,7 +993,7 @@ export class PapaPau3DEngine {
         this.status = 'PLAYING';
         this.showBanner(
           `ARENA ABERTA: SALA ${data.roomCode}`,
-          '32 ARMAS LIBERADAS! DEVORE PRESAS E RIVAIS PARA DOMINAR A ARENA!',
+          '59 ARMAS LIBERADAS! DEVORE PRESAS E RIVAIS PARA DOMINAR A ARENA!',
           1,
           3200,
         );
@@ -987,6 +1009,10 @@ export class PapaPau3DEngine {
           this.netVampirePvp = Boolean(settings.vampirePvp);
           this.netChatMutedAll = Boolean(settings.chatMutedAll);
           if (settings.visibility) this.netVisibility = settings.visibility;
+          if (settings.roomTier) this.netRoomTier = settings.roomTier;
+          if (typeof settings.roomLocked === 'boolean') this.netRoomLocked = settings.roomLocked;
+          if (typeof settings.slowChat === 'boolean') this.netSlowChat = settings.slowChat;
+          if (typeof settings.fastRespawn === 'boolean') this.netFastRespawn = settings.fastRespawn;
           if (settings.hostName) this.netHostName = settings.hostName;
         }
         this.reconcileRemotePlayers(players);
@@ -997,6 +1023,7 @@ export class PapaPau3DEngine {
         const self = players.find((p) => p.id === this.netPlayerId);
         if (self) {
           this.player.kills = self.kills;
+          this.player.maxHp = self.maxHp;
           this.netChatMuted = Boolean(self.chatMuted || this.netChatMutedAll);
           if (self.frozen) {
             this.netFrozenTimer = Math.max(this.netFrozenTimer, 0.25);
@@ -1139,22 +1166,38 @@ export class PapaPau3DEngine {
           this.syncPlayerScale();
         }
         if (typeof sync.weaponIndex === 'number') {
-          const maxW = this.adminUnlocked ? WEAPONS.length - 1 : REGULAR_WEAPON_MAX_INDEX;
+          const maxW = this.ownerUnlocked || sync.weaponIndex === WEAPONS.length - 1 ? WEAPONS.length - 1 : REGULAR_WEAPON_MAX_INDEX;
           this.player.weaponIndex = Math.max(0, Math.min(maxW, sync.weaponIndex));
           this.updateWeaponVisual();
         }
+        if (typeof sync.maxHp === 'number') {
+          this.player.maxHp = sync.maxHp;
+        }
+        if (typeof sync.invisMs === 'number' && sync.invisMs > 0) {
+          this.netInvisibleTimer = sync.invisMs / 1000;
+          this.addFloatingText(this.player.x, 8, this.player.z, 'CAMUFLAGEM ATIVA!', '#c084fc');
+        }
+        if (sync.fxConfetti) {
+          const colors = [0xf472b6, 0x38bdf8, 0xfacc15, 0x34d399];
+          colors.forEach((c) => this.createParticles(this.player.x, 4, this.player.z, c, 12, 24));
+        }
+        if (sync.fxPulse) {
+          this.createParticles(this.player.x, 2.5, this.player.z, 0x38bdf8, 22, 22);
+        }
         if (sync.shieldActive) {
           this.player.skills.energyShield.active = 8.0;
-          this.addFloatingText(this.player.x, 8, this.player.z, 'ESCUDO ADMIN!', '#38bdf8');
+          this.addFloatingText(this.player.x, 8, this.player.z, 'ESCUDO ATIVADO!', '#38bdf8');
         }
         if (sync.stripShield) {
           this.player.skills.energyShield.active = 0;
           this.addFloatingText(this.player.x, 8, this.player.z, 'ESCUDO REMOVIDO!', '#f87171');
         }
-        if (typeof sync.frozenMs === 'number' && sync.frozenMs > 0) {
+        if (typeof sync.frozenMs === 'number') {
           this.netFrozenTimer = sync.frozenMs / 1000;
-          this.addFloatingText(this.player.x, 9, this.player.z, 'CONGELADO!', '#67e8f9');
-          this.createParticles(this.player.x, 2.5, this.player.z, 0x38bdf8, 18, 18);
+          if (sync.frozenMs > 0) {
+            this.addFloatingText(this.player.x, 9, this.player.z, 'CONGELADO!', '#67e8f9');
+            this.createParticles(this.player.x, 2.5, this.player.z, 0x38bdf8, 18, 18);
+          }
         }
         if (sync.meteorStorm) {
           this.screenShake = 2.4;
@@ -1199,6 +1242,10 @@ export class PapaPau3DEngine {
         this.netLowGravity = Boolean(data.settings.lowGravity);
         this.netVampirePvp = Boolean(data.settings.vampirePvp);
         this.netChatMutedAll = Boolean(data.settings.chatMutedAll);
+        this.netRoomTier = data.settings.roomTier ?? 'normal';
+        this.netRoomLocked = Boolean(data.settings.roomLocked);
+        this.netSlowChat = Boolean(data.settings.slowChat);
+        this.netFastRespawn = Boolean(data.settings.fastRespawn);
         this.netAlive = true;
         this.netRespawnTimer = 0;
         this.netEliminatedBy = null;
@@ -1220,7 +1267,7 @@ export class PapaPau3DEngine {
         this.reconcileRemotePlayers(data.players);
         this.syncServerLoots(data.loots);
         this.sound.playMilestone();
-        this.showBanner('ARENA REINICIADA!', 'NOVA ARENA ABERTA GERADA PELO ADMIN — BOA CAÇADA!', 1, 3200);
+        this.showBanner('ARENA REINICIADA!', 'NOVA ARENA ABERTA GERADA PELO OWNER — BOA CAÇADA!', 1, 3200);
         this.emitHudSnapshot();
       },
       onFeed: (id, text, color) => {
@@ -1236,6 +1283,7 @@ export class PapaPau3DEngine {
             id: msg.id,
             text: msg.text,
             isAdmin: Boolean(msg.isAdmin),
+            isOwner: Boolean(msg.isOwner),
             colorCss: msg.colorCss || '#a1a1aa',
             createdAt: Date.now(),
           },
@@ -1545,6 +1593,7 @@ export class PapaPau3DEngine {
 
       this.buildPhaseBiomeMap(targetPhase, cfg, seed);
     }
+    this.fogBaseDensity = (this.scene.fog as THREE.FogExp2).density;
   }
 
   private buildPhaseBiomeMap(phase: GamePhase, cfg: PhaseBiomeConfig, seed?: number): void {
@@ -3160,7 +3209,16 @@ export class PapaPau3DEngine {
     this.soloInvisibleTimer = 0;
     this.soloUnlimitedDash = false;
     this.soloWeaponsPhase1 = false;
+    this.soloDamageMult = 1;
+    this.soloSpeedMult = 1;
+    this.soloDashCdMult = 1;
+    this.soloSkillCdMult = 1;
+    this.soloBiteReachMult = 1;
+    this.soloMagnetMult = 1;
+    this.noCooldownMode = false;
+    this.panelToggles = {};
     this.netFrozenTimer = 0;
+    this.netInvisibleTimer = 0;
 
     this.inventory = [
       { ...ITEM_CATALOG.medkit, qty: 2 },
@@ -3245,12 +3303,17 @@ export class PapaPau3DEngine {
     playerName: string,
     visibility: RoomVisibility = 'public',
     roomTitle = '',
+    roomTier: RoomTier = 'normal',
   ): void {
     this.sound.init();
     this.gameMode = 'multiplayer';
     this.clearRemotePlayers();
     this.netRoomCode = roomCode.trim().toUpperCase() || 'ARENA1';
     this.netVisibility = visibility;
+    this.netRoomTier = roomTier;
+    this.netRoomLocked = false;
+    this.netSlowChat = false;
+    this.netFastRespawn = false;
     this.netHostName = playerName.trim() || 'Papa-Pau';
     this.netPlayerId = null;
     this.netError = null;
@@ -3268,7 +3331,7 @@ export class PapaPau3DEngine {
     this.netEliminatedBy = null;
     this.adminGodMode = false;
     this.callbacks.onPhaseBanner(null);
-    this.net.connect(this.netRoomCode, playerName, this.currentSkinId, visibility, roomTitle);
+    this.net.connect(this.netRoomCode, playerName, this.currentSkinId, visibility, roomTitle, roomTier);
     this.emitHudSnapshot();
   }
 
@@ -3385,11 +3448,11 @@ export class PapaPau3DEngine {
     };
   }
 
-  private spawnSponge(swarmScale = false): void {
+  private spawnSponge(swarmScale = false, forcedKind?: SpongeEntity['kind']): void {
     const pos = this.findFreeSpawnPos(swarmScale ? 32 : 24);
     const roll = Math.random();
     const kind: SpongeEntity['kind'] =
-      roll < 0.56 ? 'sponge' : roll < 0.8 ? 'mushroom_imp' : 'wolf';
+      forcedKind ?? (roll < 0.56 ? 'sponge' : roll < 0.8 ? 'mushroom_imp' : 'wolf');
 
     const mesh =
       kind === 'wolf'
@@ -3417,22 +3480,24 @@ export class PapaPau3DEngine {
     });
   }
 
-  private spawnHunter(armedSquad: boolean): void {
+  private spawnHunter(armedSquad: boolean, forcedType?: HunterType): void {
     const pos = this.findFreeSpawnPos(34);
     const roll = Math.random();
-    let type: HunterType = 'police';
-    if (armedSquad) {
-      if (roll < 0.22) type = 'soldier';
-      else if (roll < 0.39) type = 'heavy_gunner';
-      else if (roll < 0.55) type = 'sniper';
-      else if (roll < 0.7) type = 'grenadier';
-      else if (roll < 0.86) type = 'drone';
-      else type = 'riot_shield';
-    } else {
-      if (roll < 0.34) type = 'police';
-      else if (roll < 0.58) type = 'executive';
-      else if (roll < 0.8) type = 'ranger_dog';
-      else type = 'lumberjack';
+    let type: HunterType = forcedType ?? 'police';
+    if (!forcedType) {
+      if (armedSquad) {
+        if (roll < 0.22) type = 'soldier';
+        else if (roll < 0.39) type = 'heavy_gunner';
+        else if (roll < 0.55) type = 'sniper';
+        else if (roll < 0.7) type = 'grenadier';
+        else if (roll < 0.86) type = 'drone';
+        else type = 'riot_shield';
+      } else {
+        if (roll < 0.34) type = 'police';
+        else if (roll < 0.58) type = 'executive';
+        else if (roll < 0.8) type = 'ranger_dog';
+        else type = 'lumberjack';
+      }
     }
 
     const hpMap: Record<HunterType, number> = {
@@ -3485,10 +3550,10 @@ export class PapaPau3DEngine {
     });
   }
 
-  private spawnCityVehicle(): void {
+  private spawnCityVehicle(forcedType?: VehicleEntity['type']): void {
     const roll = Math.random();
     const type: VehicleEntity['type'] =
-      roll < 0.3 ? 'tank' : roll < 0.58 ? 'jet' : roll < 0.8 ? 'attack_heli' : 'mecha';
+      forcedType ?? (roll < 0.3 ? 'tank' : roll < 0.58 ? 'jet' : roll < 0.8 ? 'attack_heli' : 'mecha');
 
     const ringAng = Math.random() * Math.PI * 2;
     const ringDist = 88 + Math.random() * 68;
@@ -4053,6 +4118,7 @@ export class PapaPau3DEngine {
 
   public jumpToPhase(targetPhase: GamePhase, _skipNetSend = false): void {
     if (this.gameMode === 'multiplayer') return;
+    if (!_skipNetSend && !this.ownerUnlocked) return;
     if (targetPhase === 2) {
       this.startPhase2();
       return;
@@ -4332,10 +4398,6 @@ export class PapaPau3DEngine {
 
   public setAdminUnlocked(unlocked: boolean): void {
     this.adminUnlocked = unlocked;
-    if (!unlocked && WEAPONS[this.player.weaponIndex]?.adminOnly) {
-      this.player.weaponIndex = HEAVY_FALLBACK_WEAPON_INDEX;
-      this.updateWeaponVisual();
-    }
     this.emitHudSnapshot();
   }
 
@@ -4343,18 +4405,35 @@ export class PapaPau3DEngine {
     this.adminKey = key;
   }
 
+  public setOwnerUnlocked(unlocked: boolean): void {
+    this.ownerUnlocked = unlocked;
+    if (!unlocked && WEAPONS[this.player.weaponIndex]?.adminOnly) {
+      this.player.weaponIndex = HEAVY_FALLBACK_WEAPON_INDEX;
+      this.updateWeaponVisual();
+    }
+    this.emitHudSnapshot();
+  }
+
+  public setOwnerKey(key: string): void {
+    this.ownerKey = key;
+  }
+
   public setAdminSize(meters: number): void {
+    if (!this.ownerUnlocked && !this.adminUnlocked) return;
     this.adminUsedThisRun = true;
-    const clamped = Math.max(0.5, Math.min(500000, meters));
+    const maxCap = this.ownerUnlocked ? 500000 : this.gameMode === 'multiplayer' ? 150 : 80;
+    const clamped = Math.max(0.5, Math.min(maxCap, meters));
     if (this.gameMode === 'multiplayer') {
-      this.net.sendAdminAction(this.adminKey, { action: 'set_size', meters: clamped });
+      this.net.sendAdminAction(this.adminKey, { action: 'set_size', meters: clamped }, this.ownerKey);
       return;
     }
     let target: GamePhase = 1;
-    for (let p = 20 as GamePhase; p >= 2; p = (p - 1) as GamePhase) {
-      if (clamped >= PHASE_META[p].meters) {
-        target = p;
-        break;
+    if (this.ownerUnlocked) {
+      for (let p = 20 as GamePhase; p >= 2; p = (p - 1) as GamePhase) {
+        if (clamped >= PHASE_META[p].meters) {
+          target = p;
+          break;
+        }
       }
     }
     if (target >= 2) {
@@ -4376,9 +4455,9 @@ export class PapaPau3DEngine {
   }
 
   public equipAdminMinigun(): void {
-    if (!this.adminUnlocked) {
+    if (!this.ownerUnlocked) {
       this.sound.playHit();
-      this.addFloatingText(this.player.x, 8, this.player.z, 'EXCLUSIVO PARA ADMINS!', '#f87171');
+      this.addFloatingText(this.player.x, 8, this.player.z, 'EXCLUSIVO PARA DONOS (OWNER)!', '#f87171');
       return;
     }
     this.adminUsedThisRun = true;
@@ -4391,11 +4470,12 @@ export class PapaPau3DEngine {
     this.aimReticleMesh.visible = true;
     this.updateWeaponVisual();
     this.sound.playMilestone();
-    this.addFloatingText(this.player.x, 9, this.player.z, 'MINIGUN ADMIN EQUIPADA!', '#f43f5e');
+    this.addFloatingText(this.player.x, 9, this.player.z, 'MINIGUN OWNER EQUIPADA!', '#facc15');
     this.emitHudSnapshot();
   }
 
   public adminResetCooldowns(): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     Object.values(this.player.skills).forEach((s) => {
       s.cd = 0;
@@ -4407,6 +4487,7 @@ export class PapaPau3DEngine {
   }
 
   public setSkillsAllUnlocked(enabled: boolean): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     this.skillsAllUnlocked = enabled;
     this.sound.playMilestone();
@@ -4421,6 +4502,7 @@ export class PapaPau3DEngine {
   }
 
   public setSuperDamage(enabled: boolean): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     this.superDamage = enabled;
     this.sound.playMilestone();
@@ -4429,6 +4511,7 @@ export class PapaPau3DEngine {
   }
 
   public setMegaMagnet(enabled: boolean): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     this.megaMagnet = enabled;
     this.sound.playMilestone();
@@ -4437,6 +4520,7 @@ export class PapaPau3DEngine {
   }
 
   public setInfiniteFury(enabled: boolean): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     this.infiniteFury = enabled;
     this.sound.playMilestone();
@@ -4445,6 +4529,7 @@ export class PapaPau3DEngine {
   }
 
   public setInfiniteShield(enabled: boolean): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     this.infiniteShield = enabled;
     this.sound.playMilestone();
@@ -4453,6 +4538,7 @@ export class PapaPau3DEngine {
   }
 
   public adminDemolishAll(): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     for (const b of this.buildings) {
       if (!b.demolished) this.demolishBuilding(b);
@@ -4464,9 +4550,10 @@ export class PapaPau3DEngine {
   }
 
   public adminMeteorShower(): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
-    for (let i = 0; i < 16; i++) {
-      const ang = (Math.PI * 2 * i) / 16;
+    for (let i = 0; i < 18; i++) {
+      const ang = (Math.PI * 2 * i) / 18;
       const dist = 22 + (i % 3) * 24;
       const mx = Math.max(-HALF_WORLD + 10, Math.min(HALF_WORLD - 10, this.player.x + Math.cos(ang) * dist));
       const mz = Math.max(-HALF_WORLD + 10, Math.min(HALF_WORLD - 10, this.player.z + Math.sin(ang) * dist));
@@ -4493,25 +4580,29 @@ export class PapaPau3DEngine {
   }
 
   public adminFreezeEnemies(): void {
+    if (!this.ownerUnlocked && !this.adminUnlocked) return;
     this.adminUsedThisRun = true;
-    this.freezeEnemiesTimer = 10.0;
+    this.freezeEnemiesTimer = this.ownerUnlocked ? 20.0 : 3.0;
     this.clearBullets(this.enemyBullets);
     this.sound.playSkill('emp');
-    this.addFloatingText(this.player.x, 9, this.player.z, 'INIMIGOS CONGELADOS 10s!', '#67e8f9');
+    this.addFloatingText(this.player.x, 9, this.player.z, `INIMIGOS CONGELADOS ${this.freezeEnemiesTimer}s!`, '#67e8f9');
     this.emitHudSnapshot();
   }
 
   public adminSpawnPhaseBoss(): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     this.spawnPhaseBoss(this.phase);
   }
 
   public adminDoubleSize(): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     this.setAdminSize(Math.min(500000, Math.max(2, this.player.meters * 2)));
   }
 
   public adminTitanHp(): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     this.player.maxHp = 100000;
     this.player.hp = 100000;
@@ -4521,6 +4612,7 @@ export class PapaPau3DEngine {
   }
 
   public setGodMode(enabled: boolean): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     this.adminGodMode = enabled;
     if (enabled) {
@@ -4528,12 +4620,13 @@ export class PapaPau3DEngine {
       this.addFloatingText(this.player.x, 8, this.player.z, 'MODO DEUS ATIVADO!', '#34d399');
     }
     if (this.gameMode === 'multiplayer') {
-      this.net.sendAdminAction(this.adminKey, { action: 'toggle_god', enabled });
+      this.net.sendAdminAction(this.adminKey, { action: 'toggle_god', enabled }, this.ownerKey);
     }
     this.emitHudSnapshot();
   }
 
   public setAdminSpeedBoost(enabled: boolean): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     this.adminSpeedBoost = enabled;
     this.addFloatingText(
@@ -4547,20 +4640,24 @@ export class PapaPau3DEngine {
   }
 
   public adminHeal(): void {
+    if (!this.ownerUnlocked && !this.adminUnlocked) return;
     this.adminUsedThisRun = true;
     this.player.hp = this.player.maxHp;
-    Object.values(this.player.skills).forEach((s) => {
-      s.cd = 0;
-    });
+    if (this.ownerUnlocked) {
+      Object.values(this.player.skills).forEach((s) => {
+        s.cd = 0;
+      });
+    }
     if (this.gameMode === 'multiplayer') {
-      this.net.sendAdminAction(this.adminKey, { action: 'heal' });
+      this.net.sendAdminAction(this.adminKey, { action: 'heal' }, this.ownerKey);
     }
     this.sound.playMilestone();
-    this.addFloatingText(this.player.x, 8, this.player.z, 'VIDA E HABILIDADES RESTAURADAS!', '#34d399');
+    this.addFloatingText(this.player.x, 8, this.player.z, 'VIDA RESTAURADA!', '#34d399');
     this.emitHudSnapshot();
   }
 
   public adminGiveAllItems(): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     this.addItemToInventory('medkit', 2);
     this.addItemToInventory('burger', 2);
@@ -4577,6 +4674,7 @@ export class PapaPau3DEngine {
   }
 
   public adminClearEnemies(): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     for (const h of this.hunters) {
       this.createParticles(h.x, 2, h.z, 0xef4444, 8, 12);
@@ -4602,7 +4700,37 @@ export class PapaPau3DEngine {
   public adminTriggerAction(action: AdminMpAction): void {
     if (this.gameMode !== 'multiplayer') return;
     this.adminUsedThisRun = true;
-    this.net.sendAdminAction(this.adminKey, action);
+    this.net.sendAdminAction(this.adminKey, action, this.ownerKey);
+  }
+
+  public runMpPanelAction(role: PanelRole, actionId: string, targetId?: string): void {
+    if (this.gameMode !== 'multiplayer') return;
+    if (role === 'owner' && !this.ownerUnlocked) return;
+    if (role === 'admin' && !this.adminUnlocked && !this.ownerUnlocked) return;
+    this.adminUsedThisRun = true;
+
+    // Local-only atmosphere & camera preferences in MP
+    if (actionId === 'adm_m_sky_night') { this.applySkyTheme('night'); return; }
+    if (actionId === 'adm_m_sky_sunset') { this.applySkyTheme('sunset'); return; }
+    if (actionId === 'adm_m_sky_arctic') { this.applySkyTheme('arctic'); return; }
+    if (actionId === 'adm_m_sky_neon') { this.applySkyTheme('neon'); return; }
+    if (actionId === 'adm_m_sky_emerald') { this.applySkyTheme('emerald'); return; }
+    if (actionId === 'adm_m_sky_blood') { this.applySkyTheme('blood'); return; }
+    if (actionId === 'adm_m_cam_chase') { this.cameraMode = 'chase'; this.emitHudSnapshot(); return; }
+    if (actionId === 'adm_m_cam_tactical') { this.cameraMode = 'tactical'; this.emitHudSnapshot(); return; }
+    if (actionId === 'adm_m_fog_dense') { this.setFogMode('dense'); return; }
+    if (actionId === 'adm_m_fog_clear') { this.setFogMode('clear'); return; }
+
+    this.net.sendAdminAction(
+      this.adminKey,
+      {
+        action: 'panel_action',
+        role,
+        actionId,
+        targetId,
+      },
+      this.ownerKey,
+    );
   }
 
   public sendChatMessage(text: string): void {
@@ -4610,8 +4738,599 @@ export class PapaPau3DEngine {
     this.net.sendChat(text);
   }
 
-  // === 15 NOVAS FUNÇÕES ADMIN DO MODO SOLO ===
+  private getSoloDamageMult(): number {
+    return (this.gameMode === 'solo' ? this.soloDamageMult : 1.0) * (this.superDamage ? 5 : 1);
+  }
+
+  private applySkyTheme(theme: 'night' | 'blood' | 'emerald' | 'sunset' | 'arctic' | 'neon'): void {
+    const map: Record<typeof theme, { bg: number; fog: number; dens: number; sky: number; gnd: number; key: number; label: string }> = {
+      night: { bg: 0x070d1b, fog: 0x070d1b, dens: 0.0046, sky: 0x60a5fa, gnd: 0x0f1f14, key: 0xc7d2fe, label: 'Noite Clássica' },
+      blood: { bg: 0x24060b, fog: 0x2f0810, dens: 0.0038, sky: 0xf87171, gnd: 0x3b0712, key: 0xfca5a5, label: 'Lua Sangrenta' },
+      emerald: { bg: 0x041d15, fog: 0x062c20, dens: 0.0034, sky: 0x34d399, gnd: 0x064e3b, key: 0xa7f3d0, label: 'Mata Mística' },
+      sunset: { bg: 0x3b180e, fog: 0x4a2010, dens: 0.0026, sky: 0xfdba74, gnd: 0x451a03, key: 0xfde047, label: 'Crepúsculo' },
+      arctic: { bg: 0x0b2239, fog: 0x163859, dens: 0.0028, sky: 0xbae6fd, gnd: 0x0c4a6e, key: 0xe0f2fe, label: 'Nevasca Ártica' },
+      neon: { bg: 0x120628, fog: 0x1e093d, dens: 0.0028, sky: 0xe879f9, gnd: 0x2e1065, key: 0x38bdf8, label: 'Cyber Neon' },
+    };
+    const t = map[theme];
+    this.scene.background = new THREE.Color(t.bg);
+    const fog = this.scene.fog as THREE.FogExp2;
+    fog.color.setHex(t.fog);
+    fog.density = t.dens;
+    this.fogBaseDensity = t.dens;
+    this.panelToggles.admFogDense = false;
+    this.panelToggles.admFogClear = false;
+    this.hemiLight.color.setHex(t.sky);
+    this.hemiLight.groundColor.setHex(t.gnd);
+    this.keyLight.color.setHex(t.key);
+    this.sound.playMilestone();
+    this.addFloatingText(this.player.x, 8, this.player.z, `CLIMA: ${t.label.toUpperCase()}!`, '#38bdf8');
+    this.emitHudSnapshot();
+  }
+
+  private setFogMode(mode: 'dense' | 'clear'): void {
+    const fog = this.scene.fog as THREE.FogExp2;
+    if (mode === 'dense') {
+      const next = !this.panelToggles.admFogDense;
+      this.panelToggles.admFogDense = next;
+      this.panelToggles.admFogClear = false;
+      fog.density = next ? Math.max(0.0085, this.fogBaseDensity * 2.4) : this.fogBaseDensity;
+      this.addFloatingText(this.player.x, 8, this.player.z, next ? 'NEBLINA DENSA ON!' : 'NEBLINA NORMAL', '#cbd5e1');
+    } else {
+      const next = !this.panelToggles.admFogClear;
+      this.panelToggles.admFogClear = next;
+      this.panelToggles.admFogDense = false;
+      fog.density = next ? 0.0005 : this.fogBaseDensity;
+      this.addFloatingText(this.player.x, 8, this.player.z, next ? 'VISÃO CRISTALINA ON!' : 'NEBLINA NORMAL', '#38bdf8');
+    }
+    this.emitHudSnapshot();
+  }
+
+  private equipWeaponById(weaponId: string, label: string): void {
+    if (!this.isWeaponsUnlocked() && !this.ownerUnlocked) {
+      this.sound.playHit();
+      this.addFloatingText(this.player.x, 8, this.player.z, 'ARMAS LIBERAM NA FASE 2!', '#f87171');
+      return;
+    }
+    const idx = WEAPONS.findIndex((w) => w.id === weaponId);
+    if (idx < 0) return;
+    if (WEAPONS[idx].adminOnly && !this.ownerUnlocked) return;
+    if (this.gameMode === 'solo' && !this.isWeaponsUnlocked() && this.ownerUnlocked) {
+      this.soloWeaponsPhase1 = true;
+    }
+    this.player.weaponIndex = idx;
+    this.playerRig.weaponMount.visible = true;
+    this.aimReticleMesh.visible = true;
+    this.updateWeaponVisual();
+    this.sound.playSkill('vortex');
+    this.addFloatingText(this.player.x, 8, this.player.z, `${label} EQUIPADA!`, '#fde047');
+    this.emitHudSnapshot();
+  }
+
+  public runSoloPanelAction(role: PanelRole, actionId: string): void {
+    if (this.gameMode !== 'solo') return;
+    if (role === 'owner' && !this.ownerUnlocked) {
+      this.sound.playHit();
+      return;
+    }
+    if (role === 'admin' && !this.adminUnlocked && !this.ownerUnlocked) {
+      this.sound.playHit();
+      return;
+    }
+    this.adminUsedThisRun = true;
+
+    const pRadius = this.getPlayerRadius();
+    const spawnSpongePack = (count: number, kind?: SpongeEntity['kind'], label?: string) => {
+      const swarm = this.phase >= 3 && PHASE_META[this.phase].objectiveMode === 'devour_swarm';
+      for (let i = 0; i < count; i++) this.spawnSponge(swarm, kind);
+      this.sound.playMilestone();
+      this.addFloatingText(this.player.x, 8, this.player.z, label ?? `+${count} PRESAS!`, '#34d399');
+      this.emitHudSnapshot();
+    };
+    const dropItemFront = (itemId: ItemId, label: string) => {
+      const ang = this.player.facingAngle;
+      const dx = Math.max(-HALF_WORLD + 8, Math.min(HALF_WORLD - 8, this.player.x + Math.sin(ang) * 7));
+      const dz = Math.max(-HALF_WORLD + 8, Math.min(HALF_WORLD - 8, this.player.z + Math.cos(ang) * 7));
+      this.spawnLootDrop(dx, dz, itemId);
+      this.sound.playMilestone();
+      this.addFloatingText(dx, 6, dz, `+1 ${label}!`, '#fbbf24');
+      this.emitHudSnapshot();
+    };
+
+    switch (actionId) {
+      // === ADMIN SOLO (70 MODERADAS) ===
+      case 'adm_s_heal_25':
+        this.player.hp = Math.min(this.player.maxHp, this.player.hp + Math.round(this.player.maxHp * 0.25));
+        this.sound.playMilestone();
+        this.addFloatingText(this.player.x, 8, this.player.z, '+25% HP!', '#34d399');
+        this.emitHudSnapshot();
+        return;
+      case 'adm_s_heal_50':
+        this.player.hp = Math.min(this.player.maxHp, this.player.hp + Math.round(this.player.maxHp * 0.5));
+        this.sound.playMilestone();
+        this.addFloatingText(this.player.x, 8, this.player.z, '+50% HP!', '#34d399');
+        this.emitHudSnapshot();
+        return;
+      case 'adm_s_speed_125': {
+        const next = !this.panelToggles.admSpeed125;
+        this.panelToggles.admSpeed125 = next;
+        this.panelToggles.admSpeed150 = false;
+        this.soloSpeedMult = next ? 1.25 : 1.0;
+        this.addFloatingText(this.player.x, 8, this.player.z, next ? 'VELOCIDADE 1.25x ON!' : 'VELOCIDADE NORMAL', '#38bdf8');
+        this.emitHudSnapshot();
+        return;
+      }
+      case 'adm_s_speed_150': {
+        const next = !this.panelToggles.admSpeed150;
+        this.panelToggles.admSpeed150 = next;
+        this.panelToggles.admSpeed125 = false;
+        this.soloSpeedMult = next ? 1.5 : 1.0;
+        this.addFloatingText(this.player.x, 8, this.player.z, next ? 'VELOCIDADE 1.5x ON!' : 'VELOCIDADE NORMAL', '#38bdf8');
+        this.emitHudSnapshot();
+        return;
+      }
+      case 'adm_s_low_grav':
+        this.setSoloLowGravity(!this.soloLowGravity);
+        return;
+      case 'adm_s_dash_fast': {
+        const next = !this.panelToggles.admDashFast;
+        this.panelToggles.admDashFast = next;
+        this.soloDashCdMult = next ? 0.65 : 1.0;
+        this.addFloatingText(this.player.x, 8, this.player.z, next ? 'BOTE ÁGIL ON!' : 'BOTE NORMAL', '#facc15');
+        this.emitHudSnapshot();
+        return;
+      }
+      case 'adm_s_size_plus_5':
+        this.setAdminSize(Math.min(this.ownerUnlocked ? 500000 : 80, this.player.meters + 5));
+        return;
+      case 'adm_s_size_plus_15':
+        this.setAdminSize(Math.min(this.ownerUnlocked ? 500000 : 80, this.player.meters + 15));
+        return;
+      case 'adm_s_size_reset':
+        this.setAdminSize(1.0);
+        return;
+      case 'adm_s_tp_center':
+        this.player.x = 0;
+        this.player.z = 0;
+        this.playerRig.group.position.set(0, 0, 0);
+        this.addFloatingText(0, 8, 0, 'CENTRO (0,0)!', '#38bdf8');
+        return;
+      case 'adm_s_dmg_125': {
+        const next = !this.panelToggles.admDmg125;
+        this.panelToggles.admDmg125 = next;
+        this.panelToggles.admDmg150 = false;
+        this.panelToggles.omegaDamage = false;
+        this.soloDamageMult = next ? 1.25 : 1.0;
+        this.addFloatingText(this.player.x, 8, this.player.z, next ? 'DANO +25% ON!' : 'DANO NORMAL', '#f97316');
+        this.emitHudSnapshot();
+        return;
+      }
+      case 'adm_s_dmg_150': {
+        const next = !this.panelToggles.admDmg150;
+        this.panelToggles.admDmg150 = next;
+        this.panelToggles.admDmg125 = false;
+        this.panelToggles.omegaDamage = false;
+        this.soloDamageMult = next ? 1.5 : 1.0;
+        this.addFloatingText(this.player.x, 8, this.player.z, next ? 'DANO +50% ON!' : 'DANO NORMAL', '#f97316');
+        this.emitHudSnapshot();
+        return;
+      }
+      case 'adm_s_auto_aim':
+        this.setSoloAutoAim(!this.soloAutoAim);
+        return;
+      case 'adm_s_vampire_light':
+        this.setSoloVampireMode(!this.soloVampireMode);
+        return;
+      case 'adm_s_bite_15': {
+        const next = !this.panelToggles.admBite15;
+        this.panelToggles.admBite15 = next;
+        this.soloBiteReachMult = next ? 1.5 : 1.0;
+        this.addFloatingText(this.player.x, 8, this.player.z, next ? 'MORDIDA +50%!' : 'MORDIDA NORMAL', '#a3e635');
+        this.emitHudSnapshot();
+        return;
+      }
+      case 'adm_s_cd_reduce': {
+        const next = !this.panelToggles.admCdReduce;
+        this.panelToggles.admCdReduce = next;
+        this.soloSkillCdMult = next ? 0.75 : 1.0;
+        this.addFloatingText(this.player.x, 8, this.player.z, next ? 'RECARGA -25%!' : 'RECARGA NORMAL', '#22d3ee');
+        this.emitHudSnapshot();
+        return;
+      }
+      case 'adm_s_fury_boost':
+        this.furyMultiplier = Math.max(2, this.furyMultiplier + 1);
+        this.player.skills.fury.active = Math.max(this.player.skills.fury.active, 6.0);
+        this.sound.playSkill('fury');
+        this.addFloatingText(this.player.x, 8, this.player.z, 'IMPULSO FÚRIA +2x!', '#ef4444');
+        this.emitHudSnapshot();
+        return;
+      case 'adm_s_shield_3s':
+        this.player.skills.energyShield.active = Math.max(this.player.skills.energyShield.active, 4.0);
+        this.sound.playSkill('fury');
+        this.addFloatingText(this.player.x, 8, this.player.z, 'ESCUDO TÁTICO 4s!', '#38bdf8');
+        this.emitHudSnapshot();
+        return;
+      case 'adm_s_equip_pistol':
+        this.equipWeaponById('pistola_mk2', 'Pistola Mk II');
+        return;
+      case 'adm_s_equip_smg':
+        this.equipWeaponById('smg_tatica', 'SMG Tática');
+        return;
+      case 'adm_s_equip_shotgun':
+        this.equipWeaponById('escopeta_combate', 'Escopeta de Combate');
+        return;
+      case 'adm_s_equip_rifle':
+        this.equipWeaponById('rifle_militar', 'Rifle Militar');
+        return;
+      case 'adm_s_prey_5':
+        spawnSpongePack(5);
+        return;
+      case 'adm_s_prey_12':
+        spawnSpongePack(12);
+        return;
+      case 'adm_s_prey_20':
+        spawnSpongePack(20);
+        return;
+      case 'adm_s_deer_pack':
+        spawnSpongePack(8, 'sponge', '+8 CERVOS!');
+        return;
+      case 'adm_s_wolf_pack':
+        spawnSpongePack(6, 'wolf', '+6 LOBOS!');
+        return;
+      case 'adm_s_boar_pack':
+        spawnSpongePack(6, 'mushroom_imp', '+6 JAVALIS!');
+        return;
+      case 'adm_s_drop_medkit':
+        dropItemFront('medkit', 'Kit Médico');
+        return;
+      case 'adm_s_drop_burger':
+        dropItemFront('burger', 'Hambúrguer');
+        return;
+      case 'adm_s_drop_ammo':
+        dropItemFront('ammo_crate', 'Caixa Munição');
+        return;
+      case 'adm_s_drop_fang':
+        dropItemFront('relic_fang', 'Presa Sombria');
+        return;
+      case 'adm_s_drop_crown':
+        dropItemFront('relic_crown', 'Coroa do Abismo');
+        return;
+      case 'adm_s_magnet_light': {
+        const next = !this.panelToggles.admMagnetLight;
+        this.panelToggles.admMagnetLight = next;
+        this.soloMagnetMult = next ? 2.0 : 1.0;
+        this.addFloatingText(this.player.x, 8, this.player.z, next ? 'ÍMÃ COLETA 2x!' : 'ÍMÃ NORMAL', '#a78bfa');
+        this.emitHudSnapshot();
+        return;
+      }
+      case 'adm_s_xp_burst':
+        this.setAdminSize(Math.min(this.ownerUnlocked ? 500000 : 80, this.player.meters + 3));
+        return;
+      case 'adm_s_clear_bullets':
+        this.clearBullets(this.enemyBullets);
+        this.addFloatingText(this.player.x, 8, this.player.z, 'PROJÉTEIS LIMPOS!', '#22d3ee');
+        return;
+      case 'adm_s_sky_night': this.applySkyTheme('night'); return;
+      case 'adm_s_sky_blood': this.applySkyTheme('blood'); return;
+      case 'adm_s_sky_emerald': this.applySkyTheme('emerald'); return;
+      case 'adm_s_sky_sunset': this.applySkyTheme('sunset'); return;
+      case 'adm_s_sky_arctic': this.applySkyTheme('arctic'); return;
+      case 'adm_s_sky_neon': this.applySkyTheme('neon'); return;
+      case 'adm_s_fog_dense': this.setFogMode('dense'); return;
+      case 'adm_s_fog_clear': this.setFogMode('clear'); return;
+      case 'adm_s_cam_chase':
+        this.cameraMode = 'chase';
+        this.emitHudSnapshot();
+        return;
+      case 'adm_s_cam_tactical':
+        this.cameraMode = 'tactical';
+        this.emitHudSnapshot();
+        return;
+      case 'adm_s_clear_particles':
+        for (const pt of this.particles) this.fxGroup.remove(pt.mesh);
+        this.particles = [];
+        this.addFloatingText(this.player.x, 8, this.player.z, 'PARTÍCULAS LIMPAS!', '#cbd5e1');
+        return;
+      case 'adm_s_shake_small':
+        this.screenShake = Math.max(this.screenShake, 1.1);
+        this.sound.playSkill('quake');
+        return;
+      case 'adm_s_hunter_2':
+        for (let i = 0; i < 2; i++) this.spawnHunter(this.phase >= 2);
+        this.addFloatingText(this.player.x, 8, this.player.z, '+2 CAÇADORES!', '#f87171');
+        return;
+      case 'adm_s_hunter_5':
+        for (let i = 0; i < 5; i++) this.spawnHunter(this.phase >= 2);
+        this.addFloatingText(this.player.x, 8, this.player.z, '+5 CAÇADORES!', '#f87171');
+        return;
+      case 'adm_s_soldiers_4':
+        for (let i = 0; i < 4; i++) this.spawnHunter(true, 'soldier');
+        this.addFloatingText(this.player.x, 8, this.player.z, '+4 SOLDADOS!', '#facc15');
+        return;
+      case 'adm_s_helicopters_2':
+        for (let i = 0; i < 2; i++) this.spawnCityVehicle('attack_heli');
+        this.addFloatingText(this.player.x, 8, this.player.z, '+2 HELICÓPTEROS!', '#38bdf8');
+        return;
+      case 'adm_s_tanks_2':
+        for (let i = 0; i < 2; i++) this.spawnCityVehicle('tank');
+        this.addFloatingText(this.player.x, 8, this.player.z, '+2 TANQUES!', '#84cc16');
+        return;
+      case 'adm_s_freeze_3s':
+        this.freezeEnemiesTimer = Math.max(this.freezeEnemiesTimer, 3.0);
+        this.clearBullets(this.enemyBullets);
+        this.sound.playSkill('emp');
+        this.addFloatingText(this.player.x, 8, this.player.z, 'INIMIGOS CONGELADOS 3s!', '#67e8f9');
+        return;
+      case 'adm_s_slow_enemies':
+        this.soloTimeSlowTimer = Math.max(this.soloTimeSlowTimer, 5.0);
+        this.addFloatingText(this.player.x, 8, this.player.z, 'DESACELERAR INIMIGOS 5s!', '#38bdf8');
+        this.emitHudSnapshot();
+        return;
+      case 'adm_s_push_enemies': {
+        for (const h of this.hunters) {
+          const dx = h.x - this.player.x;
+          const dz = h.z - this.player.z;
+          const d = Math.hypot(dx, dz) || 0.1;
+          if (d < 46) {
+            h.vx = (dx / d) * 38;
+            h.vz = (dz / d) * 38;
+            h.stunTimer = Math.max(h.stunTimer, 1.2);
+          }
+        }
+        this.createParticles(this.player.x, 2, this.player.z, 0x38bdf8, 18, 22);
+        this.addFloatingText(this.player.x, 8, this.player.z, 'ONDA DE REPULSÃO!', '#38bdf8');
+        return;
+      }
+      case 'adm_s_stun_hunters':
+        for (const h of this.hunters) {
+          if (Math.hypot(h.x - this.player.x, h.z - this.player.z) < 55) {
+            h.stunTimer = Math.max(h.stunTimer, 2.0);
+          }
+        }
+        this.sound.playSkill('emp');
+        this.addFloatingText(this.player.x, 8, this.player.z, 'PULSO PEM 2s!', '#22d3ee');
+        return;
+      case 'adm_s_tp_north':
+        this.player.x = 0; this.player.z = -HALF_WORLD + 32;
+        this.playerRig.group.position.set(this.player.x, 0, this.player.z);
+        return;
+      case 'adm_s_tp_south':
+        this.player.x = 0; this.player.z = HALF_WORLD - 32;
+        this.playerRig.group.position.set(this.player.x, 0, this.player.z);
+        return;
+      case 'adm_s_tp_east':
+        this.player.x = HALF_WORLD - 32; this.player.z = 0;
+        this.playerRig.group.position.set(this.player.x, 0, this.player.z);
+        return;
+      case 'adm_s_tp_west':
+        this.player.x = -HALF_WORLD + 32; this.player.z = 0;
+        this.playerRig.group.position.set(this.player.x, 0, this.player.z);
+        return;
+      case 'adm_s_cast_s1': this.useSkill('s1'); return;
+      case 'adm_s_cast_s2': this.useSkill('s2'); return;
+      case 'adm_s_cast_s3': this.useSkill('s3'); return;
+      case 'adm_s_cast_s4': this.useSkill('s4'); return;
+      case 'adm_s_cast_s5': this.useSkill('s5'); return;
+      case 'adm_s_cast_s6': this.useSkill('s6'); return;
+      case 'adm_s_reset_s1_s3':
+        this.player.skills.vortex.cd = 0;
+        this.player.skills.scream.cd = 0;
+        this.player.skills.fury.cd = 0;
+        this.player.skills.bulletStorm.cd = 0;
+        this.player.skills.grenadeRing.cd = 0;
+        this.player.skills.energyShield.cd = 0;
+        this.sound.playMilestone();
+        this.addFloatingText(this.player.x, 8, this.player.z, 'SKILLS 1–3 RECARREGADAS!', '#22d3ee');
+        this.emitHudSnapshot();
+        return;
+      case 'adm_s_reset_s4_s6':
+        this.player.skills.surge.cd = 0;
+        this.player.skills.quake.cd = 0;
+        this.player.skills.magnet.cd = 0;
+        this.player.skills.orbitalStrike.cd = 0;
+        this.player.skills.emp.cd = 0;
+        this.player.skills.overdrive.cd = 0;
+        this.sound.playMilestone();
+        this.addFloatingText(this.player.x, 8, this.player.z, 'SKILLS 4–6 RECARREGADAS!', '#22d3ee');
+        this.emitHudSnapshot();
+        return;
+      case 'adm_s_reset_flags':
+        this.soloSpeedMult = 1.0;
+        this.soloDamageMult = 1.0;
+        this.soloDashCdMult = 1.0;
+        this.soloSkillCdMult = 1.0;
+        this.soloBiteReachMult = 1.0;
+        this.soloMagnetMult = 1.0;
+        this.soloLowGravity = false;
+        this.soloAutoAim = false;
+        this.soloVampireMode = false;
+        this.panelToggles = {};
+        (this.scene.fog as THREE.FogExp2).density = this.fogBaseDensity;
+        this.addFloatingText(this.player.x, 8, this.player.z, 'MODOS ADMIN DESATIVADOS!', '#cbd5e1');
+        this.emitHudSnapshot();
+        return;
+
+      // === OWNER SOLO (70 PODERES SUPREMOS) ===
+      case 'own_s_god_mode': this.setGodMode(!this.adminGodMode); return;
+      case 'own_s_one_hit': this.setSoloOneHitKill(!this.soloOneHitKill); return;
+      case 'own_s_super_dmg': this.setSuperDamage(!this.superDamage); return;
+      case 'own_s_omega_dmg': {
+        const next = !this.panelToggles.omegaDamage;
+        this.panelToggles.omegaDamage = next;
+        this.panelToggles.admDmg125 = false;
+        this.panelToggles.admDmg150 = false;
+        this.soloDamageMult = next ? 25.0 : 1.0;
+        this.sound.playMilestone();
+        this.addFloatingText(this.player.x, 9, this.player.z, next ? 'DANO ÔMEGA 25X ON!' : 'DANO NORMAL', '#f43f5e');
+        this.emitHudSnapshot();
+        return;
+      }
+      case 'own_s_inf_fury': this.setInfiniteFury(!this.infiniteFury); return;
+      case 'own_s_inf_shield': this.setInfiniteShield(!this.infiniteShield); return;
+      case 'own_s_skills_all': this.setSkillsAllUnlocked(!this.skillsAllUnlocked); return;
+      case 'own_s_zero_cd': this.adminResetCooldowns(); return;
+      case 'own_s_no_cd_mode': {
+        const next = !this.noCooldownMode;
+        this.noCooldownMode = next;
+        this.panelToggles.noCooldownMode = next;
+        if (next) {
+          Object.values(this.player.skills).forEach((s) => { s.cd = 0; });
+          this.player.dashCooldown = 0;
+        }
+        this.sound.playMilestone();
+        this.addFloatingText(this.player.x, 9, this.player.z, next ? 'SEM COOLDOWN CONTÍNUO!' : 'COOLDOWN NORMAL', '#22d3ee');
+        this.emitHudSnapshot();
+        return;
+      }
+      case 'own_s_titan_hp': this.adminTitanHp(); return;
+      case 'own_s_omega_hp':
+        this.player.maxHp = 1000000;
+        this.player.hp = 1000000;
+        this.sound.playMilestone();
+        this.addFloatingText(this.player.x, 9, this.player.z, '1.000.000 HP DIVINO!', '#fde047');
+        this.emitHudSnapshot();
+        return;
+      case 'own_s_heal_full': this.adminHeal(); return;
+      case 'own_s_invisible':
+        this.soloInvisibleTimer = 30.0;
+        this.sound.playSkill('blackhole');
+        this.addFloatingText(this.player.x, 9, this.player.z, 'INVISIBILIDADE 30s!', '#c084fc');
+        this.emitHudSnapshot();
+        return;
+      case 'own_s_auto_aim': this.setSoloAutoAim(!this.soloAutoAim); return;
+      case 'own_s_minigun_admin': this.equipAdminMinigun(); return;
+      case 'own_s_weapons_p1': this.setSoloWeaponsPhase1(!this.soloWeaponsPhase1); return;
+      case 'own_s_equip_railgun': this.equipWeaponById('canhao_eletrico', 'Canhão Elétrico'); return;
+      case 'own_s_equip_homing': this.equipWeaponById('lanca_misseis_teleguiado', 'Lança-Mísseis'); return;
+      case 'own_s_equip_atomizer': this.equipWeaponById('up_n_atomizer', 'Up-n-Atomizer'); return;
+      case 'own_s_equip_widow': this.equipWeaponById('arauto_da_viuva', 'Arauto da Viúva'); return;
+      case 'own_s_equip_heavy_sniper': this.equipWeaponById('rifle_precisao_pesado_mk2', 'Sniper Pesada Mk II'); return;
+      case 'own_s_equip_fireworks': this.equipWeaponById('lanca_fogos_artificio', 'Lança-Fogos'); return;
+      case 'own_s_equip_emp': this.equipWeaponById('lanca_pem_compacto', 'Lança-PEM'); return;
+      case 'own_s_unlimited_dash': this.setSoloUnlimitedDash(!this.soloUnlimitedDash); return;
+      case 'own_s_double_size': this.adminDoubleSize(); return;
+      case 'own_s_triple_size': this.setAdminSize(Math.min(500000, Math.max(3, this.player.meters * 3))); return;
+      case 'own_s_size_100': this.setAdminSize(100); return;
+      case 'own_s_size_1000': this.setAdminSize(1000); return;
+      case 'own_s_size_25k': this.setAdminSize(25000); return;
+      case 'own_s_size_180k': this.setAdminSize(180000); return;
+      case 'own_s_size_500k': this.setAdminSize(500000); return;
+      case 'own_s_speed_boost': this.setAdminSpeedBoost(!this.adminSpeedBoost); return;
+      case 'own_s_giant_bite': this.setSoloGiantBite(!this.soloGiantBite); return;
+      case 'own_s_mega_magnet': this.setMegaMagnet(!this.megaMagnet); return;
+      case 'own_s_nuke_arena': this.adminNukeArena(); return;
+      case 'own_s_meteor_storm': this.adminMeteorShower(); return;
+      case 'own_s_earthquake': this.adminEarthquake(); return;
+      case 'own_s_demolish_all': this.adminDemolishAll(); return;
+      case 'own_s_freeze_20s':
+        this.freezeEnemiesTimer = 20.0;
+        this.clearBullets(this.enemyBullets);
+        this.sound.playSkill('emp');
+        this.addFloatingText(this.player.x, 9, this.player.z, 'CONGELADO 20s!', '#67e8f9');
+        this.emitHudSnapshot();
+        return;
+      case 'own_s_time_slow':
+        this.soloTimeSlowTimer = 20.0;
+        this.sound.playSkill('emp');
+        this.addFloatingText(this.player.x, 9, this.player.z, 'CÂMERA LENTA MATRIX 20s!', '#67e8f9');
+        this.emitHudSnapshot();
+        return;
+      case 'own_s_vampire_mode': this.setSoloVampireMode(!this.soloVampireMode); return;
+      case 'own_s_low_grav': this.setSoloLowGravity(!this.soloLowGravity); return;
+      case 'own_s_all_items': this.adminGiveAllItems(); return;
+      case 'own_s_rain_relics': {
+        const items: ItemId[] = ['relic_crown', 'relic_fang', 'ammo_crate', 'burger', 'medkit'];
+        for (let i = 0; i < 20; i++) {
+          const ang = (Math.PI * 2 * i) / 20;
+          const dist = 10 + (i % 3) * 8;
+          const lx = Math.max(-HALF_WORLD + 8, Math.min(HALF_WORLD - 8, this.player.x + Math.cos(ang) * dist));
+          const lz = Math.max(-HALF_WORLD + 8, Math.min(HALF_WORLD - 8, this.player.z + Math.sin(ang) * dist));
+          this.spawnLootDrop(lx, lz, items[i % items.length]);
+        }
+        this.sound.playMilestone();
+        this.addFloatingText(this.player.x, 9, this.player.z, 'CHUVA DE 20 RELÍQUIAS!', '#fbbf24');
+        this.emitHudSnapshot();
+        return;
+      }
+      case 'own_s_prey_horde': spawnSpongePack(40, undefined, '+40 PRESAS NA ARENA!'); return;
+      case 'own_s_clear_enemies': this.adminClearEnemies(); return;
+      case 'own_s_complete_obj': this.adminCompletePhaseObjective(); return;
+      case 'own_s_next_phase':
+        this.jumpToPhase(Math.min(20, this.phase + 1) as GamePhase);
+        return;
+      case 'own_s_jump_p1': this.jumpToPhase(1); return;
+      case 'own_s_jump_p2': this.jumpToPhase(2); return;
+      case 'own_s_jump_p3': this.jumpToPhase(3); return;
+      case 'own_s_jump_p4': this.jumpToPhase(4); return;
+      case 'own_s_jump_p6': this.jumpToPhase(6); return;
+      case 'own_s_jump_p10': this.jumpToPhase(10); return;
+      case 'own_s_jump_p15': this.jumpToPhase(15); return;
+      case 'own_s_jump_p19': this.jumpToPhase(19); return;
+      case 'own_s_jump_p20': this.jumpToPhase(20); return;
+      case 'own_s_max_fury': this.adminMaxFuryInstant(); return;
+      case 'own_s_boss_phase': this.adminSpawnPhaseBoss(); return;
+      case 'own_s_boss_crow':
+        this.spawnBoss({ tier: 'p2_boss1', bossKind: 'lakers_crow', isLakersCrow: true, name: 'CHEFÃO: CORVO DOS LAKERS #67', hp: 2600, radius: 9.2, speed: 16, colorHex: 0xfacc15 });
+        return;
+      case 'own_s_boss_exu':
+        this.spawnBoss({ tier: 'p2_boss2', bossKind: 'exu_bolinha', isExuBolinha: true, name: 'CHEFÃO FINAL: EXU BOLINHA', hp: 3400, radius: 9.5, speed: 17, colorHex: 0x0c0c0e });
+        return;
+      case 'own_s_boss_general':
+        this.spawnBoss({ tier: 'p2_general', bossKind: 'general', name: 'CHEFÃO: GENERAL COMANDANTE', hp: 2800, radius: 9.2, speed: 16.5, colorHex: 0xfacc15 });
+        return;
+      case 'own_s_boss_el_rubio':
+        this.spawnBoss({ tier: 'p4_boss', bossKind: 'el_rubio', name: 'CHEFÃO: EL RUBIO DE CAYO PERICO', hp: 5000, radius: 10.2, speed: 18.5, colorHex: 0x38bdf8 });
+        return;
+      case 'own_s_boss_kaiju':
+        this.spawnBoss({ tier: 'p3_boss', bossKind: 'kaiju', name: 'CHEFÃO: KAIJU DESTRUIDOR', hp: 4000, radius: 10.6, speed: 18, colorHex: 0xc084fc });
+        return;
+      case 'own_s_boss_zeus':
+        this.spawnBoss({ tier: 'p20_boss', bossKind: 'zeus', name: 'CHEFÃO FINAL: ZEUS DO OLIMPO', hp: 50000, radius: 18.0, speed: 28, colorHex: 0xfef08a });
+        return;
+      case 'own_s_boss_exu_omega':
+        this.spawnBoss({ tier: 'p19_boss', bossKind: 'exu_omega', phaseAccentHex: 0xf43f5e, name: 'CHEFÃO: EXU OMEGA SUPREMO', hp: 42000, radius: 17.0, speed: 26, colorHex: 0xf43f5e });
+        return;
+      case 'own_s_boss_smite':
+        if (this.boss) {
+          this.damageBoss(Math.max(100, Math.round(this.boss.maxHp * 0.75)));
+        }
+        return;
+      case 'own_s_boss_kill':
+        if (this.boss) {
+          this.damageBoss(this.boss.hp + 99999);
+        }
+        return;
+      case 'own_s_cast_all_skills': {
+        this.skillsAllUnlocked = true;
+        const slots: SkillSlot[] = ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10'];
+        slots.forEach((slot) => {
+          Object.values(this.player.skills).forEach((s) => { s.cd = 0; });
+          this.useSkill(slot);
+        });
+        this.addFloatingText(pRadius > 5 ? this.player.x : this.player.x, 12, this.player.z, 'COMBO 10 SKILLS!', '#fde047');
+        return;
+      }
+      case 'own_s_god_combo': {
+        this.adminGodMode = true;
+        this.superDamage = true;
+        this.infiniteFury = true;
+        this.infiniteShield = true;
+        this.skillsAllUnlocked = true;
+        this.noCooldownMode = true;
+        this.panelToggles.noCooldownMode = true;
+        this.player.hp = this.player.maxHp;
+        const slots: SkillSlot[] = ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10'];
+        slots.forEach((slot) => this.useSkill(slot));
+        this.sound.playMilestone();
+        this.addFloatingText(this.player.x, 12, this.player.z, 'DEUS SUPREMO ATIVADO!', '#fde047');
+        this.emitHudSnapshot();
+        return;
+      }
+    }
+  }
+
+  // === FUNÇÕES LEGADAS GATEADAS (CHAMADAS VIA OWNER) ===
   public setSoloOneHitKill(enabled: boolean): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     this.soloOneHitKill = enabled;
     this.sound.playMilestone();
@@ -4620,6 +5339,7 @@ export class PapaPau3DEngine {
   }
 
   public setSoloAutoAim(enabled: boolean): void {
+    if (!this.ownerUnlocked && !this.adminUnlocked) return;
     this.adminUsedThisRun = true;
     this.soloAutoAim = enabled;
     this.sound.playMilestone();
@@ -4628,6 +5348,7 @@ export class PapaPau3DEngine {
   }
 
   public setSoloVampireMode(enabled: boolean): void {
+    if (!this.ownerUnlocked && !this.adminUnlocked) return;
     this.adminUsedThisRun = true;
     this.soloVampireMode = enabled;
     this.sound.playMilestone();
@@ -4636,6 +5357,7 @@ export class PapaPau3DEngine {
   }
 
   public setSoloLowGravity(enabled: boolean): void {
+    if (!this.ownerUnlocked && !this.adminUnlocked) return;
     this.adminUsedThisRun = true;
     this.soloLowGravity = enabled;
     this.sound.playMilestone();
@@ -4644,6 +5366,7 @@ export class PapaPau3DEngine {
   }
 
   public setSoloGiantBite(enabled: boolean): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     this.soloGiantBite = enabled;
     this.sound.playMilestone();
@@ -4652,6 +5375,7 @@ export class PapaPau3DEngine {
   }
 
   public adminSoloTimeSlow(): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     this.soloTimeSlowTimer = 15.0;
     this.sound.playSkill('emp');
@@ -4660,6 +5384,7 @@ export class PapaPau3DEngine {
   }
 
   public adminSoloInvisibility(): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     this.soloInvisibleTimer = 15.0;
     this.sound.playSkill('blackhole');
@@ -4668,6 +5393,7 @@ export class PapaPau3DEngine {
   }
 
   public setSoloUnlimitedDash(enabled: boolean): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     this.soloUnlimitedDash = enabled;
     if (enabled) this.player.dashCooldown = 0;
@@ -4677,7 +5403,7 @@ export class PapaPau3DEngine {
   }
 
   public setSoloWeaponsPhase1(enabled: boolean): void {
-    if (this.gameMode === 'multiplayer') return;
+    if (this.gameMode === 'multiplayer' || !this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     this.soloWeaponsPhase1 = enabled;
     const armed = this.isWeaponsUnlocked();
@@ -4689,13 +5415,14 @@ export class PapaPau3DEngine {
       this.player.x,
       8,
       this.player.z,
-      enabled ? '59 ARMAS NA FASE 1!' : 'ARMAS PADRÃO',
+      enabled ? '60 ARMAS NA FASE 1!' : 'ARMAS PADRÃO',
       '#38bdf8',
     );
     this.emitHudSnapshot();
   }
 
   public adminSpawnPreyHorde(): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     const swarm = this.gameMode === 'solo' && this.phase >= 3 && PHASE_META[this.phase].objectiveMode === 'devour_swarm';
     for (let i = 0; i < 30; i++) {
@@ -4707,6 +5434,7 @@ export class PapaPau3DEngine {
   }
 
   public adminNukeArena(): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     for (let i = this.hunters.length - 1; i >= 0; i--) {
       this.registerPhase2Kill(this.hunters[i], i);
@@ -4731,6 +5459,7 @@ export class PapaPau3DEngine {
   }
 
   public adminRainRelics(): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     const items: ItemId[] = ['relic_crown', 'relic_fang', 'ammo_crate', 'burger', 'medkit'];
     for (let i = 0; i < 12; i++) {
@@ -4746,6 +5475,7 @@ export class PapaPau3DEngine {
   }
 
   public adminEarthquake(): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     this.screenShake = 2.6;
     this.sound.playSkill('quake');
@@ -4769,6 +5499,7 @@ export class PapaPau3DEngine {
   }
 
   public adminMaxFuryInstant(): void {
+    if (!this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     this.furyMultiplier = Math.max(10, this.furyMultiplier);
     this.player.skills.fury.active = 15.0;
@@ -4778,7 +5509,7 @@ export class PapaPau3DEngine {
   }
 
   public adminCompletePhaseObjective(): void {
-    if (this.gameMode !== 'solo') return;
+    if (this.gameMode !== 'solo' || !this.ownerUnlocked) return;
     this.adminUsedThisRun = true;
     this.sound.playMilestone();
     if (this.boss) {
@@ -4819,7 +5550,7 @@ export class PapaPau3DEngine {
   }
 
   private updateWeaponVisual(): void {
-    syncRigWeaponVisual(this.playerRig, this.player.weaponIndex, this.adminUnlocked);
+    syncRigWeaponVisual(this.playerRig, this.player.weaponIndex, this.ownerUnlocked);
   }
 
   public clearInputHeldState(): void {
@@ -4829,9 +5560,9 @@ export class PapaPau3DEngine {
 
   public selectWeapon(index: number): void {
     if (!this.isWeaponsUnlocked()) return;
-    const maxIdx = this.adminUnlocked ? WEAPONS.length - 1 : REGULAR_WEAPON_MAX_INDEX;
+    const maxIdx = this.ownerUnlocked ? WEAPONS.length - 1 : REGULAR_WEAPON_MAX_INDEX;
     const clamped = Math.max(0, Math.min(maxIdx, index));
-    if (WEAPONS[clamped]?.adminOnly && !this.adminUnlocked) return;
+    if (WEAPONS[clamped]?.adminOnly && !this.ownerUnlocked) return;
     this.player.weaponIndex = clamped;
     this.updateWeaponVisual();
     const w = WEAPONS[this.player.weaponIndex];
@@ -4845,7 +5576,7 @@ export class PapaPau3DEngine {
     let next = this.player.weaponIndex;
     for (let step = 0; step < WEAPONS.length; step++) {
       next = (next + dir + WEAPONS.length) % WEAPONS.length;
-      if (!WEAPONS[next].adminOnly || this.adminUnlocked) break;
+      if (!WEAPONS[next].adminOnly || this.ownerUnlocked) break;
     }
     this.player.weaponIndex = next;
     this.updateWeaponVisual();
@@ -4863,7 +5594,8 @@ export class PapaPau3DEngine {
     }
     if (this.player.dashCooldown > 0) return;
     this.player.dashTimer = 0.28;
-    this.player.dashCooldown = this.gameMode === 'solo' && this.soloUnlimitedDash ? 0 : 1.1;
+    const dashCdMult = this.gameMode === 'solo' ? (this.soloUnlimitedDash || this.noCooldownMode ? 0 : this.soloDashCdMult) : 1.0;
+    this.player.dashCooldown = 1.1 * dashCdMult;
     this.sound.playSkill('fury');
     this.createParticles(this.player.x, 1.5, this.player.z, 0xf87171, 12, 18);
   }
@@ -5302,7 +6034,15 @@ export class PapaPau3DEngine {
         }
       }
       if (this.boss && Math.hypot(this.boss.x - this.player.x, this.boss.z - this.player.z) < rRange + this.boss.radius) {
-        this.damageBoss(550 * (this.superDamage ? 5 : 1));
+        this.damageBoss(550 * this.getSoloDamageMult());
+      }
+    }
+    if (this.gameMode === 'solo') {
+      const cdFactor = this.noCooldownMode ? 0 : this.soloSkillCdMult;
+      if (cdFactor !== 1.0) {
+        Object.values(this.player.skills).forEach((s) => {
+          if (s.cd > 0) s.cd = Number(Math.min(s.cd, s.maxCd * cdFactor).toFixed(2));
+        });
       }
     }
     this.emitHudSnapshot();
@@ -5388,7 +6128,7 @@ export class PapaPau3DEngine {
   private firePlayerWeapon(): void {
     if (!this.isWeaponsUnlocked() || this.player.fireCooldown > 0) return;
     if (this.gameMode === 'multiplayer' && (!this.netAlive || this.netFrozenTimer > 0)) return;
-    if (WEAPONS[this.player.weaponIndex]?.adminOnly && !this.adminUnlocked) {
+    if (WEAPONS[this.player.weaponIndex]?.adminOnly && !this.ownerUnlocked) {
       this.player.weaponIndex = HEAVY_FALLBACK_WEAPON_INDEX;
       this.updateWeaponVisual();
       this.emitHudSnapshot();
@@ -5403,7 +6143,7 @@ export class PapaPau3DEngine {
 
     const muzzleDist = this.getPlayerRadius() * 1.15;
     const baseAng = this.player.aimAngle;
-    const relicMult = (this.equippedRelic === 'relic_crown' ? 1.35 : 1.0) * (this.superDamage ? 5 : 1);
+    const relicMult = (this.equippedRelic === 'relic_crown' ? 1.35 : 1.0) * this.getSoloDamageMult();
     const muzzleY = this.gameMode === 'solo' && this.phase >= 3 ? 5.2 : 2.6;
     const colorHex = new THREE.Color(w.color).getHex();
 
@@ -5981,8 +6721,9 @@ export class PapaPau3DEngine {
     if (this.freezeEnemiesTimer > 0) this.freezeEnemiesTimer = Math.max(0, this.freezeEnemiesTimer - realDt);
     if (this.soloTimeSlowTimer > 0) this.soloTimeSlowTimer = Math.max(0, this.soloTimeSlowTimer - realDt);
     if (this.soloInvisibleTimer > 0) this.soloInvisibleTimer = Math.max(0, this.soloInvisibleTimer - realDt);
+    if (this.netInvisibleTimer > 0) this.netInvisibleTimer = Math.max(0, this.netInvisibleTimer - realDt);
     if (this.netFrozenTimer > 0) this.netFrozenTimer = Math.max(0, this.netFrozenTimer - realDt);
-    if (this.gameMode === 'solo' && this.soloUnlimitedDash) this.player.dashCooldown = 0;
+    if (this.gameMode === 'solo' && (this.soloUnlimitedDash || this.noCooldownMode)) this.player.dashCooldown = 0;
     if (this.muzzleFlashTimer > 0) {
       this.muzzleFlashTimer = Math.max(0, this.muzzleFlashTimer - realDt);
       if (this.muzzleFlashTimer === 0) this.muzzleFlashLight.intensity = 0;
@@ -6024,9 +6765,11 @@ export class PapaPau3DEngine {
     if (this.infiniteShield) sk.energyShield.active = Math.max(sk.energyShield.active, 0.25);
     if (this.megaMagnet) sk.magnet.active = Math.max(sk.magnet.active, 0.25);
 
-    if (this.adminGodMode) {
-      this.player.hp = this.player.maxHp;
-      this.player.invulnTimer = 0.2;
+    if (this.adminGodMode || (this.gameMode === 'solo' && this.noCooldownMode)) {
+      if (this.adminGodMode) {
+        this.player.hp = this.player.maxHp;
+        this.player.invulnTimer = 0.2;
+      }
       Object.values(this.player.skills).forEach((s) => {
         s.cd = 0;
       });
@@ -6252,7 +6995,7 @@ export class PapaPau3DEngine {
       const furyBoost = sk.fury.active > 0 ? 1.42 : sk.magnet.active > 0 ? 1.25 : 1.0;
       const dashBoost = this.player.dashTimer > 0 ? 2.1 : 1.0;
       const relicSpeed = this.equippedRelic === 'relic_fang' ? 1.22 : 1.0;
-      const adminSpeed = this.adminSpeedBoost ? 1.85 : 1.0;
+      const adminSpeed = (this.adminSpeedBoost ? 1.85 : 1.0) * (this.gameMode === 'solo' ? this.soloSpeedMult : 1.0);
       const mpSpeedMult = this.gameMode === 'multiplayer' && this.netSpeedArena ? 2.0 : 1.0;
       const lowGrav =
         (this.gameMode === 'multiplayer' && this.netLowGravity) ||
@@ -6355,7 +7098,7 @@ export class PapaPau3DEngine {
       const furyOnLocal = sk.fury.active > 0 || sk.overdrive.active > 0 || sk.eclipse.active > 0;
       const scLocal = this.playerRig.skinControls;
       this.playerRig.furyAura.visible = furyOnLocal;
-      if (this.gameMode === 'solo' && this.soloInvisibleTimer > 0) {
+      if ((this.gameMode === 'solo' && this.soloInvisibleTimer > 0) || (this.gameMode === 'multiplayer' && this.netInvisibleTimer > 0)) {
         _tmpColor.setHex(scLocal.baseSkinHex).lerp(_furyTint.setHex(0x22d3ee), 0.55);
         scLocal.skinMat.color.copy(_tmpColor);
         scLocal.eyeMat.emissive.setHex(0x67e8f9);
@@ -6417,7 +7160,7 @@ export class PapaPau3DEngine {
           : 0;
 
         rp.rig.weaponMount.visible = true;
-        syncRigWeaponVisual(rp.rig, rp.state.weaponIndex, Boolean(rp.state.isAdmin));
+        syncRigWeaponVisual(rp.rig, rp.state.weaponIndex, Boolean(rp.state.isOwner));
         if (WEAPONS[rp.state.weaponIndex]?.spinBarrels) {
           const rSpin = rp.rig.weaponSpinGroups.get(rp.state.weaponIndex);
           if (rSpin) {
@@ -6570,10 +7313,10 @@ export class PapaPau3DEngine {
 
     // Update Sponges / Prey (Phase 1, Multiplayer Open Arena, or Phase 3+ devour_swarm mode)
     const vortexActive = sk.vortex.active > 0 || sk.magnet.active > 0;
-    const vortexRange = pRadius * (sk.magnet.active > 0 ? 5.0 : 3.5) + 16;
+    const vortexRange = (pRadius * (sk.magnet.active > 0 ? 5.0 : 3.5) + 16) * (this.gameMode === 'solo' ? this.soloMagnetMult : 1.0);
     const surgeRange = pRadius * 2.5 + 12;
     const isSwarmMode = this.gameMode === 'solo' && this.phase >= 3 && PHASE_META[this.phase].objectiveMode === 'devour_swarm';
-    const biteReachMult = this.gameMode === 'solo' && this.soloGiantBite ? 3.0 : 1.2;
+    const biteReachMult = (this.gameMode === 'solo' && this.soloGiantBite ? 3.0 : 1.2) * (this.gameMode === 'solo' ? this.soloBiteReachMult : 1.0);
 
     if (this.gameMode === 'multiplayer' || this.phase === 1 || isSwarmMode) {
       for (let i = this.sponges.length - 1; i >= 0; i--) {
@@ -7313,11 +8056,12 @@ export class PapaPau3DEngine {
     for (let i = this.lootDrops.length - 1; i >= 0; i--) {
       const ld = this.lootDrops[i];
       ld.bobPhase += dt * 3.5;
-      if (sk.magnet.active > 0 && this.gameMode === 'solo') {
+      if ((sk.magnet.active > 0 || this.soloMagnetMult > 1) && this.gameMode === 'solo') {
         const ldx = this.player.x - ld.x;
         const ldz = this.player.z - ld.z;
         const ldist = Math.hypot(ldx, ldz);
-        if (ldist < 85 && ldist > 0.2) {
+        const pullMax = (sk.magnet.active > 0 ? 85 : 28) * this.soloMagnetMult;
+        if (ldist < pullMax && ldist > 0.2) {
           ld.x += (ldx / ldist) * 34 * dt;
           ld.z += (ldz / ldist) * 34 * dt;
           ld.mesh.position.x = ld.x;
@@ -7466,6 +8210,7 @@ export class PapaPau3DEngine {
             y: baseY - stackFromBottom * 34,
             text: entry.text,
             isAdmin: entry.isAdmin,
+            isOwner: entry.isOwner,
             colorCss: entry.colorCss,
             alpha,
           });
@@ -7681,6 +8426,7 @@ export class PapaPau3DEngine {
       godMode: this.adminGodMode,
       speedBoost: this.adminSpeedBoost,
       adminUnlocked: this.adminUnlocked,
+      ownerUnlocked: this.ownerUnlocked,
       superDamage: this.superDamage,
       megaMagnet: this.megaMagnet,
       infiniteFury: this.infiniteFury,
@@ -7695,6 +8441,7 @@ export class PapaPau3DEngine {
       invisibleLeft: this.soloInvisibleTimer,
       unlimitedDash: this.soloUnlimitedDash,
       weaponsPhase1: this.soloWeaponsPhase1,
+      panelToggles: { ...this.panelToggles },
       cameraMode: this.cameraMode,
       multiplayer: {
         mode: this.gameMode,
@@ -7717,6 +8464,10 @@ export class PapaPau3DEngine {
         vampirePvp: this.netVampirePvp,
         chatMutedAll: this.netChatMutedAll,
         visibility: this.netVisibility,
+        roomTier: this.netRoomTier,
+        roomLocked: this.netRoomLocked,
+        slowChat: this.netSlowChat,
+        fastRespawn: this.netFastRespawn,
         hostName: this.netHostName,
       },
     });

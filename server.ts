@@ -6,8 +6,14 @@ import { fileURLToPath } from 'url';
 import express from 'express';
 import type { Request, Response } from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
+import {
+  ADMIN_MP_OPTIONS,
+  OWNER_MP_OPTIONS,
+  type AnnouncementAudience,
+  type RoomTier,
+} from './src/game/panelActions.ts';
 import { SKIN_CATALOG } from './src/game/skins.ts';
-import { ADMIN_WEAPON_INDEX, REGULAR_WEAPON_MAX_INDEX } from './src/game/weapons.ts';
+import { ADMIN_WEAPON_INDEX, REGULAR_WEAPON_MAX_INDEX, WEAPONS } from './src/game/weapons.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -89,6 +95,7 @@ interface StoredRankEntry {
 interface AccountStore {
   users: Record<string, StoredUser>;
   adminNicks: string[];
+  ownerNicks: string[];
   sessions: Record<string, StoredSession>;
   ranking: Record<string, StoredRankEntry>;
 }
@@ -99,6 +106,7 @@ interface ServerChatMessage {
   name: string;
   colorCss: string;
   isAdmin: boolean;
+  isOwner: boolean;
   text: string;
   ts: number;
 }
@@ -108,6 +116,7 @@ interface ServerPlayer {
   name: string;
   skinId: string;
   isAdmin: boolean;
+  isOwner: boolean;
   colorHex: number;
   colorCss: string;
   x: number;
@@ -146,6 +155,10 @@ interface RoomState {
   code: string;
   title: string;
   visibility: 'public' | 'private';
+  roomTier: RoomTier;
+  roomLocked: boolean;
+  slowChat: boolean;
+  fastRespawn: boolean;
   hostName: string;
   kickedNicks: Map<string, number>;
   worldSeed: number;
@@ -169,6 +182,7 @@ interface SocketMeta {
   isAlive: boolean;
   authedNick: string | null;
   isAdmin: boolean;
+  isOwner: boolean;
 }
 
 const rooms = new Map<string, RoomState>();
@@ -179,7 +193,7 @@ function ensureStore(): AccountStore {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
   if (!fs.existsSync(STORE_PATH)) {
-    const initial: AccountStore = { users: {}, adminNicks: [], sessions: {}, ranking: {} };
+    const initial: AccountStore = { users: {}, adminNicks: [], ownerNicks: [], sessions: {}, ranking: {} };
     fs.writeFileSync(STORE_PATH, JSON.stringify(initial, null, 2), 'utf8');
     return initial;
   }
@@ -189,11 +203,12 @@ function ensureStore(): AccountStore {
     return {
       users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
       adminNicks: Array.isArray(parsed.adminNicks) ? parsed.adminNicks : [],
+      ownerNicks: Array.isArray(parsed.ownerNicks) ? parsed.ownerNicks : [],
       sessions: parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
       ranking: parsed.ranking && typeof parsed.ranking === 'object' ? parsed.ranking : {},
     };
   } catch {
-    return { users: {}, adminNicks: [], sessions: {}, ranking: {} };
+    return { users: {}, adminNicks: [], ownerNicks: [], sessions: {}, ranking: {} };
   }
 }
 
@@ -222,6 +237,32 @@ function sanitizeNickInput(raw: unknown): string {
   return raw.replace(/[\r\n\t<>]/g, '').trim().slice(0, 18);
 }
 
+function getEnvOwnerKeys(): string[] {
+  const raw = process.env.OWNER_NICKS || '';
+  return raw
+    .split(',')
+    .map((s) => normalizeNickKey(s))
+    .filter((s) => s.length > 0);
+}
+
+function getEffectiveOwnerList(): string[] {
+  const combined = new Map<string, string>();
+  for (const n of accountStore.ownerNicks) {
+    const k = normalizeNickKey(n);
+    if (k) combined.set(k, n);
+  }
+  for (const k of getEnvOwnerKeys()) {
+    if (!combined.has(k)) combined.set(k, k);
+  }
+  return Array.from(combined.values());
+}
+
+function isNickOwner(nickKey: string): boolean {
+  if (!nickKey) return false;
+  if (getEnvOwnerKeys().includes(nickKey)) return true;
+  return accountStore.ownerNicks.some((n) => normalizeNickKey(n) === nickKey);
+}
+
 function getEnvAdminKeys(): string[] {
   const raw = process.env.ADMIN_NICKS || '';
   return raw
@@ -239,13 +280,22 @@ function getEffectiveAdminList(): string[] {
   for (const k of getEnvAdminKeys()) {
     if (!combined.has(k)) combined.set(k, k);
   }
+  for (const n of getEffectiveOwnerList()) {
+    const k = normalizeNickKey(n);
+    if (k && !combined.has(k)) combined.set(k, n);
+  }
   return Array.from(combined.values());
 }
 
 function isNickAdmin(nickKey: string): boolean {
   if (!nickKey) return false;
+  if (isNickOwner(nickKey)) return true;
   if (getEnvAdminKeys().includes(nickKey)) return true;
   return accountStore.adminNicks.some((n) => normalizeNickKey(n) === nickKey);
+}
+
+function isNickStaff(nickKey: string): boolean {
+  return isNickOwner(nickKey) || isNickAdmin(nickKey);
 }
 
 function purgeAdminFromRanking(nickKey: string): boolean {
@@ -261,7 +311,7 @@ function updateNormalPlayerRanking(
   opts: { meters?: number; kills?: number; addGames?: number; addSeconds?: number },
 ): boolean {
   const nickKey = normalizeNickKey(nick);
-  if (!nickKey || isNickAdmin(nickKey)) {
+  if (!nickKey || isNickStaff(nickKey)) {
     purgeAdminFromRanking(nickKey);
     return false;
   }
@@ -297,7 +347,7 @@ function updateNormalPlayerRanking(
 
 function getPublicRankingList() {
   return Object.values(accountStore.ranking)
-    .filter((entry) => entry && entry.nick && !isNickAdmin(entry.nickKey))
+    .filter((entry) => entry && entry.nick && !isNickStaff(entry.nickKey))
     .map((entry) => ({
       name: entry.nick,
       bestMeters: Number(entry.bestMeters.toFixed(1)),
@@ -336,7 +386,12 @@ function parseCookies(cookieHeader: string | undefined): Record<string, string> 
   return out;
 }
 
-function getSessionUserFromCookieHeader(cookieHeader: string | undefined): { nick: string; nickKey: string; isAdmin: boolean } | null {
+function getSessionUserFromCookieHeader(cookieHeader: string | undefined): {
+  nick: string;
+  nickKey: string;
+  isAdmin: boolean;
+  isOwner: boolean;
+} | null {
   const cookies = parseCookies(cookieHeader);
   const token = cookies[SESSION_COOKIE];
   if (!token || token.length < 16) return null;
@@ -351,10 +406,12 @@ function getSessionUserFromCookieHeader(cookieHeader: string | undefined): { nic
   }
   const user = accountStore.users[sess.nickKey];
   if (!user) return null;
+  const isOwner = isNickOwner(user.nickKey);
   return {
     nick: user.nick,
     nickKey: user.nickKey,
-    isAdmin: isNickAdmin(user.nickKey),
+    isAdmin: isOwner || isNickAdmin(user.nickKey),
+    isOwner,
   };
 }
 
@@ -441,6 +498,11 @@ function sanitizeRoomTitle(raw: unknown): string {
   return raw.replace(/[\r\n\t<>]/g, '').trim().slice(0, 32);
 }
 
+function sanitizeRoomTier(raw: unknown): RoomTier {
+  if (raw === 'especial' || raw === 'vip' || raw === 'evento') return raw;
+  return 'normal';
+}
+
 function getRoomSettingsPayload(room: RoomState) {
   return {
     pvpEnabled: room.pvpEnabled,
@@ -450,6 +512,10 @@ function getRoomSettingsPayload(room: RoomState) {
     vampirePvp: room.vampirePvp,
     chatMutedAll: room.chatMutedAll,
     visibility: room.visibility,
+    roomTier: room.roomTier,
+    roomLocked: room.roomLocked,
+    slowChat: room.slowChat,
+    fastRespawn: room.fastRespawn,
     hostName: room.hostName,
     title: room.title,
   };
@@ -457,7 +523,7 @@ function getRoomSettingsPayload(room: RoomState) {
 
 function getOrCreateRoom(
   rawCode: unknown,
-  createOpts?: { visibility?: 'public' | 'private'; title?: string; hostName?: string },
+  createOpts?: { visibility?: 'public' | 'private'; roomTier?: RoomTier; title?: string; hostName?: string },
 ): RoomState | null {
   const code = sanitizeRoomCode(rawCode);
   let room = rooms.get(code);
@@ -469,6 +535,10 @@ function getOrCreateRoom(
       code,
       title: sanitizeRoomTitle(createOpts?.title) || `Arena ${code}`,
       visibility: createOpts?.visibility === 'private' ? 'private' : 'public',
+      roomTier: sanitizeRoomTier(createOpts?.roomTier),
+      roomLocked: false,
+      slowChat: false,
+      fastRespawn: false,
       hostName: sanitizeName(createOpts?.hostName || 'Anfitrião'),
       kickedNicks: new Map(),
       worldSeed: crypto.randomInt(100000, 9999999),
@@ -503,6 +573,7 @@ function serializePlayer(p: ServerPlayer, room?: RoomState) {
     name: p.name,
     skinId: p.skinId,
     isAdmin: p.isAdmin,
+    isOwner: p.isOwner,
     colorHex: p.colorHex,
     colorCss: p.colorCss,
     x: Number(p.x.toFixed(2)),
@@ -588,12 +659,14 @@ async function startServer(): Promise<void> {
         speedArena: r.speedArena,
         lowGravity: r.lowGravity,
         vampirePvp: r.vampirePvp,
+        roomTier: r.roomTier,
+        roomLocked: r.roomLocked,
       }))
       .sort((a, b) => b.players - a.players);
     res.json({ rooms: list });
   });
 
-  // Automated Global Ranking (Normal Players Only — Admins Strictly Excluded)
+  // Automated Global Ranking (Normal Players Only — Admins & Owners Strictly Excluded)
   app.get('/api/ranking', (_req, res) => {
     res.json({ entries: getPublicRankingList() });
   });
@@ -608,7 +681,7 @@ async function startServer(): Promise<void> {
       res.status(401).json({ error: 'Sessão necessária.' });
       return;
     }
-    if (user.isAdmin) {
+    if (user.isAdmin || user.isOwner) {
       if (purgeAdminFromRanking(user.nickKey)) saveStore();
       res.json({ ok: true, excluded: true, entries: getPublicRankingList() });
       return;
@@ -637,13 +710,15 @@ async function startServer(): Promise<void> {
   app.get('/api/auth/me', (req, res) => {
     const user = getSessionUserFromCookieHeader(req.headers.cookie);
     const hasAnyAdmin = getEffectiveAdminList().length > 0;
+    const hasAnyOwner = getEffectiveOwnerList().length > 0;
     if (!user) {
-      res.json({ user: null, hasAnyAdmin });
+      res.json({ user: null, hasAnyAdmin, hasAnyOwner });
       return;
     }
     res.json({
-      user: { nick: user.nick, isAdmin: user.isAdmin },
+      user: { nick: user.nick, isAdmin: user.isAdmin, isOwner: user.isOwner },
       hasAnyAdmin,
+      hasAnyOwner,
     });
   });
 
@@ -679,8 +754,14 @@ async function startServer(): Promise<void> {
       createdAt: Date.now(),
     };
 
-    // Bootstrap first admin if none exists yet and no static env admin password is required
-    if (getEffectiveAdminList().length === 0 && !process.env.ADMIN_PASSWORD) {
+    // Bootstrap first Owner (also Admin) if none exists yet and no static env OWNER_PASSWORD is required
+    if (getEffectiveOwnerList().length === 0 && !process.env.OWNER_PASSWORD) {
+      accountStore.ownerNicks.push(nick);
+      if (!accountStore.adminNicks.some((n) => normalizeNickKey(n) === nickKey)) {
+        accountStore.adminNicks.push(nick);
+      }
+      purgeAdminFromRanking(nickKey);
+    } else if (getEffectiveAdminList().length === 0 && !process.env.ADMIN_PASSWORD) {
       accountStore.adminNicks.push(nick);
       purgeAdminFromRanking(nickKey);
     }
@@ -695,7 +776,7 @@ async function startServer(): Promise<void> {
     setSessionCookie(req, res, rawToken);
 
     res.status(201).json({
-      user: { nick, isAdmin: isNickAdmin(nickKey) },
+      user: { nick, isAdmin: isNickAdmin(nickKey), isOwner: isNickOwner(nickKey) },
     });
   });
 
@@ -723,7 +804,7 @@ async function startServer(): Promise<void> {
     setSessionCookie(req, res, rawToken);
 
     res.json({
-      user: { nick: user.nick, isAdmin: isNickAdmin(user.nickKey) },
+      user: { nick: user.nick, isAdmin: isNickAdmin(user.nickKey), isOwner: isNickOwner(user.nickKey) },
     });
   });
 
@@ -768,11 +849,11 @@ async function startServer(): Promise<void> {
 
     const envPass = process.env.ADMIN_PASSWORD || '';
     const supplied = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
-    const canFirstClaim = !envPass && accountStore.adminNicks.length === 0;
+    const canFirstClaim = !envPass && accountStore.adminNicks.length === 0 && getEnvAdminKeys().length === 0;
 
     if (!canFirstClaim) {
       if (!envPass) {
-        res.status(403).json({ error: 'Peça a um admin existente para adicionar seu nick à lista.' });
+        res.status(403).json({ error: 'Peça a um admin ou owner para adicionar seu nick à lista.' });
         return;
       }
       const suppliedBuf = Buffer.from(supplied, 'utf8');
@@ -814,8 +895,12 @@ async function startServer(): Promise<void> {
       purgeAdminFromRanking(targetKey);
       saveStore();
     } else if (action === 'remove') {
+      if (isNickOwner(targetKey) && !user.isOwner) {
+        res.status(403).json({ error: 'Apenas Owners podem alterar cargos de outro Owner.' });
+        return;
+      }
       const remaining = accountStore.adminNicks.filter((n) => normalizeNickKey(n) !== targetKey);
-      if (remaining.length === 0 && getEnvAdminKeys().length === 0) {
+      if (remaining.length === 0 && getEnvAdminKeys().length === 0 && getEffectiveOwnerList().length === 0) {
         res.status(400).json({ error: 'Pelo menos um admin precisa permanecer na lista.' });
         return;
       }
@@ -829,35 +914,151 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, adminNicks: getEffectiveAdminList() });
   });
 
-  let broadcastGlobalAnnouncement: (title: string, text: string, byName: string) => number = () => 0;
+  // Owner Management & Owner-Only Global Announcements
+  app.get('/api/owner/list', (req, res) => {
+    const user = getSessionUserFromCookieHeader(req.headers.cookie);
+    if (!user || !user.isOwner) {
+      res.status(403).json({ error: 'Acesso exclusivo para Owners.' });
+      return;
+    }
+    res.json({
+      ownerNicks: getEffectiveOwnerList(),
+      adminNicks: getEffectiveAdminList(),
+    });
+  });
 
-  app.post('/api/admin/global-announce', (req, res) => {
+  app.post('/api/owner/claim', (req, res) => {
     if (!verifyMutationRequest(req)) {
       res.status(403).json({ error: 'Requisição bloqueada.' });
       return;
     }
     const user = getSessionUserFromCookieHeader(req.headers.cookie);
-    const envPass = process.env.ADMIN_PASSWORD || '';
-    const supplied = typeof req.body?.adminKey === 'string' ? req.body.adminKey.trim() : '';
-    const hasPass =
-      envPass.length > 0 &&
-      supplied.length === envPass.length &&
-      crypto.timingSafeEqual(Buffer.from(supplied, 'utf8'), Buffer.from(envPass, 'utf8'));
-    if (!user?.isAdmin && !hasPass) {
-      res.status(403).json({ error: 'Apenas administradores podem enviar anúncios globais.' });
+    if (!user) {
+      res.status(401).json({ error: 'Faça login primeiro.' });
       return;
     }
+    if (user.isOwner) {
+      res.json({ ok: true, isOwner: true, isAdmin: true, ownerNicks: getEffectiveOwnerList() });
+      return;
+    }
+
+    const envOwnerPass = process.env.OWNER_PASSWORD || '';
+    const supplied = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+    const canFirstClaim = !envOwnerPass && accountStore.ownerNicks.length === 0 && getEnvOwnerKeys().length === 0;
+
+    if (!canFirstClaim) {
+      if (!envOwnerPass) {
+        res.status(403).json({ error: 'Peça a um Owner existente para adicionar seu nick na aba Anúncios & Donos.' });
+        return;
+      }
+      const suppliedBuf = Buffer.from(supplied, 'utf8');
+      const envBuf = Buffer.from(envOwnerPass, 'utf8');
+      if (suppliedBuf.length !== envBuf.length || !crypto.timingSafeEqual(suppliedBuf, envBuf)) {
+        res.status(403).json({ error: 'Chave Owner incorreta.' });
+        return;
+      }
+    }
+
+    if (!accountStore.ownerNicks.some((n) => normalizeNickKey(n) === user.nickKey)) {
+      accountStore.ownerNicks.push(user.nick);
+    }
+    if (!accountStore.adminNicks.some((n) => normalizeNickKey(n) === user.nickKey)) {
+      accountStore.adminNicks.push(user.nick);
+    }
+    purgeAdminFromRanking(user.nickKey);
+    saveStore();
+    res.json({ ok: true, isOwner: true, isAdmin: true, ownerNicks: getEffectiveOwnerList() });
+  });
+
+  app.post('/api/owner/list', (req, res) => {
+    if (!verifyMutationRequest(req)) {
+      res.status(403).json({ error: 'Requisição bloqueada.' });
+      return;
+    }
+    const user = getSessionUserFromCookieHeader(req.headers.cookie);
+    if (!user || !user.isOwner) {
+      res.status(403).json({ error: 'Acesso exclusivo para Owners.' });
+      return;
+    }
+    const action = req.body?.action;
+    const targetNick = sanitizeNickInput(req.body?.nick);
+    const targetKey = normalizeNickKey(targetNick);
+    if (!targetNick || targetNick.length < 2) {
+      res.status(400).json({ error: 'Nick inválido.' });
+      return;
+    }
+
+    if (action === 'add') {
+      if (!accountStore.ownerNicks.some((n) => normalizeNickKey(n) === targetKey)) {
+        accountStore.ownerNicks.push(targetNick);
+      }
+      if (!accountStore.adminNicks.some((n) => normalizeNickKey(n) === targetKey)) {
+        accountStore.adminNicks.push(targetNick);
+      }
+      purgeAdminFromRanking(targetKey);
+      saveStore();
+    } else if (action === 'remove') {
+      const remaining = accountStore.ownerNicks.filter((n) => normalizeNickKey(n) !== targetKey);
+      if (remaining.length === 0 && getEnvOwnerKeys().length === 0) {
+        res.status(400).json({ error: 'Pelo menos um Owner precisa permanecer ativo.' });
+        return;
+      }
+      accountStore.ownerNicks = remaining;
+      saveStore();
+    } else {
+      res.status(400).json({ error: 'Ação inválida.' });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      ownerNicks: getEffectiveOwnerList(),
+      adminNicks: getEffectiveAdminList(),
+    });
+  });
+
+  let broadcastGlobalAnnouncement: (
+    title: string,
+    text: string,
+    byName: string,
+    audience?: AnnouncementAudience,
+  ) => { delivered: number; roomsCount: number } = () => ({ delivered: 0, roomsCount: 0 });
+
+  const handleOwnerGlobalAnnounce = (req: Request, res: Response) => {
+    if (!verifyMutationRequest(req)) {
+      res.status(403).json({ error: 'Requisição bloqueada.' });
+      return;
+    }
+    const user = getSessionUserFromCookieHeader(req.headers.cookie);
+    const envOwnerPass = process.env.OWNER_PASSWORD || '';
+    const supplied = typeof req.body?.ownerKey === 'string' ? req.body.ownerKey.trim() : '';
+    const hasOwnerPass =
+      envOwnerPass.length > 0 &&
+      supplied.length === envOwnerPass.length &&
+      crypto.timingSafeEqual(Buffer.from(supplied, 'utf8'), Buffer.from(envOwnerPass, 'utf8'));
+    if (!user?.isOwner && !hasOwnerPass) {
+      res.status(403).json({ error: 'Anúncios globais são exclusivos do Painel Owner!' });
+      return;
+    }
+    const rawAudience = req.body?.audience;
+    const audience: AnnouncementAudience =
+      rawAudience === 'special' || rawAudience === 'public' || rawAudience === 'private'
+        ? rawAudience
+        : 'all';
     const text = String(req.body?.text ?? '').replace(/[\r\n\t<>]/g, '').trim().slice(0, 140);
     const title =
-      String(req.body?.title ?? 'ANÚNCIO GLOBAL').replace(/[\r\n\t<>]/g, '').trim().slice(0, 48) ||
-      'ANÚNCIO GLOBAL';
+      String(req.body?.title ?? 'ANÚNCIO OWNER').replace(/[\r\n\t<>]/g, '').trim().slice(0, 48) ||
+      'ANÚNCIO OWNER';
     if (!text) {
-      res.status(400).json({ error: 'Digite a mensagem do anúncio global.' });
+      res.status(400).json({ error: 'Digite a mensagem do anúncio.' });
       return;
     }
-    const delivered = broadcastGlobalAnnouncement(title, text, user?.nick || 'Admin');
-    res.json({ ok: true, delivered, roomsCount: rooms.size });
-  });
+    const stats = broadcastGlobalAnnouncement(title, text, user?.nick || 'Owner', audience);
+    res.json({ ok: true, delivered: stats.delivered, roomsCount: stats.roomsCount, audience });
+  };
+
+  app.post('/api/owner/global-announce', handleOwnerGlobalAnnounce);
+  app.post('/api/admin/global-announce', handleOwnerGlobalAnnounce);
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
@@ -884,32 +1085,93 @@ async function startServer(): Promise<void> {
     maxPayload: 16384,
   });
 
-  broadcastGlobalAnnouncement = (title: string, text: string, byName: string): number => {
+  const AUDIENCE_LABELS: Record<AnnouncementAudience, string> = {
+    all: 'TODAS AS SALAS',
+    special: 'SALAS ESPECIAIS',
+    public: 'SALAS PÚBLICAS',
+    private: 'SALAS PRIVADAS',
+  };
+
+  function doesRoomMatchAudience(room: RoomState, audience: AnnouncementAudience): boolean {
+    if (audience === 'all') return true;
+    if (audience === 'special') return room.roomTier !== 'normal';
+    if (audience === 'public') return room.visibility === 'public';
+    if (audience === 'private') return room.visibility === 'private';
+    return true;
+  }
+
+  function createTypedLootEntry(itemId: ItemId): ServerLoot {
+    return {
+      id: crypto.randomUUID(),
+      x: Number(((Math.random() - 0.5) * 520).toFixed(2)),
+      z: Number(((Math.random() - 0.5) * 520).toFixed(2)),
+      itemId,
+    };
+  }
+
+  function pickWeaponIndexById(weaponId: string, fallback = 0): number {
+    const idx = WEAPONS.findIndex((w) => w.id === weaponId);
+    return idx >= 0 ? idx : fallback;
+  }
+
+  function pickRandomRegularWeaponByCategory(cat: string): number {
+    const matches: number[] = [];
+    WEAPONS.forEach((w, idx) => {
+      if (!w.adminOnly && w.category === cat) matches.push(idx);
+    });
+    if (matches.length === 0) return 0;
+    return matches[crypto.randomInt(0, matches.length)];
+  }
+
+  const VALID_ADMIN_MP_IDS = new Set(ADMIN_MP_OPTIONS.map((o) => o.id));
+  const VALID_OWNER_MP_IDS = new Set(OWNER_MP_OPTIONS.map((o) => o.id));
+
+  broadcastGlobalAnnouncement = (
+    title: string,
+    text: string,
+    byName: string,
+    audience: AnnouncementAudience = 'all',
+  ): { delivered: number; roomsCount: number } => {
+    const audienceLabel = AUDIENCE_LABELS[audience] ?? 'TODAS AS SALAS';
     const payload = {
       type: 'net:global_announce',
       id: crypto.randomUUID(),
       title,
       text,
       byName,
+      isOwner: true,
+      audience,
+      audienceLabel,
       ts: Date.now(),
     };
     const encoded = JSON.stringify(payload);
-    let count = 0;
+    let delivered = 0;
     for (const client of wss.clients) {
-      if (client.readyState === WebSocket.OPEN) {
+      if (client.readyState !== WebSocket.OPEN) continue;
+      if (audience === 'all') {
         client.send(encoded);
-        count++;
+        delivered++;
+      } else {
+        const meta = socketMeta.get(client);
+        const room = meta?.roomCode ? rooms.get(meta.roomCode) : undefined;
+        if (room && doesRoomMatchAudience(room, audience)) {
+          client.send(encoded);
+          delivered++;
+        }
       }
     }
+    let roomsCount = 0;
     for (const room of rooms.values()) {
+      if (!doesRoomMatchAudience(room, audience)) continue;
+      roomsCount++;
       broadcastRoom(room, {
         type: 'room:feed',
         id: crypto.randomUUID(),
-        text: `[GLOBAL - ${byName}] ${text}`,
+        text: `[OWNER ${audienceLabel} - ${byName}] ${text}`,
         color: '#facc15',
       });
     }
-    return count;
+    return { delivered, roomsCount };
   };
 
   wss.on('connection', (ws: WebSocket, req) => {
@@ -920,6 +1182,7 @@ async function startServer(): Promise<void> {
       isAlive: true,
       authedNick: authed?.nick ?? null,
       isAdmin: Boolean(authed?.isAdmin),
+      isOwner: Boolean(authed?.isOwner),
     });
 
     ws.on('pong', () => {
@@ -943,10 +1206,20 @@ async function startServer(): Promise<void> {
         removeSocketFromRoom(ws);
         const displayName = meta.authedNick || sanitizeName(msg.name);
         const nickKey = normalizeNickKey(displayName);
+        const freshOwner = Boolean(meta.authedNick && isNickOwner(normalizeNickKey(meta.authedNick)));
+        const ownerFlag = meta.isOwner || freshOwner || isNickOwner(nickKey);
+        const freshAdmin = Boolean(meta.authedNick && isNickAdmin(normalizeNickKey(meta.authedNick)));
+        const adminFlag = ownerFlag || meta.isAdmin || freshAdmin || isNickAdmin(nickKey);
+
         const requestedVis = msg.visibility === 'private' ? 'private' : 'public';
         const requestedTitle = sanitizeRoomTitle(msg.roomTitle);
+        let requestedTier: RoomTier = sanitizeRoomTier(msg.roomTier);
+        if (!ownerFlag && (requestedTier === 'vip' || requestedTier === 'evento')) {
+          requestedTier = 'especial';
+        }
         const room = getOrCreateRoom(msg.roomCode, {
           visibility: requestedVis,
+          roomTier: requestedTier,
           title: requestedTitle,
           hostName: displayName,
         });
@@ -954,12 +1227,16 @@ async function startServer(): Promise<void> {
           sendJson(ws, { type: 'room:error', error: 'Limite de salas atingido.' });
           return;
         }
+        if (room.roomLocked && !ownerFlag) {
+          sendJson(ws, { type: 'room:error', error: `A sala ${room.code} está trancada pelo Owner.` });
+          return;
+        }
         const nowTs = Date.now();
         for (const [kKey, exp] of room.kickedNicks.entries()) {
           if (exp <= nowTs) room.kickedNicks.delete(kKey);
         }
         const kickedUntil = nickKey ? room.kickedNicks.get(nickKey) : undefined;
-        if (kickedUntil && kickedUntil > nowTs) {
+        if (kickedUntil && kickedUntil > nowTs && !ownerFlag) {
           sendJson(ws, {
             type: 'room:kicked',
             reason: `Você foi expulso da sala ${room.code}. Aguarde alguns segundos antes de tentar entrar novamente.`,
@@ -977,14 +1254,13 @@ async function startServer(): Promise<void> {
 
         const angle = Math.random() * Math.PI * 2;
         const spawnDist = 14 + Math.random() * 24;
-        const freshAdmin = Boolean(meta.authedNick && isNickAdmin(normalizeNickKey(meta.authedNick)));
-        const adminFlag = meta.isAdmin || freshAdmin || isNickAdmin(nickKey);
 
         const player: ServerPlayer = {
           id: playerId,
           name: displayName,
           skinId: sanitizeSkinId(msg.skinId),
           isAdmin: adminFlag,
+          isOwner: ownerFlag,
           colorHex: palette.hex,
           colorCss: palette.css,
           x: Math.cos(angle) * spawnDist,
@@ -1015,6 +1291,8 @@ async function startServer(): Promise<void> {
         room.players.set(playerId, player);
         meta.playerId = playerId;
         meta.roomCode = room.code;
+        meta.isAdmin = adminFlag;
+        meta.isOwner = ownerFlag;
 
         sendJson(ws, {
           type: 'room:joined',
@@ -1034,7 +1312,7 @@ async function startServer(): Promise<void> {
           {
             type: 'room:feed',
             id: crypto.randomUUID(),
-            text: `${player.name} entrou na arena!`,
+            text: `${ownerFlag ? '👑 ' : ''}${player.name} entrou na arena!`,
             color: player.colorCss,
           },
           playerId,
@@ -1050,8 +1328,9 @@ async function startServer(): Promise<void> {
 
       if (msg.type === 'chat:send') {
         const now = Date.now();
-        if (now - actor.lastChatAt < 380) return;
-        if ((room.mutedIds.has(actor.id) || room.chatMutedAll) && !actor.isAdmin) {
+        const cooldownMs = room.slowChat && !actor.isAdmin && !actor.isOwner ? 3000 : 380;
+        if (now - actor.lastChatAt < cooldownMs) return;
+        if ((room.mutedIds.has(actor.id) || room.chatMutedAll) && !actor.isAdmin && !actor.isOwner) {
           sendJson(actor.ws, {
             type: 'chat:muted',
             muted: true,
@@ -1067,6 +1346,7 @@ async function startServer(): Promise<void> {
           name: actor.name,
           colorCss: actor.colorCss,
           isAdmin: actor.isAdmin,
+          isOwner: actor.isOwner,
           text,
           ts: now,
         };
@@ -1094,8 +1374,8 @@ async function startServer(): Promise<void> {
         actor.aimAngle = clamp(Number(msg.aimAngle), -Math.PI * 2, Math.PI * 2);
         actor.walkSpeed = frozenNow ? 0 : clamp(Number(msg.walkSpeed), 0, 1);
         actor.biteTimer = clamp(Number(msg.biteTimer), 0, 1);
-        // 59 regular weapons (0..58) for everyone + index 59 (admin_minigun) for admins
-        const maxWeaponIdx = actor.isAdmin ? ADMIN_WEAPON_INDEX : REGULAR_WEAPON_MAX_INDEX;
+        // 59 regular weapons (0..58) for everyone & Admins + index 59 (admin_minigun) EXCLUSIVELY for Owners
+        const maxWeaponIdx = actor.isOwner ? ADMIN_WEAPON_INDEX : REGULAR_WEAPON_MAX_INDEX;
         actor.weaponIndex = Math.floor(clamp(Number(msg.weaponIndex), 0, maxWeaponIdx));
         actor.furyActive = Boolean(msg.furyActive);
         actor.shieldActive = Boolean(msg.shieldActive);
@@ -1108,10 +1388,9 @@ async function startServer(): Promise<void> {
           actor.meters = nextMeters;
         }
         actor.eaten = Math.max(actor.eaten, Math.floor(clamp(Number(msg.eaten), 0, 99999)));
-        // Multiplayer is strictly a single open arena without phases
         actor.phase = 1;
 
-        if (!actor.isAdmin && actor.meters > 1) {
+        if (!actor.isAdmin && !actor.isOwner && actor.meters > 1) {
           updateNormalPlayerRanking(actor.name, { meters: actor.meters, kills: actor.kills });
         }
         return;
@@ -1127,7 +1406,7 @@ async function startServer(): Promise<void> {
       if (msg.type === 'combat:shoot') {
         if (!actor.alive || Date.now() < actor.frozenUntil) return;
         const now = Date.now();
-        const minGap = actor.isAdmin && actor.weaponIndex === ADMIN_WEAPON_INDEX ? 16 : 45;
+        const minGap = actor.isOwner && actor.weaponIndex === ADMIN_WEAPON_INDEX ? 16 : 45;
         if (now - actor.lastShotAt < minGap) return;
         actor.lastShotAt = now;
 
@@ -1197,7 +1476,7 @@ async function startServer(): Promise<void> {
           }
         }
 
-        dmg = clamp(dmg * room.damageMult, 1, 500);
+        dmg = clamp(dmg * room.damageMult, 1, 800);
         target.hp = Math.max(0, target.hp - dmg);
         if (room.vampirePvp && actor.alive) {
           actor.hp = Math.min(actor.maxHp, actor.hp + Math.round(dmg * 0.35));
@@ -1211,10 +1490,10 @@ async function startServer(): Promise<void> {
 
         if (target.hp <= 0) {
           target.alive = false;
-          target.respawnAt = now + 3500;
+          target.respawnAt = now + (room.fastRespawn ? 1800 : 3500);
           actor.kills += 1;
           actor.meters = Number((actor.meters + Math.max(1.8, target.meters * 0.28)).toFixed(1));
-          if (!actor.isAdmin) {
+          if (!actor.isAdmin && !actor.isOwner) {
             updateNormalPlayerRanking(actor.name, { meters: actor.meters, kills: actor.kills });
             saveStore();
           }
@@ -1274,41 +1553,96 @@ async function startServer(): Promise<void> {
       }
 
       if (msg.type === 'admin:action') {
-        const envPass = process.env.ADMIN_PASSWORD || '';
-        const hasValidPass =
-          envPass.length > 0 &&
+        const envAdminPass = process.env.ADMIN_PASSWORD || '';
+        const hasValidAdminPass =
+          envAdminPass.length > 0 &&
           typeof msg.adminKey === 'string' &&
-          msg.adminKey.length === envPass.length &&
-          crypto.timingSafeEqual(Buffer.from(msg.adminKey), Buffer.from(envPass));
+          msg.adminKey.length === envAdminPass.length &&
+          crypto.timingSafeEqual(Buffer.from(msg.adminKey), Buffer.from(envAdminPass));
+
+        const envOwnerPass = process.env.OWNER_PASSWORD || '';
+        const hasValidOwnerPass =
+          envOwnerPass.length > 0 &&
+          typeof msg.ownerKey === 'string' &&
+          msg.ownerKey.length === envOwnerPass.length &&
+          crypto.timingSafeEqual(Buffer.from(msg.ownerKey), Buffer.from(envOwnerPass));
+
+        const freshAuthedOwner = Boolean(meta.authedNick && isNickOwner(normalizeNickKey(meta.authedNick)));
         const freshAuthedAdmin = Boolean(meta.authedNick && isNickAdmin(normalizeNickKey(meta.authedNick)));
-        const authorized = actor.isAdmin || meta.isAdmin || freshAuthedAdmin || hasValidPass;
-        if (!authorized) {
+
+        const authorizedOwner = actor.isOwner || meta.isOwner || freshAuthedOwner || hasValidOwnerPass;
+        const authorizedAdmin = authorizedOwner || actor.isAdmin || meta.isAdmin || freshAuthedAdmin || hasValidAdminPass;
+
+        if (!authorizedAdmin) {
           sendJson(actor.ws, { type: 'room:error', error: 'Permissão de Admin negada.' });
           return;
         }
-        actor.isAdmin = true;
-        meta.isAdmin = true;
-        const action = typeof msg.action === 'string' ? msg.action : '';
+        if (authorizedOwner) {
+          actor.isOwner = true;
+          actor.isAdmin = true;
+          meta.isOwner = true;
+          meta.isAdmin = true;
+        } else {
+          actor.isAdmin = true;
+          meta.isAdmin = true;
+        }
 
+        const action = typeof msg.action === 'string' ? msg.action : '';
+        const requestedRole = msg.role === 'owner' ? 'owner' : 'admin';
+        const actionId = typeof msg.actionId === 'string' ? msg.actionId : '';
+
+        // Owner-only gate for legacy OP/announce actions and any own_m_* / role=owner
+        const OWNER_ONLY_LEGACY_ACTIONS = new Set([
+          'global_announce',
+          'announce',
+          'set_room_tier',
+          'reset_room',
+          'set_size',
+          'toggle_god',
+          'smite_player',
+          'kick_player',
+          'mp_smite_all',
+          'mp_shrink_all',
+          'mp_freeze_all',
+          'mp_meteor_storm',
+        ]);
+
+        if (
+          requestedRole === 'owner' ||
+          actionId.startsWith('own_') ||
+          OWNER_ONLY_LEGACY_ACTIONS.has(action)
+        ) {
+          if (!authorizedOwner) {
+            sendJson(actor.ws, { type: 'room:error', error: 'Ação exclusiva do Painel Owner!' });
+            return;
+          }
+        }
+
+        const getValidTarget = (): ServerPlayer | null => {
+          if (typeof msg.targetId !== 'string' || !msg.targetId) return null;
+          const t = room.players.get(msg.targetId) ?? null;
+          if (!t) return null;
+          // Regular admins cannot target Owners
+          if (t.isOwner && !authorizedOwner) {
+            sendJson(actor.ws, { type: 'room:error', error: 'Admins não podem alterar Owners.' });
+            return null;
+          }
+          return t;
+        };
+
+        // ─── Legacy / Explicit Actions (Owner-protected where applicable) ───
         if (action === 'global_announce') {
+          const rawAudience = msg.audience;
+          const audience: AnnouncementAudience =
+            rawAudience === 'special' || rawAudience === 'public' || rawAudience === 'private'
+              ? rawAudience
+              : 'all';
           const text = String(msg.text ?? '').replace(/[\r\n\t<>]/g, '').trim().slice(0, 140);
           const title =
-            String(msg.title ?? 'ANÚNCIO GLOBAL').replace(/[\r\n\t<>]/g, '').trim().slice(0, 48) ||
-            'ANÚNCIO GLOBAL';
+            String(msg.title ?? 'ANÚNCIO OWNER').replace(/[\r\n\t<>]/g, '').trim().slice(0, 48) ||
+            'ANÚNCIO OWNER';
           if (!text) return;
-          broadcastGlobalAnnouncement(title, text, actor.name);
-          return;
-        } else if (action === 'set_visibility') {
-          room.visibility = msg.visibility === 'private' ? 'private' : 'public';
-          broadcastRoom(room, {
-            type: 'room:feed',
-            id: crypto.randomUUID(),
-            text:
-              room.visibility === 'public'
-                ? 'ADMIN definiu a sala como PÚBLICA.'
-                : 'ADMIN definiu a sala como PRIVADA (código).',
-            color: '#38bdf8',
-          });
+          broadcastGlobalAnnouncement(title, text, actor.name, audience);
           return;
         }
 
@@ -1317,161 +1651,52 @@ async function startServer(): Promise<void> {
           if (!text) return;
           broadcastRoom(room, {
             type: 'net:admin_announce',
-            title: `AVISO DE ${actor.name.toUpperCase()}`,
+            title: `AVISO OWNER: ${actor.name.toUpperCase()}`,
             text,
             byName: actor.name,
           });
           broadcastRoom(room, {
             type: 'room:feed',
             id: crypto.randomUUID(),
-            text: `[ADMIN] ${text}`,
-            color: '#fb7185',
-          });
-        } else if (action === 'toggle_pvp') {
-          room.pvpEnabled = !room.pvpEnabled;
-          const notice = room.pvpEnabled
-            ? 'ADMIN LIBEROU O PVP NA ARENA!'
-            : 'ADMIN ATIVOU TRÉGUA GLOBAL (PVP DESATIVADO)!';
-          broadcastRoom(room, {
-            type: 'net:admin_announce',
-            title: room.pvpEnabled ? 'PVP ATIVO' : 'TRÉGUA NA ARENA',
-            text: notice,
-            byName: actor.name,
-          });
-          broadcastRoom(room, {
-            type: 'room:feed',
-            id: crypto.randomUUID(),
-            text: notice,
-            color: room.pvpEnabled ? '#f87171' : '#38bdf8',
-          });
-        } else if (action === 'toggle_damage_mult') {
-          room.damageMult = room.damageMult > 1 ? 1 : 2.5;
-          const notice =
-            room.damageMult > 1
-              ? 'MODO CAOS: DANO PVP 2.5x ATIVADO!'
-              : 'DANO PVP RESTAURADO PARA 1.0x!';
-          broadcastRoom(room, {
-            type: 'net:admin_announce',
-            title: room.damageMult > 1 ? 'CAOS 2.5x DANO' : 'DANO NORMAL',
-            text: notice,
-            byName: actor.name,
-          });
-          broadcastRoom(room, {
-            type: 'room:feed',
-            id: crypto.randomUUID(),
-            text: notice,
+            text: `[OWNER] ${text}`,
             color: '#facc15',
           });
-        } else if (action === 'loot_rain') {
-          let spawned = 0;
-          while (spawned < 12 && room.loots.length < 36) {
-            room.loots.push(createLootEntry());
-            spawned++;
-          }
-          broadcastRoom(room, {
-            type: 'net:admin_announce',
-            title: 'CHUVA DE LOOT!',
-            text: `${actor.name} lançou +${spawned} caixas de suprimentos na arena!`,
-            byName: actor.name,
-          });
+          return;
+        }
+
+        if (action === 'set_visibility') {
+          room.visibility = msg.visibility === 'private' ? 'private' : 'public';
           broadcastRoom(room, {
             type: 'room:feed',
             id: crypto.randomUUID(),
-            text: `ADMIN lançou +${spawned} caixas de loot!`,
-            color: '#fbbf24',
+            text:
+              room.visibility === 'public'
+                ? 'Sala definida como PÚBLICA.'
+                : 'Sala definida como PRIVADA (código).',
+            color: '#38bdf8',
           });
-        } else if (action === 'global_boost') {
-          for (const p of room.players.values()) {
-            if (!p.alive) {
-              p.alive = true;
-              p.respawnAt = 0;
-            }
-            p.hp = p.maxHp;
-            p.meters = Math.min(500, Number((p.meters + 15).toFixed(1)));
-            sendJson(p.ws, {
-              type: 'net:admin_sync',
-              meters: p.meters,
-              hp: p.hp,
-              godMode: p.godMode,
-              resetCooldowns: true,
-            });
-          }
-          broadcastRoom(room, {
-            type: 'net:admin_announce',
-            title: 'BÊNÇÃO DO COLOSSO!',
-            text: `${actor.name} curou todos os jogadores e deu +15m na arena!`,
-            byName: actor.name,
-          });
+          return;
+        }
+
+        if (action === 'set_room_tier') {
+          room.roomTier = sanitizeRoomTier(msg.roomTier);
+          const labels: Record<RoomTier, string> = {
+            normal: 'NORMAL',
+            especial: 'ESPECIAL',
+            vip: 'VIP OWNER',
+            evento: 'EVENTO OFICIAL',
+          };
           broadcastRoom(room, {
             type: 'room:feed',
             id: crypto.randomUUID(),
-            text: 'ADMIN concedeu Bênção Global (+15m e Cura Total)!',
-            color: '#34d399',
+            text: `👑 OWNER marcou esta sala como ${labels[room.roomTier]}!`,
+            color: '#facc15',
           });
-        } else if (action === 'gather_all') {
-          const list = Array.from(room.players.values());
-          list.forEach((p, idx) => {
-            const ang = (Math.PI * 2 * idx) / Math.max(1, list.length);
-            const rad = list.length <= 1 ? 0 : 16;
-            p.alive = true;
-            p.respawnAt = 0;
-            p.x = Number((Math.cos(ang) * rad).toFixed(2));
-            p.z = Number((Math.sin(ang) * rad).toFixed(2));
-            sendJson(p.ws, {
-              type: 'net:admin_sync',
-              x: p.x,
-              z: p.z,
-              hp: p.hp,
-            });
-          });
-          broadcastRoom(room, {
-            type: 'room:feed',
-            id: crypto.randomUUID(),
-            text: 'ADMIN reuniu todos os jogadores no centro da arena!',
-            color: '#c084fc',
-          });
-        } else if (action === 'reset_room') {
-          room.worldSeed = crypto.randomInt(100000, 9999999);
-          room.pvpEnabled = true;
-          room.damageMult = 1;
-          room.speedArena = false;
-          room.lowGravity = false;
-          room.vampirePvp = false;
-          room.chatMutedAll = false;
-          room.mutedIds.clear();
-          room.loots = [];
-          for (let i = 0; i < 14; i++) room.loots.push(createLootEntry());
-          for (const p of room.players.values()) {
-            const ang = Math.random() * Math.PI * 2;
-            const dist = 14 + Math.random() * 24;
-            p.alive = true;
-            p.respawnAt = 0;
-            p.frozenUntil = 0;
-            p.meters = 1.0;
-            p.phase = 1;
-            p.hp = p.maxHp;
-            p.kills = 0;
-            p.eaten = 0;
-            p.godMode = false;
-            p.x = Number((Math.cos(ang) * dist).toFixed(2));
-            p.z = Number((Math.sin(ang) * dist).toFixed(2));
-          }
-          const playersSnapshot = Array.from(room.players.values()).map((pl) => serializePlayer(pl, room));
-          broadcastRoom(room, {
-            type: 'net:room_reset',
-            worldSeed: room.worldSeed,
-            loots: room.loots,
-            players: playersSnapshot,
-            settings: getRoomSettingsPayload(room),
-          });
-          broadcastRoom(room, {
-            type: 'room:feed',
-            id: crypto.randomUUID(),
-            text: 'ADMIN reiniciou a arena aberta!',
-            color: '#fb7185',
-          });
-        } else if (action === 'set_size') {
-          const target = typeof msg.targetId === 'string' ? room.players.get(msg.targetId) : actor;
+          return;
+        }
+
+        if (action === 'set_size') {
+          const target = typeof msg.targetId === 'string' && msg.targetId ? getValidTarget() : actor;
           if (!target) return;
           const m = clamp(Number(msg.meters), 0.5, 500000);
           target.meters = Number(m.toFixed(1));
@@ -1488,210 +1713,505 @@ async function startServer(): Promise<void> {
           broadcastRoom(room, {
             type: 'room:feed',
             id: crypto.randomUUID(),
-            text: `ADMIN definiu ${target.name} para ${target.meters.toFixed(1)}m na arena!`,
+            text: `👑 OWNER definiu ${target.name} para ${target.meters.toFixed(1)}m na arena!`,
             color: '#facc15',
           });
-        } else if (action === 'toggle_god') {
-          actor.godMode = Boolean(msg.enabled);
-          if (actor.godMode) actor.hp = actor.maxHp;
-          sendJson(actor.ws, {
-            type: 'net:admin_sync',
-            godMode: actor.godMode,
-            hp: actor.hp,
-          });
-        } else if (action === 'heal') {
-          const target = typeof msg.targetId === 'string' ? room.players.get(msg.targetId) : actor;
-          if (!target) return;
-          target.alive = true;
-          target.respawnAt = 0;
-          target.hp = target.maxHp;
-          sendJson(target.ws, {
-            type: 'net:admin_sync',
-            hp: target.hp,
-            resetCooldowns: true,
-          });
-          if (target.id !== actor.id) {
+          return;
+        }
+
+        // ─── Unified 140-Option Dispatcher (`panel_action`) ───
+        const resolvedId = action === 'panel_action' ? actionId : '';
+        if (action === 'panel_action') {
+          if (requestedRole === 'owner') {
+            if (!VALID_OWNER_MP_IDS.has(resolvedId)) return;
+          } else {
+            if (!VALID_ADMIN_MP_IDS.has(resolvedId)) return;
+          }
+        }
+
+        // Map legacy names to equivalent unified actions so older hooks still work safely
+        const effectiveAction =
+          resolvedId ||
+          (action === 'toggle_pvp'
+            ? 'adm_m_pvp_toggle'
+            : action === 'toggle_damage_mult'
+              ? authorizedOwner
+                ? 'own_m_dmg_25x'
+                : 'adm_m_dmg_150'
+              : action === 'loot_rain'
+                ? authorizedOwner
+                  ? 'own_m_loot_12'
+                  : 'adm_m_loot_6'
+                : action === 'global_boost'
+                  ? authorizedOwner
+                    ? 'own_m_bless_15'
+                    : 'adm_m_bless_10m'
+                  : action === 'gather_all'
+                    ? 'adm_m_gather_circle'
+                    : action === 'reset_room'
+                      ? 'own_m_reset_room'
+                      : action === 'toggle_god'
+                        ? 'own_m_god_toggle'
+                        : action === 'heal'
+                          ? typeof msg.targetId === 'string' && msg.targetId
+                            ? 'adm_m_target_heal'
+                            : 'adm_m_heal_self'
+                          : action === 'smite_player'
+                            ? 'own_m_target_smite'
+                            : action === 'kick_player'
+                              ? 'own_m_target_kick'
+                              : action === 'mp_heal_all'
+                                ? 'own_m_heal_all'
+                                : action === 'mp_smite_all'
+                                  ? 'own_m_smite_all'
+                                  : action === 'mp_freeze_all'
+                                    ? 'own_m_freeze_all'
+                                    : action === 'mp_speed_arena'
+                                      ? 'adm_m_speed_arena'
+                                      : action === 'mp_low_gravity'
+                                        ? 'adm_m_low_grav'
+                                        : action === 'mp_vampire_pvp'
+                                          ? 'adm_m_vampire_pvp'
+                                          : action === 'mp_giant_all'
+                                            ? 'own_m_giant_all'
+                                            : action === 'mp_shrink_all'
+                                              ? 'own_m_shrink_all'
+                                              : action === 'mp_scramble_positions'
+                                                ? 'adm_m_scramble_pos'
+                                                : action === 'mp_shield_all'
+                                                  ? 'own_m_shield_all'
+                                                  : action === 'mp_strip_shields'
+                                                    ? 'own_m_strip_shields'
+                                                    : action === 'mp_meteor_storm'
+                                                      ? 'own_m_meteor_storm'
+                                                      : action === 'mp_random_weapons'
+                                                        ? 'adm_m_rnd_all'
+                                                        : action === 'mp_clear_chat'
+                                                          ? 'adm_m_clear_chat'
+                                                          : action === 'mp_toggle_mute'
+                                                            ? typeof msg.targetId === 'string' && msg.targetId
+                                                              ? 'adm_m_target_mute'
+                                                              : 'adm_m_mute_all'
+                                                            : '');
+
+        if (!effectiveAction) return;
+
+        switch (effectiveAction) {
+          // ======================== ADMIN MP (70) ========================
+          case 'adm_m_vis_public':
+          case 'own_m_vis_public': {
+            room.visibility = 'public';
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `${actor.name} tornou a sala PÚBLICA.`, color: '#38bdf8' });
+            break;
+          }
+          case 'adm_m_vis_private':
+          case 'own_m_vis_private': {
+            room.visibility = 'private';
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `${actor.name} tornou a sala PRIVADA (código).`, color: '#38bdf8' });
+            break;
+          }
+          case 'adm_m_pvp_toggle':
+          case 'own_m_pvp_toggle': {
+            room.pvpEnabled = !room.pvpEnabled;
             broadcastRoom(room, {
               type: 'room:feed',
               id: crypto.randomUUID(),
-              text: `ADMIN curou ${target.name}!`,
-              color: '#34d399',
+              text: room.pvpEnabled ? `${actor.name} liberou o PvP na arena.` : `${actor.name} ativou Trégua (PvP pausado).`,
+              color: room.pvpEnabled ? '#f87171' : '#38bdf8',
             });
+            break;
           }
-        } else if (action === 'smite_player' && typeof msg.targetId === 'string') {
-          const target = room.players.get(msg.targetId);
-          if (!target || !target.alive) return;
-          target.hp = 0;
-          target.alive = false;
-          target.respawnAt = Date.now() + 3500;
-          broadcastRoom(room, {
-            type: 'net:skill',
-            playerId: actor.id,
-            slot: 's4',
-            x: target.x,
-            z: target.z,
-            tx: target.x,
-            tz: target.z,
-            colorHex: 0xef4444,
-          });
-          broadcastRoom(room, {
-            type: 'net:eliminated',
-            victimId: target.id,
-            victimName: target.name,
-            killerId: actor.id,
-            killerName: `Raio Admin (${actor.name})`,
-            killerMeters: Number(actor.meters.toFixed(1)),
-          });
-          broadcastRoom(room, {
-            type: 'room:feed',
-            id: crypto.randomUUID(),
-            text: `ADMIN fulminou ${target.name} com Raio Orbital!`,
-            color: '#ef4444',
-          });
-        } else if (action === 'kick_player' && typeof msg.targetId === 'string') {
-          const target = room.players.get(msg.targetId);
-          if (!target || target.id === actor.id) return;
-          const kickedName = target.name;
-          const kickedKey = normalizeNickKey(target.name);
-          if (kickedKey) {
-            room.kickedNicks.set(kickedKey, Date.now() + 12000);
-          }
-          sendJson(target.ws, {
-            type: 'room:kicked',
-            reason: `Você foi expulso da sala ${room.code} por ${actor.name}.`,
-          });
-          removeSocketFromRoom(target.ws);
-          try {
-            target.ws.close(4000, 'Kicked by Admin');
-          } catch {
-            // Ignore close error
-          }
-          broadcastRoom(room, {
-            type: 'room:feed',
-            id: crypto.randomUUID(),
-            text: `${kickedName} foi expulso da sala pelo Admin.`,
-            color: '#fb7185',
-          });
-        } else if (action === 'mp_heal_all') {
-          for (const p of room.players.values()) {
-            p.alive = true;
-            p.respawnAt = 0;
-            p.hp = p.maxHp;
-            sendJson(p.ws, { type: 'net:admin_sync', hp: p.hp, resetCooldowns: true });
-          }
-          broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: 'ADMIN curou e reviveu toda a sala!', color: '#34d399' });
-        } else if (action === 'mp_smite_all') {
-          for (const p of room.players.values()) {
-            if (p.id === actor.id || !p.alive) continue;
-            p.hp = 0;
-            p.alive = false;
-            p.respawnAt = Date.now() + 3500;
-            broadcastRoom(room, { type: 'net:skill', playerId: actor.id, slot: 's4', x: p.x, z: p.z, tx: p.x, tz: p.z, colorHex: 0xef4444 });
-            broadcastRoom(room, {
-              type: 'net:eliminated',
-              victimId: p.id,
-              victimName: p.name,
-              killerId: actor.id,
-              killerName: `Julgamento Admin (${actor.name})`,
-              killerMeters: Number(actor.meters.toFixed(1)),
-            });
-          }
-          broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: 'ADMIN lançou Chuva de Raios nos rivais!', color: '#ef4444' });
-        } else if (action === 'mp_freeze_all') {
-          const until = Date.now() + 6000;
-          for (const p of room.players.values()) {
-            if (p.id === actor.id) continue;
-            p.frozenUntil = until;
-            sendJson(p.ws, { type: 'net:admin_sync', frozenMs: 6000 });
-          }
-          broadcastRoom(room, { type: 'net:admin_announce', title: 'ARENA CONGELADA!', text: `${actor.name} congelou os rivais por 6s!`, byName: actor.name });
-          broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: 'ADMIN congelou todos os rivais por 6s!', color: '#67e8f9' });
-        } else if (action === 'mp_speed_arena') {
-          room.speedArena = !room.speedArena;
-          broadcastRoom(room, {
-            type: 'room:feed',
-            id: crypto.randomUUID(),
-            text: room.speedArena ? 'ADMIN ativou Arena Turbo 2x!' : 'Velocidade da arena restaurada!',
-            color: '#38bdf8',
-          });
-        } else if (action === 'mp_low_gravity') {
-          room.lowGravity = !room.lowGravity;
-          broadcastRoom(room, {
-            type: 'room:feed',
-            id: crypto.randomUUID(),
-            text: room.lowGravity ? 'ADMIN ativou Gravidade Lunar na arena!' : 'Gravidade da arena restaurada!',
-            color: '#a78bfa',
-          });
-        } else if (action === 'mp_vampire_pvp') {
-          room.vampirePvp = !room.vampirePvp;
-          broadcastRoom(room, {
-            type: 'room:feed',
-            id: crypto.randomUUID(),
-            text: room.vampirePvp ? 'ADMIN ativou Modo PvP Vampiro!' : 'Modo PvP Vampiro desativado!',
-            color: '#fb7185',
-          });
-        } else if (action === 'mp_giant_all') {
-          for (const p of room.players.values()) {
-            p.meters = Math.min(500, Number((p.meters + 30).toFixed(1)));
-            sendJson(p.ws, { type: 'net:admin_sync', meters: p.meters });
-          }
-          broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: 'ADMIN ativou Gigantismo (+30m para todos)!', color: '#a3e635' });
-        } else if (action === 'mp_shrink_all') {
-          for (const p of room.players.values()) {
-            if (p.id === actor.id) continue;
-            p.meters = 2.0;
-            sendJson(p.ws, { type: 'net:admin_sync', meters: 2.0 });
-          }
-          broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: 'ADMIN encolheu todos os rivais para 2.0m!', color: '#f472b6' });
-        } else if (action === 'mp_scramble_positions') {
-          for (const p of room.players.values()) {
-            p.x = Number(((Math.random() - 0.5) * 420).toFixed(2));
-            p.z = Number(((Math.random() - 0.5) * 420).toFixed(2));
-            sendJson(p.ws, { type: 'net:admin_sync', x: p.x, z: p.z });
-          }
-          broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: 'ADMIN embaralhou as posições da arena!', color: '#c084fc' });
-        } else if (action === 'mp_shield_all') {
-          for (const p of room.players.values()) {
-            p.shieldActive = true;
-            sendJson(p.ws, { type: 'net:admin_sync', shieldActive: true });
-          }
-          broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: 'ADMIN ativou Escudo de Plasma em toda a sala!', color: '#38bdf8' });
-        } else if (action === 'mp_strip_shields') {
-          for (const p of room.players.values()) {
-            if (p.id === actor.id) continue;
-            p.shieldActive = false;
-            sendJson(p.ws, { type: 'net:admin_sync', stripShield: true });
-          }
-          broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: 'ADMIN quebrou os escudos de todos os rivais!', color: '#fb923c' });
-        } else if (action === 'mp_meteor_storm') {
-          const strikes = Array.from({ length: 14 }, () => ({
-            x: Number(((Math.random() - 0.5) * 380).toFixed(1)),
-            z: Number(((Math.random() - 0.5) * 380).toFixed(1)),
-          }));
-          for (const p of room.players.values()) {
-            sendJson(p.ws, { type: 'net:admin_sync', meteorStorm: strikes });
-            if (p.id !== actor.id && p.alive && !p.godMode && !p.shieldActive) {
-              p.hp = Math.max(1, p.hp - 35);
-              sendJson(p.ws, { type: 'net:damaged', hp: p.hp, damage: 35, byName: 'Meteoro Admin' });
+          case 'adm_m_mute_all':
+          case 'own_m_mute_all': {
+            room.chatMutedAll = !room.chatMutedAll;
+            for (const p of room.players.values()) {
+              if (!p.isAdmin && !p.isOwner) {
+                sendJson(p.ws, { type: 'chat:muted', muted: room.chatMutedAll || room.mutedIds.has(p.id) });
+              }
             }
+            broadcastRoom(room, {
+              type: 'room:feed',
+              id: crypto.randomUUID(),
+              text: room.chatMutedAll ? `${actor.name} silenciou o chat da sala.` : `${actor.name} liberou o chat da sala.`,
+              color: '#94a3b8',
+            });
+            break;
           }
-          broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: 'ADMIN invocou Tempestade de Meteoros na arena!', color: '#f97316' });
-        } else if (action === 'mp_random_weapons') {
-          const regularCount = REGULAR_WEAPON_MAX_INDEX + 1;
-          for (const p of room.players.values()) {
-            const wi = crypto.randomInt(0, regularCount);
-            p.weaponIndex = wi;
-            sendJson(p.ws, { type: 'net:admin_sync', weaponIndex: wi });
+          case 'adm_m_clear_chat':
+          case 'own_m_clear_chat': {
+            room.chatHistory = [];
+            broadcastRoom(room, { type: 'chat:cleared' });
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `${actor.name} limpou o chat da sala.`, color: '#94a3b8' });
+            break;
           }
-          broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `ADMIN sorteou novas armas (1..${regularCount}) para toda a arena!`, color: '#fde047' });
-        } else if (action === 'mp_clear_chat') {
-          room.chatHistory = [];
-          broadcastRoom(room, { type: 'chat:cleared' });
-          broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: 'ADMIN limpou o chat da sala.', color: '#94a3b8' });
-        } else if (action === 'mp_toggle_mute') {
-          if (typeof msg.targetId === 'string' && msg.targetId.length > 0) {
-            const target = room.players.get(msg.targetId);
-            if (!target || target.isAdmin) return;
+          case 'adm_m_slow_chat': {
+            room.slowChat = !room.slowChat;
+            broadcastRoom(room, {
+              type: 'room:feed',
+              id: crypto.randomUUID(),
+              text: room.slowChat ? 'Admin ativou Chat Modo Lento (3s).' : 'Chat Modo Lento desativado.',
+              color: '#38bdf8',
+            });
+            break;
+          }
+          case 'adm_m_heal_self': {
+            actor.alive = true;
+            actor.respawnAt = 0;
+            actor.hp = Math.min(actor.maxHp, actor.hp + Math.max(50, Math.round(actor.maxHp * 0.5)));
+            sendJson(actor.ws, { type: 'net:admin_sync', hp: actor.hp });
+            break;
+          }
+          case 'adm_m_tp_center_self':
+          case 'own_m_tp_center': {
+            actor.x = 0;
+            actor.z = 0;
+            sendJson(actor.ws, { type: 'net:admin_sync', x: 0, z: 0 });
+            break;
+          }
+          case 'adm_m_tp_north_self': {
+            actor.x = 0;
+            actor.z = -180;
+            sendJson(actor.ws, { type: 'net:admin_sync', x: 0, z: -180 });
+            break;
+          }
+          case 'adm_m_tp_south_self': {
+            actor.x = 0;
+            actor.z = 180;
+            sendJson(actor.ws, { type: 'net:admin_sync', x: 0, z: 180 });
+            break;
+          }
+          case 'adm_m_tp_east_self': {
+            actor.x = 180;
+            actor.z = 0;
+            sendJson(actor.ws, { type: 'net:admin_sync', x: 180, z: 0 });
+            break;
+          }
+          case 'adm_m_tp_west_self': {
+            actor.x = -180;
+            actor.z = 0;
+            sendJson(actor.ws, { type: 'net:admin_sync', x: -180, z: 0 });
+            break;
+          }
+          case 'adm_m_loot_3':
+          case 'adm_m_loot_6': {
+            const qty = effectiveAction === 'adm_m_loot_6' ? 6 : 3;
+            let added = 0;
+            while (added < qty && room.loots.length < 36) {
+              room.loots.push(createLootEntry());
+              added++;
+            }
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `Admin dropou +${added} caixas de suprimentos.`, color: '#fbbf24' });
+            break;
+          }
+          case 'adm_m_loot_medkits':
+          case 'adm_m_loot_burgers':
+          case 'adm_m_loot_ammo': {
+            const item: ItemId =
+              effectiveAction === 'adm_m_loot_medkits'
+                ? 'medkit'
+                : effectiveAction === 'adm_m_loot_burgers'
+                  ? 'burger'
+                  : 'ammo_crate';
+            let added = 0;
+            while (added < 5 && room.loots.length < 38) {
+              room.loots.push(createTypedLootEntry(item));
+              added++;
+            }
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `Admin supriu +${added} caixas na arena!`, color: '#34d399' });
+            break;
+          }
+          case 'adm_m_loot_relics': {
+            let added = 0;
+            while (added < 2 && room.loots.length < 38) {
+              room.loots.push(createTypedLootEntry(added % 2 === 0 ? 'relic_fang' : 'relic_crown'));
+              added++;
+            }
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `Admin colocou +${added} relíquias na arena.`, color: '#c084fc' });
+            break;
+          }
+          case 'adm_m_clear_loots':
+          case 'own_m_clear_loots': {
+            room.loots = [];
+            for (let i = 0; i < 6; i++) room.loots.push(createLootEntry());
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `${actor.name} limpou o excesso de caixas no chão.`, color: '#94a3b8' });
+            break;
+          }
+          case 'adm_m_heal_all_50': {
+            for (const p of room.players.values()) {
+              if (!p.alive) continue;
+              p.hp = Math.min(p.maxHp, p.hp + 50);
+              sendJson(p.ws, { type: 'net:admin_sync', hp: p.hp });
+            }
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: 'Admin curou +50 HP dos jogadores vivos.', color: '#34d399' });
+            break;
+          }
+          case 'adm_m_revive_all': {
+            for (const p of room.players.values()) {
+              if (!p.alive) {
+                p.alive = true;
+                p.respawnAt = 0;
+                p.hp = p.maxHp;
+                sendJson(p.ws, { type: 'net:admin_sync', hp: p.hp, x: p.x, z: p.z });
+              }
+            }
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: 'Admin reviveu jogadores caídos na arena!', color: '#34d399' });
+            break;
+          }
+          case 'adm_m_bless_5m':
+          case 'adm_m_bless_10m': {
+            const gain = effectiveAction === 'adm_m_bless_10m' ? 10 : 5;
+            const cap = effectiveAction === 'adm_m_bless_10m' ? 150 : 120;
+            for (const p of room.players.values()) {
+              if (p.meters < cap) {
+                p.meters = Math.min(cap, Number((p.meters + gain).toFixed(1)));
+                sendJson(p.ws, { type: 'net:admin_sync', meters: p.meters });
+              }
+            }
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `Admin concedeu bônus justo de +${gain}m na arena.`, color: '#a3e635' });
+            break;
+          }
+          case 'adm_m_shield_self':
+          case 'own_m_shield_self': {
+            actor.shieldActive = true;
+            sendJson(actor.ws, { type: 'net:admin_sync', shieldActive: true });
+            break;
+          }
+          case 'adm_m_scramble_loots': {
+            room.loots = room.loots.map((l) => createTypedLootEntry(l.itemId));
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: 'Admin reposicionou as caixas de loot.', color: '#fbbf24' });
+            break;
+          }
+          case 'adm_m_respawn_fast': {
+            room.fastRespawn = !room.fastRespawn;
+            broadcastRoom(room, {
+              type: 'room:feed',
+              id: crypto.randomUUID(),
+              text: room.fastRespawn ? 'Admin ativou Respawn Ágil (1.8s)!' : 'Respawn voltou ao tempo padrão (3.5s).',
+              color: '#38bdf8',
+            });
+            break;
+          }
+          case 'adm_m_speed_arena':
+          case 'own_m_speed_arena': {
+            room.speedArena = !room.speedArena;
+            broadcastRoom(room, {
+              type: 'room:feed',
+              id: crypto.randomUUID(),
+              text: room.speedArena ? `${actor.name} ativou Arena Turbo 2x!` : 'Velocidade da arena restaurada!',
+              color: '#38bdf8',
+            });
+            break;
+          }
+          case 'adm_m_low_grav':
+          case 'own_m_low_grav': {
+            room.lowGravity = !room.lowGravity;
+            broadcastRoom(room, {
+              type: 'room:feed',
+              id: crypto.randomUUID(),
+              text: room.lowGravity ? `${actor.name} ativou Gravidade Lunar na arena!` : 'Gravidade da arena restaurada!',
+              color: '#a78bfa',
+            });
+            break;
+          }
+          case 'adm_m_vampire_pvp':
+          case 'own_m_vampire_pvp': {
+            room.vampirePvp = !room.vampirePvp;
+            broadcastRoom(room, {
+              type: 'room:feed',
+              id: crypto.randomUUID(),
+              text: room.vampirePvp ? `${actor.name} ativou Modo PvP Vampiro!` : 'Modo PvP Vampiro desativado!',
+              color: '#fb7185',
+            });
+            break;
+          }
+          case 'adm_m_dmg_075':
+          case 'adm_m_dmg_100':
+          case 'adm_m_dmg_125':
+          case 'adm_m_dmg_150': {
+            room.damageMult =
+              effectiveAction === 'adm_m_dmg_075'
+                ? 0.75
+                : effectiveAction === 'adm_m_dmg_125'
+                  ? 1.25
+                  : effectiveAction === 'adm_m_dmg_150'
+                    ? 1.5
+                    : 1;
+            broadcastRoom(room, {
+              type: 'room:feed',
+              id: crypto.randomUUID(),
+              text: `Admin definiu Dano PvP para ${room.damageMult}x.`,
+              color: '#facc15',
+            });
+            break;
+          }
+          case 'adm_m_freeze_2s': {
+            const until = Date.now() + 2000;
+            for (const p of room.players.values()) {
+              if (p.id === actor.id || p.isOwner) continue;
+              p.frozenUntil = until;
+              sendJson(p.ws, { type: 'net:admin_sync', frozenMs: 2000 });
+            }
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: 'Admin aplicou Pausa Tática de 2s na arena.', color: '#67e8f9' });
+            break;
+          }
+          case 'adm_m_gather_circle':
+          case 'own_m_gather_all': {
+            const list = Array.from(room.players.values());
+            list.forEach((p, idx) => {
+              const ang = (Math.PI * 2 * idx) / Math.max(1, list.length);
+              const rad = list.length <= 1 ? 0 : 16;
+              p.alive = true;
+              p.respawnAt = 0;
+              p.x = Number((Math.cos(ang) * rad).toFixed(2));
+              p.z = Number((Math.sin(ang) * rad).toFixed(2));
+              sendJson(p.ws, { type: 'net:admin_sync', x: p.x, z: p.z, hp: p.hp });
+            });
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `${actor.name} reuniu todos os jogadores no centro.`, color: '#c084fc' });
+            break;
+          }
+          case 'adm_m_spread_ring': {
+            const list = Array.from(room.players.values());
+            list.forEach((p, idx) => {
+              const ang = (Math.PI * 2 * idx) / Math.max(1, list.length);
+              const rad = 110;
+              p.x = Number((Math.cos(ang) * rad).toFixed(2));
+              p.z = Number((Math.sin(ang) * rad).toFixed(2));
+              sendJson(p.ws, { type: 'net:admin_sync', x: p.x, z: p.z });
+            });
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: 'Admin espalhou os jogadores em anel pela arena.', color: '#38bdf8' });
+            break;
+          }
+          case 'adm_m_scramble_pos':
+          case 'own_m_scramble': {
+            for (const p of room.players.values()) {
+              p.x = Number(((Math.random() - 0.5) * 400).toFixed(2));
+              p.z = Number(((Math.random() - 0.5) * 400).toFixed(2));
+              sendJson(p.ws, { type: 'net:admin_sync', x: p.x, z: p.z });
+            }
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `${actor.name} embaralhou as posições da arena!`, color: '#c084fc' });
+            break;
+          }
+          case 'adm_m_reset_rules': {
+            room.pvpEnabled = true;
+            room.damageMult = 1;
+            room.speedArena = false;
+            room.lowGravity = false;
+            room.vampirePvp = false;
+            room.slowChat = false;
+            room.fastRespawn = false;
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: 'Admin restaurou as regras padrão da sala.', color: '#38bdf8' });
+            break;
+          }
+          case 'adm_m_rnd_all':
+          case 'own_m_rnd_weapons': {
+            const regularCount = REGULAR_WEAPON_MAX_INDEX + 1;
+            for (const p of room.players.values()) {
+              const wi = crypto.randomInt(0, regularCount);
+              p.weaponIndex = wi;
+              sendJson(p.ws, { type: 'net:admin_sync', weaponIndex: wi });
+            }
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `${actor.name} sorteou armas comuns para toda a arena!`, color: '#fde047' });
+            break;
+          }
+          case 'adm_m_all_pistols':
+          case 'adm_m_all_smgs':
+          case 'adm_m_all_shotguns':
+          case 'adm_m_all_rifles':
+          case 'adm_m_all_lmgs':
+          case 'adm_m_all_snipers': {
+            const catMap: Record<string, string> = {
+              adm_m_all_pistols: 'pistols',
+              adm_m_all_smgs: 'smgs',
+              adm_m_all_shotguns: 'shotguns',
+              adm_m_all_rifles: 'assault_rifles',
+              adm_m_all_lmgs: 'lmgs',
+              adm_m_all_snipers: 'snipers',
+            };
+            const cat = catMap[effectiveAction];
+            for (const p of room.players.values()) {
+              const wi = pickRandomRegularWeaponByCategory(cat);
+              p.weaponIndex = wi;
+              sendJson(p.ws, { type: 'net:admin_sync', weaponIndex: wi });
+            }
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `Admin iniciou modo de armas (${cat.replace('_', ' ')})!`, color: '#fde047' });
+            break;
+          }
+          case 'adm_m_self_pistol': {
+            const wi = pickWeaponIndexById('pistola_50', 2);
+            actor.weaponIndex = wi;
+            sendJson(actor.ws, { type: 'net:admin_sync', weaponIndex: wi });
+            break;
+          }
+          case 'adm_m_self_smg': {
+            const wi = pickWeaponIndexById('smg_mk2', 17);
+            actor.weaponIndex = wi;
+            sendJson(actor.ws, { type: 'net:admin_sync', weaponIndex: wi });
+            break;
+          }
+          case 'adm_m_self_shotgun': {
+            const wi = pickWeaponIndexById('escopeta_combate', 30);
+            actor.weaponIndex = wi;
+            sendJson(actor.ws, { type: 'net:admin_sync', weaponIndex: wi });
+            break;
+          }
+          case 'adm_m_self_rifle': {
+            const wi = pickWeaponIndexById('carabina_mk2', 33);
+            actor.weaponIndex = wi;
+            sendJson(actor.ws, { type: 'net:admin_sync', weaponIndex: wi });
+            break;
+          }
+          case 'adm_m_self_sniper': {
+            const wi = pickWeaponIndexById('rifle_precisao', 46);
+            actor.weaponIndex = wi;
+            sendJson(actor.ws, { type: 'net:admin_sync', weaponIndex: wi });
+            break;
+          }
+          case 'adm_m_fx_confetti': {
+            broadcastRoom(room, { type: 'net:admin_sync', fxConfetti: true, x: actor.x, z: actor.z });
+            break;
+          }
+          case 'adm_m_fx_pulse': {
+            broadcastRoom(room, { type: 'net:admin_sync', fxPulse: true, x: actor.x, z: actor.z });
+            break;
+          }
+          case 'adm_m_sky_night':
+          case 'adm_m_sky_sunset':
+          case 'adm_m_sky_arctic':
+          case 'adm_m_sky_neon':
+          case 'adm_m_sky_emerald':
+          case 'adm_m_sky_blood':
+          case 'adm_m_cam_chase':
+          case 'adm_m_cam_tactical':
+          case 'adm_m_fog_dense':
+          case 'adm_m_fog_clear': {
+            // Handled locally on the admin's own 3D client without disrupting others
+            break;
+          }
+          case 'adm_m_target_heal': {
+            const target = getValidTarget();
+            if (!target) return;
+            target.alive = true;
+            target.respawnAt = 0;
+            target.hp = target.maxHp;
+            sendJson(target.ws, { type: 'net:admin_sync', hp: target.hp, resetCooldowns: true });
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `Admin curou ${target.name}.`, color: '#34d399' });
+            break;
+          }
+          case 'adm_m_target_revive': {
+            const target = getValidTarget();
+            if (!target) return;
+            target.alive = true;
+            target.respawnAt = 0;
+            target.hp = target.maxHp;
+            sendJson(target.ws, { type: 'net:admin_sync', hp: target.hp, x: target.x, z: target.z });
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `Admin reviveu ${target.name}.`, color: '#34d399' });
+            break;
+          }
+          case 'adm_m_target_mute':
+          case 'own_m_target_mute': {
+            const target = getValidTarget();
+            if (!target) return;
+            if ((target.isAdmin || target.isOwner) && !authorizedOwner) return;
             const willMute = !room.mutedIds.has(target.id);
             if (willMute) room.mutedIds.add(target.id);
             else room.mutedIds.delete(target.id);
@@ -1702,19 +2222,502 @@ async function startServer(): Promise<void> {
               text: willMute ? `${target.name} foi silenciado no chat.` : `${target.name} voltou a falar no chat.`,
               color: '#94a3b8',
             });
-          } else {
-            room.chatMutedAll = !room.chatMutedAll;
+            break;
+          }
+          case 'adm_m_target_bring':
+          case 'own_m_target_bring': {
+            const target = getValidTarget();
+            if (!target) return;
+            target.x = clamp(actor.x + 8, -HALF_WORLD, HALF_WORLD);
+            target.z = clamp(actor.z + 8, -HALF_WORLD, HALF_WORLD);
+            sendJson(target.ws, { type: 'net:admin_sync', x: target.x, z: target.z });
+            break;
+          }
+          case 'adm_m_target_goto': {
+            const target = getValidTarget();
+            if (!target) return;
+            actor.x = clamp(target.x + 8, -HALF_WORLD, HALF_WORLD);
+            actor.z = clamp(target.z + 8, -HALF_WORLD, HALF_WORLD);
+            sendJson(actor.ws, { type: 'net:admin_sync', x: actor.x, z: actor.z });
+            break;
+          }
+          case 'adm_m_target_boost5': {
+            const target = getValidTarget();
+            if (!target) return;
+            target.meters = Math.min(150, Number((target.meters + 5).toFixed(1)));
+            sendJson(target.ws, { type: 'net:admin_sync', meters: target.meters });
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `Admin deu +5m de ajuda para ${target.name}.`, color: '#a3e635' });
+            break;
+          }
+          case 'adm_m_target_rnd_gun': {
+            const target = getValidTarget();
+            if (!target) return;
+            const wi = crypto.randomInt(0, REGULAR_WEAPON_MAX_INDEX + 1);
+            target.weaponIndex = wi;
+            sendJson(target.ws, { type: 'net:admin_sync', weaponIndex: wi });
+            break;
+          }
+          case 'adm_m_target_shield': {
+            const target = getValidTarget();
+            if (!target) return;
+            target.shieldActive = true;
+            sendJson(target.ws, { type: 'net:admin_sync', shieldActive: true });
+            break;
+          }
+
+          // ======================== OWNER MP (70) ========================
+          case 'own_m_tier_especial':
+          case 'own_m_tier_vip':
+          case 'own_m_tier_evento':
+          case 'own_m_tier_normal': {
+            const tierMap: Record<string, RoomTier> = {
+              own_m_tier_especial: 'especial',
+              own_m_tier_vip: 'vip',
+              own_m_tier_evento: 'evento',
+              own_m_tier_normal: 'normal',
+            };
+            room.roomTier = tierMap[effectiveAction];
+            const labels: Record<RoomTier, string> = {
+              normal: 'NORMAL',
+              especial: 'SALA ESPECIAL',
+              vip: 'SALA VIP OWNER',
+              evento: 'SALA EVENTO',
+            };
+            broadcastRoom(room, {
+              type: 'room:feed',
+              id: crypto.randomUUID(),
+              text: `👑 OWNER definiu a sala como ${labels[room.roomTier]}!`,
+              color: '#facc15',
+            });
+            break;
+          }
+          case 'own_m_lock_room': {
+            room.roomLocked = !room.roomLocked;
+            broadcastRoom(room, {
+              type: 'room:feed',
+              id: crypto.randomUUID(),
+              text: room.roomLocked ? '🔒 OWNER trancou entradas na sala.' : '🔓 OWNER destrancou entradas na sala.',
+              color: '#fbbf24',
+            });
+            break;
+          }
+          case 'own_m_reset_room': {
+            room.worldSeed = crypto.randomInt(100000, 9999999);
+            room.pvpEnabled = true;
+            room.damageMult = 1;
+            room.speedArena = false;
+            room.lowGravity = false;
+            room.vampirePvp = false;
+            room.chatMutedAll = false;
+            room.slowChat = false;
+            room.fastRespawn = false;
+            room.mutedIds.clear();
+            room.loots = [];
+            for (let i = 0; i < 14; i++) room.loots.push(createLootEntry());
             for (const p of room.players.values()) {
-              if (!p.isAdmin) {
-                sendJson(p.ws, { type: 'chat:muted', muted: room.chatMutedAll || room.mutedIds.has(p.id) });
+              const ang = Math.random() * Math.PI * 2;
+              const dist = 14 + Math.random() * 24;
+              p.alive = true;
+              p.respawnAt = 0;
+              p.frozenUntil = 0;
+              p.meters = 1.0;
+              p.phase = 1;
+              p.maxHp = 100;
+              p.hp = 100;
+              p.kills = 0;
+              p.eaten = 0;
+              p.godMode = false;
+              p.x = Number((Math.cos(ang) * dist).toFixed(2));
+              p.z = Number((Math.sin(ang) * dist).toFixed(2));
+            }
+            const playersSnapshot = Array.from(room.players.values()).map((pl) => serializePlayer(pl, room));
+            broadcastRoom(room, {
+              type: 'net:room_reset',
+              worldSeed: room.worldSeed,
+              loots: room.loots,
+              players: playersSnapshot,
+              settings: getRoomSettingsPayload(room),
+            });
+            broadcastRoom(room, {
+              type: 'room:feed',
+              id: crypto.randomUUID(),
+              text: '👑 OWNER reiniciou a arena aberta!',
+              color: '#fb7185',
+            });
+            break;
+          }
+          case 'own_m_god_toggle': {
+            actor.godMode = typeof msg.enabled === 'boolean' ? msg.enabled : !actor.godMode;
+            if (actor.godMode) actor.hp = actor.maxHp;
+            sendJson(actor.ws, { type: 'net:admin_sync', godMode: actor.godMode, hp: actor.hp });
+            break;
+          }
+          case 'own_m_minigun_admin': {
+            actor.weaponIndex = ADMIN_WEAPON_INDEX;
+            sendJson(actor.ws, { type: 'net:admin_sync', weaponIndex: ADMIN_WEAPON_INDEX });
+            break;
+          }
+          case 'own_m_size_100':
+          case 'own_m_size_500':
+          case 'own_m_size_5000':
+          case 'own_m_size_50k':
+          case 'own_m_size_500k': {
+            const sizeMap: Record<string, number> = {
+              own_m_size_100: 100,
+              own_m_size_500: 500,
+              own_m_size_5000: 5000,
+              own_m_size_50k: 50000,
+              own_m_size_500k: 500000,
+            };
+            actor.meters = sizeMap[effectiveAction];
+            actor.alive = true;
+            actor.respawnAt = 0;
+            actor.hp = actor.maxHp;
+            sendJson(actor.ws, { type: 'net:admin_sync', meters: actor.meters, hp: actor.hp });
+            break;
+          }
+          case 'own_m_hp_titan': {
+            actor.maxHp = 100000;
+            actor.hp = 100000;
+            actor.alive = true;
+            sendJson(actor.ws, { type: 'net:admin_sync', maxHp: 100000, hp: 100000 });
+            break;
+          }
+          case 'own_m_heal_self': {
+            actor.alive = true;
+            actor.respawnAt = 0;
+            actor.hp = actor.maxHp;
+            sendJson(actor.ws, { type: 'net:admin_sync', hp: actor.hp, resetCooldowns: true });
+            break;
+          }
+          case 'own_m_invis_self': {
+            sendJson(actor.ws, { type: 'net:admin_sync', invisMs: 15000 });
+            break;
+          }
+          case 'own_m_dmg_1x':
+          case 'own_m_dmg_25x':
+          case 'own_m_dmg_5x':
+          case 'own_m_dmg_10x': {
+            const multMap: Record<string, number> = {
+              own_m_dmg_1x: 1,
+              own_m_dmg_25x: 2.5,
+              own_m_dmg_5x: 5,
+              own_m_dmg_10x: 10,
+            };
+            room.damageMult = multMap[effectiveAction];
+            broadcastRoom(room, {
+              type: 'net:admin_announce',
+              title: `DANO ${room.damageMult}x OWNER`,
+              text: `Multiplicador de dano PvP definido para ${room.damageMult}x!`,
+              byName: actor.name,
+            });
+            broadcastRoom(room, {
+              type: 'room:feed',
+              id: crypto.randomUUID(),
+              text: `👑 OWNER definiu Dano PvP para ${room.damageMult}x!`,
+              color: '#facc15',
+            });
+            break;
+          }
+          case 'own_m_shield_all': {
+            for (const p of room.players.values()) {
+              p.shieldActive = true;
+              sendJson(p.ws, { type: 'net:admin_sync', shieldActive: true });
+            }
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: '👑 OWNER ativou Escudo de Plasma em toda a sala!', color: '#38bdf8' });
+            break;
+          }
+          case 'own_m_strip_shields': {
+            for (const p of room.players.values()) {
+              if (p.id === actor.id) continue;
+              p.shieldActive = false;
+              sendJson(p.ws, { type: 'net:admin_sync', stripShield: true });
+            }
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: '👑 OWNER quebrou os escudos de todos os rivais!', color: '#fb923c' });
+            break;
+          }
+          case 'own_m_freeze_all': {
+            const until = Date.now() + 8000;
+            for (const p of room.players.values()) {
+              if (p.id === actor.id) continue;
+              p.frozenUntil = until;
+              sendJson(p.ws, { type: 'net:admin_sync', frozenMs: 8000 });
+            }
+            broadcastRoom(room, { type: 'net:admin_announce', title: 'ARENA CONGELADA!', text: `${actor.name} congelou os rivais por 8s!`, byName: actor.name });
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: '👑 OWNER congelou todos os rivais por 8s!', color: '#67e8f9' });
+            break;
+          }
+          case 'own_m_unfreeze_all': {
+            for (const p of room.players.values()) {
+              p.frozenUntil = 0;
+              sendJson(p.ws, { type: 'net:admin_sync', frozenMs: 0 });
+            }
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: '👑 OWNER descongelou toda a arena.', color: '#38bdf8' });
+            break;
+          }
+          case 'own_m_smite_all': {
+            for (const p of room.players.values()) {
+              if (p.id === actor.id || !p.alive) continue;
+              p.hp = 0;
+              p.alive = false;
+              p.respawnAt = Date.now() + (room.fastRespawn ? 1800 : 3500);
+              broadcastRoom(room, { type: 'net:skill', playerId: actor.id, slot: 's4', x: p.x, z: p.z, tx: p.x, tz: p.z, colorHex: 0xef4444 });
+              broadcastRoom(room, {
+                type: 'net:eliminated',
+                victimId: p.id,
+                victimName: p.name,
+                killerId: actor.id,
+                killerName: `Raio Owner (${actor.name})`,
+                killerMeters: Number(actor.meters.toFixed(1)),
+              });
+            }
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: '👑 OWNER lançou Chuva de Raios nos rivais!', color: '#ef4444' });
+            break;
+          }
+          case 'own_m_meteor_storm': {
+            const strikes = Array.from({ length: 18 }, () => ({
+              x: Number(((Math.random() - 0.5) * 380).toFixed(1)),
+              z: Number(((Math.random() - 0.5) * 380).toFixed(1)),
+            }));
+            for (const p of room.players.values()) {
+              sendJson(p.ws, { type: 'net:admin_sync', meteorStorm: strikes });
+              if (p.id !== actor.id && p.alive && !p.godMode && !p.shieldActive) {
+                p.hp = Math.max(1, p.hp - 45);
+                sendJson(p.ws, { type: 'net:damaged', hp: p.hp, damage: 45, byName: 'Meteoro Owner' });
               }
+            }
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: '👑 OWNER invocou Tempestade de Meteoros!', color: '#f97316' });
+            break;
+          }
+          case 'own_m_nuke_room': {
+            const strikes = Array.from({ length: 24 }, () => ({
+              x: Number(((Math.random() - 0.5) * 420).toFixed(1)),
+              z: Number(((Math.random() - 0.5) * 420).toFixed(1)),
+            }));
+            for (const p of room.players.values()) {
+              sendJson(p.ws, { type: 'net:admin_sync', meteorStorm: strikes });
+              if (p.id !== actor.id && p.alive && !p.godMode) {
+                p.hp = Math.max(1, Math.round(p.hp * 0.25));
+                sendJson(p.ws, { type: 'net:damaged', hp: p.hp, damage: 80, byName: 'Nuke Owner' });
+              }
+            }
+            broadcastRoom(room, { type: 'net:admin_announce', title: 'NUKE SUPREMO!', text: `${actor.name} detonou Nuke na arena!`, byName: actor.name });
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: '☢️ OWNER detonou Nuke Supremo na arena!', color: '#f43f5e' });
+            break;
+          }
+          case 'own_m_bless_15': {
+            for (const p of room.players.values()) {
+              p.alive = true;
+              p.respawnAt = 0;
+              p.hp = p.maxHp;
+              p.meters = Math.min(500000, Number((p.meters + 15).toFixed(1)));
+              sendJson(p.ws, { type: 'net:admin_sync', meters: p.meters, hp: p.hp, resetCooldowns: true });
+            }
+            broadcastRoom(room, { type: 'net:admin_announce', title: 'BÊNÇÃO OWNER!', text: `${actor.name} curou todos e deu +15m!`, byName: actor.name });
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: '👑 OWNER concedeu Bênção (+15m e Cura Total)!', color: '#34d399' });
+            break;
+          }
+          case 'own_m_giant_all':
+          case 'own_m_colossus_all': {
+            const add = effectiveAction === 'own_m_colossus_all' ? 250 : 50;
+            for (const p of room.players.values()) {
+              p.meters = Math.min(500000, Number((p.meters + add).toFixed(1)));
+              sendJson(p.ws, { type: 'net:admin_sync', meters: p.meters });
+            }
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `👑 OWNER deu +${add}m para todos os jogadores!`, color: '#a3e635' });
+            break;
+          }
+          case 'own_m_shrink_all': {
+            for (const p of room.players.values()) {
+              if (p.id === actor.id || p.isOwner) continue;
+              p.meters = 1.0;
+              sendJson(p.ws, { type: 'net:admin_sync', meters: 1.0 });
+            }
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: '👑 OWNER encolheu todos os rivais para 1.0m!', color: '#f472b6' });
+            break;
+          }
+          case 'own_m_heal_all': {
+            for (const p of room.players.values()) {
+              p.alive = true;
+              p.respawnAt = 0;
+              p.hp = p.maxHp;
+              sendJson(p.ws, { type: 'net:admin_sync', hp: p.hp, resetCooldowns: true });
+            }
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: '👑 OWNER curou e reviveu toda a sala!', color: '#34d399' });
+            break;
+          }
+          case 'own_m_loot_12':
+          case 'own_m_loot_24': {
+            const targetQty = effectiveAction === 'own_m_loot_24' ? 24 : 12;
+            let spawned = 0;
+            while (spawned < targetQty && room.loots.length < 48) {
+              room.loots.push(createLootEntry());
+              spawned++;
+            }
+            broadcastRoom(room, { type: 'net:admin_announce', title: 'CHUVA DE LOOT OWNER!', text: `${actor.name} lançou +${spawned} caixas na arena!`, byName: actor.name });
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `👑 OWNER lançou +${spawned} caixas de loot!`, color: '#fbbf24' });
+            break;
+          }
+          case 'own_m_relic_rain': {
+            let spawned = 0;
+            while (spawned < 12 && room.loots.length < 48) {
+              room.loots.push(createTypedLootEntry(spawned % 2 === 0 ? 'relic_fang' : 'relic_crown'));
+              spawned++;
+            }
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `👑 OWNER invocou +${spawned} relíquias raras!`, color: '#c084fc' });
+            break;
+          }
+          case 'own_m_all_atomizer':
+          case 'own_m_all_rpg':
+          case 'own_m_all_homing':
+          case 'own_m_all_railgun':
+          case 'own_m_all_minigun':
+          case 'own_m_all_fireworks':
+          case 'own_m_all_emp':
+          case 'own_m_all_snipers':
+          case 'own_m_all_pistols': {
+            const idMap: Record<string, string> = {
+              own_m_all_atomizer: 'up_n_atomizer',
+              own_m_all_rpg: 'lanca_foguetes',
+              own_m_all_homing: 'lanca_misseis_teleguiado',
+              own_m_all_railgun: 'canhao_eletrico',
+              own_m_all_minigun: 'minigun',
+              own_m_all_fireworks: 'lanca_fogos_artificio',
+              own_m_all_emp: 'lanca_pem_compacto',
+              own_m_all_snipers: 'rifle_precisao_pesado_mk2',
+              own_m_all_pistols: 'pistola_50',
+            };
+            const wi = pickWeaponIndexById(idMap[effectiveAction], 0);
+            for (const p of room.players.values()) {
+              p.weaponIndex = wi;
+              sendJson(p.ws, { type: 'net:admin_sync', weaponIndex: wi });
+            }
+            const wName = WEAPONS[wi]?.name ?? 'Arma Especial';
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `👑 OWNER equipou ${wName} em toda a sala!`, color: '#fde047' });
+            break;
+          }
+          case 'own_m_target_kick':
+          case 'own_m_target_ban_room': {
+            const target = getValidTarget();
+            if (!target || target.id === actor.id) return;
+            const banSeconds = effectiveAction === 'own_m_target_ban_room' ? 600 : 30;
+            const kickedName = target.name;
+            const kickedKey = normalizeNickKey(target.name);
+            if (kickedKey) {
+              room.kickedNicks.set(kickedKey, Date.now() + banSeconds * 1000);
+            }
+            sendJson(target.ws, {
+              type: 'room:kicked',
+              reason:
+                effectiveAction === 'own_m_target_ban_room'
+                  ? `Você foi banido da sala ${room.code} por 10 minutos pelo Owner ${actor.name}.`
+                  : `Você foi expulso da sala ${room.code} pelo Owner ${actor.name}.`,
+            });
+            removeSocketFromRoom(target.ws);
+            try {
+              target.ws.close(4000, 'Removed by Owner');
+            } catch {
+              // Ignore close error
             }
             broadcastRoom(room, {
               type: 'room:feed',
               id: crypto.randomUUID(),
-              text: room.chatMutedAll ? 'ADMIN silenciou o chat da sala!' : 'ADMIN reativou o chat da sala!',
-              color: '#94a3b8',
+              text:
+                effectiveAction === 'own_m_target_ban_room'
+                  ? `🔨 ${kickedName} foi banido da sala por 10min pelo Owner.`
+                  : `👢 ${kickedName} foi expulso da sala pelo Owner.`,
+              color: '#fb7185',
             });
+            break;
+          }
+          case 'own_m_target_smite': {
+            const target = getValidTarget();
+            if (!target || !target.alive) return;
+            target.hp = 0;
+            target.alive = false;
+            target.respawnAt = Date.now() + (room.fastRespawn ? 1800 : 3500);
+            broadcastRoom(room, {
+              type: 'net:skill',
+              playerId: actor.id,
+              slot: 's4',
+              x: target.x,
+              z: target.z,
+              tx: target.x,
+              tz: target.z,
+              colorHex: 0xef4444,
+            });
+            broadcastRoom(room, {
+              type: 'net:eliminated',
+              victimId: target.id,
+              victimName: target.name,
+              killerId: actor.id,
+              killerName: `Raio Owner (${actor.name})`,
+              killerMeters: Number(actor.meters.toFixed(1)),
+            });
+            broadcastRoom(room, {
+              type: 'room:feed',
+              id: crypto.randomUUID(),
+              text: `⚡ OWNER fulminou ${target.name} com Raio Orbital!`,
+              color: '#ef4444',
+            });
+            break;
+          }
+          case 'own_m_target_shrink': {
+            const target = getValidTarget();
+            if (!target) return;
+            target.meters = 1.0;
+            sendJson(target.ws, { type: 'net:admin_sync', meters: 1.0 });
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `👑 OWNER encolheu ${target.name} para 1.0m!`, color: '#f472b6' });
+            break;
+          }
+          case 'own_m_target_giant':
+          case 'own_m_target_mega': {
+            const target = getValidTarget();
+            if (!target) return;
+            const gain = effectiveAction === 'own_m_target_mega' ? 500 : 50;
+            target.meters = Math.min(500000, Number((target.meters + gain).toFixed(1)));
+            sendJson(target.ws, { type: 'net:admin_sync', meters: target.meters });
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `👑 OWNER deu +${gain}m para ${target.name}!`, color: '#a3e635' });
+            break;
+          }
+          case 'own_m_target_heal': {
+            const target = getValidTarget();
+            if (!target) return;
+            target.alive = true;
+            target.respawnAt = 0;
+            target.hp = target.maxHp;
+            sendJson(target.ws, { type: 'net:admin_sync', hp: target.hp, resetCooldowns: true });
+            break;
+          }
+          case 'own_m_target_god': {
+            const target = getValidTarget();
+            if (!target) return;
+            target.godMode = !target.godMode;
+            if (target.godMode) target.hp = target.maxHp;
+            sendJson(target.ws, { type: 'net:admin_sync', godMode: target.godMode, hp: target.hp });
+            broadcastRoom(room, {
+              type: 'room:feed',
+              id: crypto.randomUUID(),
+              text: target.godMode ? `👑 OWNER deu Modo Deus para ${target.name}!` : `👑 OWNER removeu Modo Deus de ${target.name}.`,
+              color: '#facc15',
+            });
+            break;
+          }
+          case 'own_m_target_minigun': {
+            const target = getValidTarget();
+            if (!target) return;
+            target.weaponIndex = ADMIN_WEAPON_INDEX;
+            sendJson(target.ws, { type: 'net:admin_sync', weaponIndex: ADMIN_WEAPON_INDEX });
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `👑 OWNER emprestou a Minigun Suprema para ${target.name}!`, color: '#f43f5e' });
+            break;
+          }
+          case 'own_m_target_freeze': {
+            const target = getValidTarget();
+            if (!target) return;
+            target.frozenUntil = Date.now() + 10000;
+            sendJson(target.ws, { type: 'net:admin_sync', frozenMs: 10000 });
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `❄️ OWNER congelou ${target.name} por 10s!`, color: '#67e8f9' });
+            break;
           }
         }
       }

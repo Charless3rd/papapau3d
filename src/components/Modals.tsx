@@ -2,55 +2,35 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowRight,
   Backpack,
-  Bomb,
   Check,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Crosshair,
   Crown,
-  Droplets,
-  EyeOff,
-  Feather,
-  Flame,
-  Gauge,
-  Gift,
   Globe,
-  HeartPulse,
   Lock,
-  Magnet,
   Megaphone,
-  MessageSquareOff,
   Palette,
   Plus,
   Radio,
   RefreshCw,
-  RotateCcw,
   Search,
   Send,
   Shield,
-  ShieldCheck,
-  ShieldOff,
-  Shuffle,
-  Skull,
-  Snowflake,
   Sparkles,
-  Swords,
-  Target,
-  Timer,
-  Trash2,
-  TrendingUp,
   Trophy,
   UserPlus,
   Users,
-  UserX,
-  Volume2,
-  VolumeX,
   X,
-  Zap,
 } from 'lucide-react';
 import {
-  AdminMpAction,
+  ADMIN_MP_OPTIONS,
+  ADMIN_SOLO_OPTIONS,
+  AnnouncementAudience,
+  OWNER_MP_OPTIONS,
+  OWNER_SOLO_OPTIONS,
+  PanelOptionDef,
+} from '../game/panelActions';
+import {
   GamePhase,
   HudSnapshot,
   ITEM_CATALOG,
@@ -196,6 +176,210 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   );
 };
 
+function isOptionActive(opt: PanelOptionDef, hud: HudSnapshot): boolean {
+  if (opt.id === 'adm_m_vis_public' || opt.id === 'own_m_vis_public') {
+    return hud.multiplayer.mode === 'multiplayer' && hud.multiplayer.visibility === 'public';
+  }
+  if (opt.id === 'adm_m_vis_private' || opt.id === 'own_m_vis_private') {
+    return hud.multiplayer.mode === 'multiplayer' && hud.multiplayer.visibility === 'private';
+  }
+  if (opt.id === 'own_m_tier_especial') return hud.multiplayer.roomTier === 'especial';
+  if (opt.id === 'own_m_tier_vip') return hud.multiplayer.roomTier === 'vip';
+  if (opt.id === 'own_m_tier_evento') return hud.multiplayer.roomTier === 'evento';
+  if (opt.id === 'own_m_tier_normal') return hud.multiplayer.roomTier === 'normal';
+
+  const key = opt.toggleKey;
+  if (!key) return false;
+  switch (key) {
+    case 'pvpDisabled':
+      return !hud.multiplayer.pvpEnabled;
+    case 'roomLocked':
+      return hud.multiplayer.roomLocked;
+    case 'slowChat':
+      return hud.multiplayer.slowChat;
+    case 'fastRespawn':
+      return hud.multiplayer.fastRespawn;
+    case 'speedArena':
+      return hud.multiplayer.speedArena;
+    case 'lowGravity':
+      return hud.multiplayer.mode === 'multiplayer'
+        ? hud.multiplayer.lowGravity
+        : hud.lowGravity;
+    case 'vampirePvp':
+      return hud.multiplayer.vampirePvp;
+    case 'chatMutedAll':
+      return hud.multiplayer.chatMutedAll;
+    case 'godMode':
+      return hud.godMode;
+    case 'oneHitKill':
+      return hud.oneHitKill;
+    case 'superDamage':
+      return hud.superDamage;
+    case 'megaMagnet':
+      return hud.megaMagnet;
+    case 'infiniteFury':
+      return hud.infiniteFury;
+    case 'infiniteShield':
+      return hud.infiniteShield;
+    case 'skillsAllUnlocked':
+      return hud.skillsAllUnlocked;
+    case 'autoAim':
+      return hud.autoAim;
+    case 'vampireMode':
+      return hud.vampireMode;
+    case 'giantBite':
+      return hud.giantBite;
+    case 'unlimitedDash':
+      return hud.unlimitedDash;
+    case 'weaponsPhase1':
+      return hud.weaponsPhase1;
+    case 'speedBoost':
+      return hud.speedBoost;
+    default:
+      return Boolean(hud.panelToggles[key]);
+  }
+}
+
+interface OptionCatalogGridProps {
+  options: PanelOptionDef[];
+  hud: HudSnapshot;
+  accent: 'rose' | 'amber' | 'emerald';
+  hasTargetSelected?: boolean;
+  disabledAll?: boolean;
+  onTrigger: (opt: PanelOptionDef) => void;
+}
+
+const OptionCatalogGrid: React.FC<OptionCatalogGridProps> = ({
+  options,
+  hud,
+  accent,
+  hasTargetSelected = true,
+  disabledAll = false,
+  onTrigger,
+}) => {
+  const [search, setSearch] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<string>('Todas');
+
+  const categories = useMemo(() => {
+    const unique: string[] = [];
+    for (const o of options) {
+      if (!unique.includes(o.category)) unique.push(o.category);
+    }
+    return ['Todas', ...unique];
+  }, [options]);
+
+  const indexedOptions = useMemo(
+    () => options.map((opt, idx) => ({ opt, num: idx + 1 })),
+    [options],
+  );
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return indexedOptions.filter(({ opt, num }) => {
+      if (selectedCategory !== 'Todas' && opt.category !== selectedCategory) return false;
+      if (!q) return true;
+      return (
+        opt.label.toLowerCase().includes(q) ||
+        opt.desc.toLowerCase().includes(q) ||
+        opt.category.toLowerCase().includes(q) ||
+        String(num) === q
+      );
+    });
+  }, [indexedOptions, selectedCategory, search]);
+
+  const activePillClass =
+    accent === 'amber'
+      ? 'bg-amber-400 text-zinc-950 font-bold border-amber-300'
+      : accent === 'emerald'
+        ? 'bg-emerald-500 text-zinc-950 font-bold border-emerald-400'
+        : 'bg-rose-500 text-white font-bold border-rose-400';
+
+  const activeCardClass =
+    accent === 'amber'
+      ? 'bg-amber-500/20 border-amber-400 text-amber-100'
+      : 'bg-emerald-500/20 border-emerald-400 text-emerald-100';
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+        <div className="relative flex-1">
+          <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={`Buscar entre ${options.length} opções (nome, número ou categoria)...`}
+            className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white outline-none"
+          />
+        </div>
+        <span className="text-[11px] font-num text-zinc-400 shrink-0 text-right">
+          {filtered.length}/{options.length} opções
+        </span>
+      </div>
+
+      <div className="flex flex-wrap gap-1">
+        {categories.map((cat) => (
+          <button
+            key={cat}
+            type="button"
+            onClick={() => setSelectedCategory(cat)}
+            className={`px-2 py-1 rounded-lg border text-[11px] font-game transition cursor-pointer ${
+              selectedCategory === cat
+                ? activePillClass
+                : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-600'
+            }`}
+          >
+            {cat}
+          </button>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+        {filtered.map(({ opt, num }) => {
+          const active = isOptionActive(opt, hud);
+          const needsTarget = Boolean(opt.requiresTarget) && !hasTargetSelected;
+          const isDisabled = disabledAll || needsTarget;
+
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              disabled={isDisabled}
+              onClick={() => onTrigger(opt)}
+              className={`text-left rounded-xl border px-2.5 py-2 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed flex flex-col justify-between gap-0.5 ${
+                active
+                  ? activeCardClass
+                  : 'bg-zinc-950 hover:bg-zinc-800/90 border-zinc-800 hover:border-zinc-600 text-zinc-100'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="font-game text-xs leading-tight truncate">
+                  <span className="font-num text-zinc-400 mr-1">#{num}</span>
+                  {opt.label}
+                </span>
+                {active ? (
+                  <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-300 border border-emerald-400/50 shrink-0">
+                    ATIVO
+                  </span>
+                ) : opt.requiresTarget ? (
+                  <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-zinc-800 text-amber-300 border border-zinc-700 shrink-0">
+                    Alvo
+                  </span>
+                ) : (
+                  <span className="text-[9px] text-zinc-500 shrink-0">{opt.category}</span>
+                )}
+              </div>
+              <div className="text-[10px] text-zinc-400 leading-snug line-clamp-1">
+                {needsTarget ? 'Selecione um jogador alvo acima para usar.' : opt.desc}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
 interface AdminModalProps {
   unlocked: boolean;
   hud: HudSnapshot;
@@ -204,49 +388,10 @@ interface AdminModalProps {
   onClaimAdmin: (password: string) => Promise<{ ok: boolean; error?: string }>;
   onAdminListChanged: () => Promise<void>;
   onClose: () => void;
+  onRunSoloAction: (actionId: string) => void;
+  onRunMpAction: (actionId: string, targetId?: string) => void;
   onSetSize: (meters: number) => void;
-  onToggleGodMode: () => void;
-  onToggleSpeedBoost: () => void;
-  onHeal: () => void;
-  onGiveAllItems: () => void;
-  onClearEnemies: () => void;
-  onJumpPhase: (phase: GamePhase) => void;
-  onEquipAdminMinigun: () => void;
-  onResetCooldowns: () => void;
-  onToggleSkillsAllUnlocked: () => void;
-  onToggleSuperDamage: () => void;
-  onToggleMegaMagnet: () => void;
-  onToggleInfiniteFury: () => void;
-  onToggleInfiniteShield: () => void;
-  onDemolishAll: () => void;
-  onMeteorShower: () => void;
-  onFreezeEnemies: () => void;
-  onSpawnPhaseBoss: () => void;
-  onDoubleSize: () => void;
-  onTitanHp: () => void;
-  onSpawnCrowBoss: () => void;
-  onSpawnExuBoss: () => void;
-  onToggleOneHitKill: () => void;
-  onToggleAutoAim: () => void;
-  onToggleVampireMode: () => void;
-  onToggleSoloLowGravity: () => void;
-  onToggleGiantBite: () => void;
-  onSoloTimeSlow: () => void;
-  onSoloInvisibility: () => void;
-  onToggleUnlimitedDash: () => void;
-  onToggleWeaponsPhase1: () => void;
-  onSpawnPreyHorde: () => void;
-  onNukeArena: () => void;
-  onRainRelics: () => void;
-  onEarthquake: () => void;
-  onMaxFuryInstant: () => void;
-  onCompletePhaseObjective: () => void;
-  onMpAction: (action: AdminMpAction) => void;
 }
-
-const ALL_PHASES: GamePhase[] = [
-  1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
-];
 
 export const AdminModal: React.FC<AdminModalProps> = ({
   unlocked,
@@ -256,44 +401,9 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   onClaimAdmin,
   onAdminListChanged,
   onClose,
+  onRunSoloAction,
+  onRunMpAction,
   onSetSize,
-  onToggleGodMode,
-  onToggleSpeedBoost,
-  onHeal,
-  onGiveAllItems,
-  onClearEnemies,
-  onJumpPhase,
-  onEquipAdminMinigun,
-  onResetCooldowns,
-  onToggleSkillsAllUnlocked,
-  onToggleSuperDamage,
-  onToggleMegaMagnet,
-  onToggleInfiniteFury,
-  onToggleInfiniteShield,
-  onDemolishAll,
-  onMeteorShower,
-  onFreezeEnemies,
-  onSpawnPhaseBoss,
-  onDoubleSize,
-  onTitanHp,
-  onSpawnCrowBoss,
-  onSpawnExuBoss,
-  onToggleOneHitKill,
-  onToggleAutoAim,
-  onToggleVampireMode,
-  onToggleSoloLowGravity,
-  onToggleGiantBite,
-  onSoloTimeSlow,
-  onSoloInvisibility,
-  onToggleUnlimitedDash,
-  onToggleWeaponsPhase1,
-  onSpawnPreyHorde,
-  onNukeArena,
-  onRainRelics,
-  onEarthquake,
-  onMaxFuryInstant,
-  onCompletePhaseObjective,
-  onMpAction,
 }) => {
   const isMp = hud.multiplayer.mode === 'multiplayer';
   const isAdminReady = unlocked || hud.adminUnlocked;
@@ -301,15 +411,10 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   const [claimError, setClaimError] = useState<string | null>(null);
   const [claimBusy, setClaimBusy] = useState(false);
 
-  const [sizeInput, setSizeInput] = useState(hud.meters.toFixed(1));
-  const [selectedPhase, setSelectedPhase] = useState<GamePhase>(hud.phase);
-  const [tab, setTab] = useState<'self' | 'multiplayer' | 'global'>(isMp ? 'multiplayer' : 'self');
-  const [announceText, setAnnounceText] = useState('');
-
-  const [globalTitle, setGlobalTitle] = useState('ANÚNCIO GLOBAL');
-  const [globalText, setGlobalText] = useState('');
-  const [globalBusy, setGlobalBusy] = useState(false);
-  const [globalFeedback, setGlobalFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [tab, setTab] = useState<'solo' | 'multiplayer'>(isMp ? 'multiplayer' : 'solo');
+  const [sizeInput, setSizeInput] = useState(String(Math.min(80, Math.round(hud.meters))));
+  const [selectedTargetId, setSelectedTargetId] = useState<string>('');
+  const [feedback, setFeedback] = useState<string | null>(null);
 
   const [adminNicks, setAdminNicks] = useState<string[]>([]);
   const [newAdminNick, setNewAdminNick] = useState('');
@@ -334,6 +439,12 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   useEffect(() => {
     loadAdminList();
   }, [loadAdminList]);
+
+  useEffect(() => {
+    if (selectedTargetId && !hud.multiplayer.leaderboard.some((p) => p.id === selectedTargetId)) {
+      setSelectedTargetId('');
+    }
+  }, [hud.multiplayer.leaderboard, selectedTargetId]);
 
   const tryClaim = async () => {
     setClaimBusy(true);
@@ -376,72 +487,26 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     }
   };
 
-  const sendAnnounce = () => {
-    const clean = announceText.trim();
-    if (!clean) return;
-    onMpAction({ action: 'announce', text: clean });
-    setAnnounceText('');
-  };
-
-  const sendGlobalAnnouncement = async () => {
-    const clean = globalText.trim();
-    if (!clean || globalBusy) return;
-    const title = globalTitle.trim() || 'ANÚNCIO GLOBAL';
-    setGlobalBusy(true);
-    setGlobalFeedback(null);
-    try {
-      const res = await fetch(`${serverBase}/api/admin/global-announce`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-        },
-        body: JSON.stringify({ title, text: clean }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setGlobalFeedback({
-          ok: false,
-          text: data.error || 'Falha ao enviar anúncio global.',
-        });
-        return;
-      }
-      setGlobalText('');
-      setGlobalFeedback({
-        ok: true,
-        text: `Enviado para ${data.delivered ?? 0} jogador(es) em ${data.roomsCount ?? 0} sala(s) ativa(s)!`,
-      });
-    } catch {
-      setGlobalFeedback({
-        ok: false,
-        text: 'Erro de conexão com o servidor.',
-      });
-    } finally {
-      setGlobalBusy(false);
-    }
-  };
-
   return (
-    <div className="fixed inset-0 bg-zinc-950/85 flex items-center justify-center p-4 z-40">
-      <div className="max-w-xl w-full max-h-[90vh] flex flex-col bg-zinc-900 border-2 border-rose-500/80 rounded-3xl p-5 sm:p-6 text-white shadow-2xl">
-        <div className="flex justify-between items-center mb-3 shrink-0">
-          <div className="flex items-center gap-2.5">
-            <Crown className="w-6 h-6 text-rose-400" />
-            <div>
-              <h2 className="font-game text-xl sm:text-2xl text-rose-400 leading-none">
-                Painel Admin
+    <div className="fixed inset-0 bg-zinc-950/85 flex items-center justify-center p-3 sm:p-4 z-40">
+      <div className="max-w-3xl w-full max-h-[92dvh] flex flex-col bg-zinc-900 border-2 border-rose-500/80 rounded-3xl p-4 sm:p-5 text-white shadow-2xl">
+        <div className="flex justify-between items-center mb-3 shrink-0 gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Crown className="w-6 h-6 text-rose-400 shrink-0" />
+            <div className="min-w-0">
+              <h2 className="font-game text-lg sm:text-2xl text-rose-400 leading-none truncate">
+                Painel Admin · 140 Opções
               </h2>
-              <p className="text-xs text-zinc-400 mt-1">
+              <p className="text-[11px] text-zinc-400 mt-1 truncate">
                 {isMp
-                  ? `Sala Online: ${hud.multiplayer.roomCode} · ${playerNick}`
-                  : `Conta: ${playerNick || 'Papa-Pau'} ${isAdminReady ? '(Admin Liberado)' : ''}`}
+                  ? `Sala ${hud.multiplayer.roomCode} · 70 Solo + 70 MP Balanceadas`
+                  : `Conta: ${playerNick || 'Papa-Pau'} · Moderação justa sem apelação`}
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 rounded-xl px-3 py-1.5 text-sm font-medium flex items-center gap-1"
+            className="bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 rounded-xl px-3 py-1.5 text-sm font-medium flex items-center gap-1 shrink-0 cursor-pointer"
           >
             <X className="w-4 h-4" />
             <span>Fechar</span>
@@ -451,7 +516,9 @@ export const AdminModal: React.FC<AdminModalProps> = ({
         {!isAdminReady ? (
           <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4 space-y-3">
             <div className="text-xs text-zinc-300 leading-relaxed">
-              O nick <span className="font-bold text-amber-300">{playerNick || 'atual'}</span> ainda não está na lista automática de Admin. Peça a um admin para adicionar seu nick ou insira a chave de servidor abaixo.
+              O nick <span className="font-bold text-amber-300">{playerNick || 'atual'}</span> não
+              está na lista de Admins comuns. Peça a um Owner ou Admin para adicioná-lo, ou insira a
+              chave de Admin abaixo.
             </div>
             <input
               type="password"
@@ -469,609 +536,115 @@ export const AdminModal: React.FC<AdminModalProps> = ({
             <button
               onClick={tryClaim}
               disabled={claimBusy}
-              className="btn-arcade w-full py-2.5 rounded-xl font-game text-base text-zinc-950 font-bold disabled:opacity-60"
+              className="btn-arcade w-full py-2.5 rounded-xl font-game text-base text-zinc-950 font-bold disabled:opacity-60 cursor-pointer"
             >
-              {claimBusy ? 'Verificando...' : 'Reivindicar Admin para este Nick'}
+              {claimBusy ? 'Verificando...' : 'Ativar Painel Admin'}
             </button>
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-3 gap-1.5 mb-3 shrink-0">
+            <div className="grid grid-cols-2 gap-2 mb-3 shrink-0">
               <button
-                onClick={() => setTab('self')}
-                className={`py-2 px-1.5 rounded-xl font-game text-[11px] sm:text-xs flex items-center justify-center gap-1 transition ${
-                  tab === 'self'
+                onClick={() => setTab('solo')}
+                className={`py-2 px-2 rounded-xl font-game text-xs sm:text-sm flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  tab === 'solo'
                     ? 'bg-rose-500 text-white shadow'
                     : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
                 }`}
               >
-                <Crown className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Poderes</span>
+                <Shield className="w-4 h-4 shrink-0" />
+                <span>Solo (70 Opções)</span>
               </button>
               <button
                 onClick={() => setTab('multiplayer')}
-                className={`py-2 px-1.5 rounded-xl font-game text-[11px] sm:text-xs flex items-center justify-center gap-1 transition ${
+                className={`py-2 px-2 rounded-xl font-game text-xs sm:text-sm flex items-center justify-center gap-1.5 transition cursor-pointer ${
                   tab === 'multiplayer'
                     ? 'bg-emerald-500 text-zinc-950 font-bold shadow'
                     : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
                 }`}
               >
-                <Users className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Sala ({isMp ? hud.multiplayer.playersOnline : 'Solo'})</span>
-              </button>
-              <button
-                onClick={() => setTab('global')}
-                className={`py-2 px-1.5 rounded-xl font-game text-[11px] sm:text-xs flex items-center justify-center gap-1 transition ${
-                  tab === 'global'
-                    ? 'bg-amber-400 text-zinc-950 font-bold shadow'
-                    : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
-                }`}
-              >
-                <Radio className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Global</span>
+                <Users className="w-4 h-4 shrink-0" />
+                <span>Multiplayer (70 Opções)</span>
               </button>
             </div>
 
+            {feedback && (
+              <div className="mb-2 bg-zinc-950 border border-emerald-500/50 rounded-xl px-3 py-1.5 text-xs text-emerald-300 font-semibold flex items-center justify-between shrink-0">
+                <span>{feedback}</span>
+                <button onClick={() => setFeedback(null)} className="text-zinc-400 hover:text-white">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             <div className="flex-1 overflow-y-auto pr-1 space-y-3">
-              {tab === 'global' ? (
-                <div className="space-y-3">
-                  <div className="bg-zinc-950 border border-amber-400/50 rounded-2xl p-4 space-y-3">
-                    <div className="flex items-center gap-2 text-amber-300">
-                      <Radio className="w-5 h-5 shrink-0" />
-                      <div>
-                        <div className="font-game text-base leading-none">
-                          Anúncio Global em Todas as Salas
-                        </div>
-                        <p className="text-[11px] text-zinc-400 mt-1">
-                          Aparece imediatamente na tela e no chat de todos os jogadores conectados em qualquer sala (pública ou privada).
-                        </p>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                        Título do Banner
-                      </label>
-                      <input
-                        type="text"
-                        maxLength={36}
-                        value={globalTitle}
-                        onChange={(e) => setGlobalTitle(e.target.value)}
-                        placeholder="ANÚNCIO GLOBAL"
-                        className="w-full bg-zinc-900 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-2 text-xs sm:text-sm text-amber-300 font-game outline-none"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                        Mensagem Global ({globalText.length}/140)
-                      </label>
-                      <textarea
-                        rows={3}
-                        maxLength={140}
-                        value={globalText}
-                        onChange={(e) => setGlobalText(e.target.value)}
-                        placeholder="Ex: Evento especial começando agora na sala ARENA1!"
-                        className="w-full bg-zinc-900 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-2 text-xs sm:text-sm text-white outline-none resize-none"
-                      />
-                    </div>
-
-                    <div className="flex flex-wrap gap-1.5">
-                      {[
-                        'Evento especial começando agora!',
-                        'Torneio na Arena! Entrem na sala pública!',
-                        'Chuva de loot e bênçãos liberadas!',
-                        'Manutenção rápida em 5 minutos.',
-                      ].map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          onClick={() => setGlobalText(preset)}
-                          className="bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 rounded-lg px-2 py-1 text-[11px] text-zinc-300 cursor-pointer transition"
-                        >
-                          {preset}
-                        </button>
-                      ))}
-                    </div>
-
-                    {globalFeedback && (
-                      <div
-                        className={`rounded-xl px-3 py-2 text-xs font-semibold border ${
-                          globalFeedback.ok
-                            ? 'bg-emerald-950/70 border-emerald-500/60 text-emerald-200'
-                            : 'bg-red-950/70 border-red-500/60 text-red-200'
-                        }`}
-                      >
-                        {globalFeedback.text}
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      disabled={globalBusy || !globalText.trim()}
-                      onClick={sendGlobalAnnouncement}
-                      className="w-full bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-zinc-950 font-game font-bold text-sm py-2.5 rounded-xl flex items-center justify-center gap-2 cursor-pointer transition"
-                    >
-                      <Send className="w-4 h-4" />
-                      <span>{globalBusy ? 'Disparando...' : 'Enviar para Todas as Salas'}</span>
-                    </button>
-                  </div>
-                </div>
-              ) : tab === 'self' ? (
+              {tab === 'solo' ? (
                 <>
-                  {/* Option 1: Admin Minigun */}
-                  <button
-                    onClick={() => {
-                      onEquipAdminMinigun();
-                      onClose();
-                    }}
-                    className="w-full bg-gradient-to-r from-rose-600 via-red-600 to-amber-500 hover:brightness-110 border-2 border-amber-300 rounded-2xl p-3 font-game text-sm sm:text-base text-white shadow-lg flex items-center justify-center gap-2 transition active:scale-98"
-                  >
-                    <Crosshair className="w-5 h-5" />
-                    <span>1. Equipar MINIGUN ADMIN (Exclusiva)</span>
-                  </button>
-
-                  {/* Option 2: Jump to Any Phase 1-20 (Solo Only) */}
-                  {!isMp ? (
-                    <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3.5 space-y-2">
-                      <label className="block text-xs font-semibold text-emerald-300">
-                        2. Saltar Direto para Qualquer Fase (1 a 20 · Modo Solo)
-                      </label>
-                      <div className="flex gap-2">
-                        <select
-                          value={selectedPhase}
-                          onChange={(e) => setSelectedPhase(Number(e.target.value) as GamePhase)}
-                          className="flex-1 bg-zinc-900 border border-zinc-600 rounded-xl px-3 py-2 text-xs sm:text-sm text-white focus:outline-none focus:border-emerald-400"
-                        >
-                          {ALL_PHASES.map((ph) => (
-                            <option key={ph} value={ph}>
-                              Fase {ph}: {PHASE_META[ph].title} ({PHASE_META[ph].metersLabel})
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          onClick={() => {
-                            onJumpPhase(selectedPhase);
-                            onClose();
-                          }}
-                          className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-game font-bold text-xs sm:text-sm px-3.5 py-2 rounded-xl flex items-center gap-1 shrink-0"
-                        >
-                          <span>Ir</span>
-                          <ArrowRight className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="bg-zinc-950 border border-emerald-500/35 rounded-2xl p-3 text-xs text-emerald-300 font-semibold">
-                      Modo Multiplayer usa Arena Aberta Única (sem sistema de fases). Use a aba Multiplayer para controlar a sala.
+                  {isMp && (
+                    <div className="bg-zinc-950 border border-amber-500/40 rounded-2xl p-3 text-xs text-amber-200 font-semibold">
+                      Você está em uma sala Multiplayer. As 70 opções Solo ficam ativas quando jogar no Modo Solo.
                     </div>
                   )}
 
-                  {/* Size Editor up to 500,000m */}
-                  <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3.5 space-y-2.5">
-                    <label className="block text-xs font-semibold text-amber-300">
-                      Alterar Tamanho do Papa-Pau (1m até 500.000m)
-                    </label>
+                  {/* Balanced Solo Size Cap (max 80m) */}
+                  <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 space-y-2">
+                    <div className="flex items-center justify-between text-xs font-semibold text-rose-300">
+                      <span>Tamanho Moderado Admin (1m até 80m)</span>
+                      <span className="font-num text-zinc-400">Atual: {hud.meters.toFixed(1)}m</span>
+                    </div>
                     <div className="flex gap-2">
                       <input
                         type="number"
                         step="1"
-                        min="0.5"
-                        max="500000"
+                        min="1"
+                        max="80"
+                        disabled={isMp}
                         value={sizeInput}
                         onChange={(e) => setSizeInput(e.target.value)}
-                        className="flex-1 bg-zinc-900 border border-zinc-600 rounded-xl px-3 py-2 text-base font-num font-bold text-amber-300 focus:outline-none focus:border-amber-400"
+                        className="flex-1 bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-1.5 text-sm font-num font-bold text-amber-300 outline-none disabled:opacity-45"
                       />
                       <button
-                        onClick={() => onSetSize(parseFloat(sizeInput))}
-                        className="bg-amber-400 hover:bg-amber-300 text-zinc-950 font-game font-bold text-sm px-4 py-2 rounded-xl"
+                        disabled={isMp}
+                        onClick={() => {
+                          const v = Math.min(80, Math.max(1, parseFloat(sizeInput) || 1));
+                          setSizeInput(String(v));
+                          onSetSize(v);
+                        }}
+                        className="bg-rose-500 hover:bg-rose-400 disabled:opacity-45 text-white font-game text-xs px-3.5 py-1.5 rounded-xl cursor-pointer"
                       >
                         Aplicar
                       </button>
-                    </div>
-                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 pt-1">
-                      {[1, 100, 1000, 25000, 180000, 500000].map((val) => (
+                      {[1, 20, 50, 80].map((v) => (
                         <button
-                          key={val}
+                          key={v}
+                          disabled={isMp}
                           onClick={() => {
-                            setSizeInput(String(val));
-                            onSetSize(val);
+                            setSizeInput(String(v));
+                            onSetSize(v);
                           }}
-                          className="bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 rounded-lg py-1.5 font-num text-[11px] text-zinc-200"
+                          className="hidden sm:inline-flex bg-zinc-800 hover:bg-zinc-700 disabled:opacity-45 border border-zinc-700 rounded-xl px-2.5 py-1.5 text-xs font-num text-zinc-200 cursor-pointer"
                         >
-                          {val >= 1000 ? `${val / 1000}km` : `${val}m`}
+                          {v}m
                         </button>
                       ))}
                     </div>
                   </div>
 
-                  {/* Options 3-14 + Classic Cheats */}
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      onClick={onResetCooldowns}
-                      className="bg-cyan-950 hover:bg-cyan-900 border-2 border-cyan-400/75 rounded-2xl p-2.5 font-game text-xs text-cyan-200 flex items-center justify-center gap-1.5"
-                    >
-                      <RefreshCw className="w-4 h-4" />
-                      <span>3. Zerar Cooldowns</span>
-                    </button>
+                  <OptionCatalogGrid
+                    options={ADMIN_SOLO_OPTIONS}
+                    hud={hud}
+                    accent="rose"
+                    disabledAll={isMp}
+                    onTrigger={(opt) => {
+                      onRunSoloAction(opt.id);
+                      setFeedback(`Solo Admin: ${opt.label}`);
+                    }}
+                  />
 
-                    <button
-                      onClick={onToggleSkillsAllUnlocked}
-                      className={`border-2 rounded-2xl p-2.5 font-game text-xs transition flex items-center justify-center gap-1.5 ${
-                        hud.skillsAllUnlocked
-                          ? 'bg-emerald-950 border-emerald-400 text-emerald-300'
-                          : 'bg-zinc-800 border-zinc-600 text-zinc-200'
-                      }`}
-                    >
-                      <Sparkles className="w-4 h-4" />
-                      <span>4. 10 Skills: {hud.skillsAllUnlocked ? 'ON' : 'OFF'}</span>
-                    </button>
-
-                    <button
-                      onClick={onToggleSuperDamage}
-                      className={`border-2 rounded-2xl p-2.5 font-game text-xs transition flex items-center justify-center gap-1.5 ${
-                        hud.superDamage
-                          ? 'bg-red-950 border-red-400 text-red-200'
-                          : 'bg-zinc-800 border-zinc-600 text-zinc-200'
-                      }`}
-                    >
-                      <Swords className="w-4 h-4" />
-                      <span>5. Super Dano 5x: {hud.superDamage ? 'ON' : 'OFF'}</span>
-                    </button>
-
-                    <button
-                      onClick={onToggleMegaMagnet}
-                      className={`border-2 rounded-2xl p-2.5 font-game text-xs transition flex items-center justify-center gap-1.5 ${
-                        hud.megaMagnet
-                          ? 'bg-teal-950 border-teal-400 text-teal-200'
-                          : 'bg-zinc-800 border-zinc-600 text-zinc-200'
-                      }`}
-                    >
-                      <Magnet className="w-4 h-4" />
-                      <span>6. Ímã Global: {hud.megaMagnet ? 'ON' : 'OFF'}</span>
-                    </button>
-
-                    <button
-                      onClick={onToggleInfiniteFury}
-                      className={`border-2 rounded-2xl p-2.5 font-game text-xs transition flex items-center justify-center gap-1.5 ${
-                        hud.infiniteFury
-                          ? 'bg-orange-950 border-orange-400 text-orange-200'
-                          : 'bg-zinc-800 border-zinc-600 text-zinc-200'
-                      }`}
-                    >
-                      <Flame className="w-4 h-4" />
-                      <span>7. Fúria Inf.: {hud.infiniteFury ? 'ON' : 'OFF'}</span>
-                    </button>
-
-                    <button
-                      onClick={onToggleInfiniteShield}
-                      className={`border-2 rounded-2xl p-2.5 font-game text-xs transition flex items-center justify-center gap-1.5 ${
-                        hud.infiniteShield
-                          ? 'bg-sky-950 border-sky-400 text-sky-200'
-                          : 'bg-zinc-800 border-zinc-600 text-zinc-200'
-                      }`}
-                    >
-                      <ShieldCheck className="w-4 h-4" />
-                      <span>8. Escudo Inf.: {hud.infiniteShield ? 'ON' : 'OFF'}</span>
-                    </button>
-
-                    <button
-                      onClick={onDemolishAll}
-                      className="bg-purple-950 hover:bg-purple-900 border-2 border-purple-400/75 rounded-2xl p-2.5 font-game text-xs text-purple-200 flex items-center justify-center gap-1.5"
-                    >
-                      <Bomb className="w-4 h-4" />
-                      <span>9. Demolir Tudo</span>
-                    </button>
-
-                    <button
-                      onClick={() => {
-                        onMeteorShower();
-                        onClose();
-                      }}
-                      className="bg-amber-950 hover:bg-amber-900 border-2 border-amber-500/80 rounded-2xl p-2.5 font-game text-xs text-amber-200 flex items-center justify-center gap-1.5"
-                    >
-                      <Flame className="w-4 h-4" />
-                      <span>10. Meteoros</span>
-                    </button>
-
-                    <button
-                      onClick={onFreezeEnemies}
-                      className="bg-sky-950 hover:bg-sky-900 border-2 border-cyan-400/75 rounded-2xl p-2.5 font-game text-xs text-cyan-200 flex items-center justify-center gap-1.5"
-                    >
-                      <Snowflake className="w-4 h-4" />
-                      <span>11. Congelar 10s</span>
-                    </button>
-
-                    <button
-                      onClick={() => {
-                        onSpawnPhaseBoss();
-                        onClose();
-                      }}
-                      className="bg-red-950 hover:bg-red-900 border-2 border-red-500/80 rounded-2xl p-2.5 font-game text-xs text-red-200 flex items-center justify-center gap-1.5"
-                    >
-                      <Skull className="w-4 h-4" />
-                      <span>12. Chefão da Fase</span>
-                    </button>
-
-                    <button
-                      onClick={onDoubleSize}
-                      className="bg-lime-950 hover:bg-lime-900 border-2 border-lime-400/75 rounded-2xl p-2.5 font-game text-xs text-lime-200 flex items-center justify-center gap-1.5"
-                    >
-                      <TrendingUp className="w-4 h-4" />
-                      <span>13. Dobrar Tamanho 2x</span>
-                    </button>
-
-                    <button
-                      onClick={onTitanHp}
-                      className="bg-emerald-950 hover:bg-emerald-900 border-2 border-emerald-400/75 rounded-2xl p-2.5 font-game text-xs text-emerald-200 flex items-center justify-center gap-1.5"
-                    >
-                      <HeartPulse className="w-4 h-4" />
-                      <span>14. 100.000 HP Titã</span>
-                    </button>
-
-                    <button
-                      onClick={onToggleGodMode}
-                      className={`border-2 rounded-2xl p-2.5 font-game text-xs transition flex items-center justify-center gap-1.5 ${
-                        hud.godMode
-                          ? 'bg-emerald-950 border-emerald-400 text-emerald-300'
-                          : 'bg-zinc-800 border-zinc-600 text-zinc-200'
-                      }`}
-                    >
-                      <Shield className="w-4 h-4" />
-                      <span>Modo Deus: {hud.godMode ? 'ON' : 'OFF'}</span>
-                    </button>
-
-                    <button
-                      onClick={onToggleSpeedBoost}
-                      className={`border-2 rounded-2xl p-2.5 font-game text-xs transition flex items-center justify-center gap-1.5 ${
-                        hud.speedBoost
-                          ? 'bg-sky-950 border-sky-400 text-sky-300'
-                          : 'bg-zinc-800 border-zinc-600 text-zinc-200'
-                      }`}
-                    >
-                      <Zap className="w-4 h-4" />
-                      <span>Turbo 2x: {hud.speedBoost ? 'ON' : 'OFF'}</span>
-                    </button>
-
-                    <button
-                      onClick={onHeal}
-                      className="bg-emerald-950 hover:bg-emerald-900 border-2 border-emerald-500/70 rounded-2xl p-2.5 font-game text-xs text-emerald-300"
-                    >
-                      Vida Máx + Recarga
-                    </button>
-
-                    <button
-                      onClick={onGiveAllItems}
-                      className="bg-amber-950/80 hover:bg-amber-900 border-2 border-amber-400/70 rounded-2xl p-2.5 font-game text-xs text-amber-200 flex items-center justify-center gap-1.5"
-                    >
-                      <Gift className="w-4 h-4" />
-                      <span>Kit + Relíquias</span>
-                    </button>
-
-                    <button
-                      onClick={() => {
-                        onSpawnCrowBoss();
-                        onClose();
-                      }}
-                      className="bg-amber-950/70 hover:bg-amber-900 border-2 border-amber-500/70 rounded-2xl p-2.5 font-game text-xs text-amber-200"
-                    >
-                      Invocar Corvo #67
-                    </button>
-
-                    <button
-                      onClick={() => {
-                        onSpawnExuBoss();
-                        onClose();
-                      }}
-                      className="bg-red-950/90 hover:bg-red-900 border-2 border-red-600/80 rounded-2xl p-2.5 font-game text-xs text-red-200"
-                    >
-                      Invocar Exu Bolinha
-                    </button>
-
-                    <button
-                      onClick={onClearEnemies}
-                      className="col-span-2 bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 rounded-2xl p-2.5 font-game text-xs text-zinc-200 flex items-center justify-center gap-1.5"
-                    >
-                      <Trash2 className="w-4 h-4 text-rose-400" />
-                      <span>Limpar Inimigos &amp; Chefões da Arena</span>
-                    </button>
-                  </div>
-
-                  {/* 15 Novas Funções Exclusivas do Modo Solo */}
-                  <div className="bg-zinc-950 border border-amber-500/40 rounded-2xl p-3.5 space-y-2.5">
-                    <div className="text-xs font-semibold text-amber-300 flex items-center justify-between">
-                      <span>15 Novas Funções — Modo Solo</span>
-                      {isMp && <span className="text-[10px] text-zinc-500">Disponível no Solo</span>}
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        disabled={isMp}
-                        onClick={onToggleOneHitKill}
-                        className={`border-2 rounded-2xl p-2 font-game text-[11px] transition flex items-center justify-center gap-1.5 disabled:opacity-40 ${
-                          hud.oneHitKill
-                            ? 'bg-red-950 border-red-400 text-red-200'
-                            : 'bg-zinc-900 border-zinc-700 text-zinc-200'
-                        }`}
-                      >
-                        <Skull className="w-3.5 h-3.5" />
-                        <span>1. Hit-Kill 999K: {hud.oneHitKill ? 'ON' : 'OFF'}</span>
-                      </button>
-
-                      <button
-                        disabled={isMp}
-                        onClick={onToggleAutoAim}
-                        className={`border-2 rounded-2xl p-2 font-game text-[11px] transition flex items-center justify-center gap-1.5 disabled:opacity-40 ${
-                          hud.autoAim
-                            ? 'bg-cyan-950 border-cyan-400 text-cyan-200'
-                            : 'bg-zinc-900 border-zinc-700 text-zinc-200'
-                        }`}
-                      >
-                        <Target className="w-3.5 h-3.5" />
-                        <span>2. Mira Automática: {hud.autoAim ? 'ON' : 'OFF'}</span>
-                      </button>
-
-                      <button
-                        disabled={isMp}
-                        onClick={onToggleVampireMode}
-                        className={`border-2 rounded-2xl p-2 font-game text-[11px] transition flex items-center justify-center gap-1.5 disabled:opacity-40 ${
-                          hud.vampireMode
-                            ? 'bg-rose-950 border-rose-400 text-rose-200'
-                            : 'bg-zinc-900 border-zinc-700 text-zinc-200'
-                        }`}
-                      >
-                        <Droplets className="w-3.5 h-3.5" />
-                        <span>3. Modo Vampiro: {hud.vampireMode ? 'ON' : 'OFF'}</span>
-                      </button>
-
-                      <button
-                        disabled={isMp}
-                        onClick={onToggleSoloLowGravity}
-                        className={`border-2 rounded-2xl p-2 font-game text-[11px] transition flex items-center justify-center gap-1.5 disabled:opacity-40 ${
-                          hud.lowGravity
-                            ? 'bg-indigo-950 border-indigo-400 text-indigo-200'
-                            : 'bg-zinc-900 border-zinc-700 text-zinc-200'
-                        }`}
-                      >
-                        <Feather className="w-3.5 h-3.5" />
-                        <span>4. Gravidade Lunar: {hud.lowGravity ? 'ON' : 'OFF'}</span>
-                      </button>
-
-                      <button
-                        disabled={isMp}
-                        onClick={onToggleGiantBite}
-                        className={`border-2 rounded-2xl p-2 font-game text-[11px] transition flex items-center justify-center gap-1.5 disabled:opacity-40 ${
-                          hud.giantBite
-                            ? 'bg-lime-950 border-lime-400 text-lime-200'
-                            : 'bg-zinc-900 border-zinc-700 text-zinc-200'
-                        }`}
-                      >
-                        <TrendingUp className="w-3.5 h-3.5" />
-                        <span>5. Mordida 3x: {hud.giantBite ? 'ON' : 'OFF'}</span>
-                      </button>
-
-                      <button
-                        disabled={isMp}
-                        onClick={onSoloTimeSlow}
-                        className="bg-cyan-950/75 hover:bg-cyan-900 border-2 border-cyan-500/70 rounded-2xl p-2 font-game text-[11px] text-cyan-200 flex items-center justify-center gap-1.5 disabled:opacity-40"
-                      >
-                        <Timer className="w-3.5 h-3.5" />
-                        <span>
-                          6. Câmera Lenta {hud.timeSlowLeft > 0 ? `(${hud.timeSlowLeft.toFixed(0)}s)` : '15s'}
-                        </span>
-                      </button>
-
-                      <button
-                        disabled={isMp}
-                        onClick={onSoloInvisibility}
-                        className="bg-purple-950/75 hover:bg-purple-900 border-2 border-purple-500/70 rounded-2xl p-2 font-game text-[11px] text-purple-200 flex items-center justify-center gap-1.5 disabled:opacity-40"
-                      >
-                        <EyeOff className="w-3.5 h-3.5" />
-                        <span>
-                          7. Invisível {hud.invisibleLeft > 0 ? `(${hud.invisibleLeft.toFixed(0)}s)` : '15s'}
-                        </span>
-                      </button>
-
-                      <button
-                        disabled={isMp}
-                        onClick={onToggleUnlimitedDash}
-                        className={`border-2 rounded-2xl p-2 font-game text-[11px] transition flex items-center justify-center gap-1.5 disabled:opacity-40 ${
-                          hud.unlimitedDash
-                            ? 'bg-amber-950 border-amber-400 text-amber-200'
-                            : 'bg-zinc-900 border-zinc-700 text-zinc-200'
-                        }`}
-                      >
-                        <Zap className="w-3.5 h-3.5" />
-                        <span>8. Tiro/Bote Turbo: {hud.unlimitedDash ? 'ON' : 'OFF'}</span>
-                      </button>
-
-                      <button
-                        disabled={isMp}
-                        onClick={onToggleWeaponsPhase1}
-                        className={`border-2 rounded-2xl p-2 font-game text-[11px] transition flex items-center justify-center gap-1.5 disabled:opacity-40 ${
-                          hud.weaponsPhase1
-                            ? 'bg-sky-950 border-sky-400 text-sky-200'
-                            : 'bg-zinc-900 border-zinc-700 text-zinc-200'
-                        }`}
-                      >
-                        <Crosshair className="w-3.5 h-3.5" />
-                        <span>9. 59 Armas Fase 1: {hud.weaponsPhase1 ? 'ON' : 'OFF'}</span>
-                      </button>
-
-                      <button
-                        disabled={isMp}
-                        onClick={onSpawnPreyHorde}
-                        className="bg-emerald-950/75 hover:bg-emerald-900 border-2 border-emerald-500/70 rounded-2xl p-2 font-game text-[11px] text-emerald-200 flex items-center justify-center gap-1.5 disabled:opacity-40"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>10. Horda +30 Presas</span>
-                      </button>
-
-                      <button
-                        disabled={isMp}
-                        onClick={() => {
-                          onNukeArena();
-                          onClose();
-                        }}
-                        className="bg-red-950/85 hover:bg-red-900 border-2 border-red-500/80 rounded-2xl p-2 font-game text-[11px] text-red-200 flex items-center justify-center gap-1.5 disabled:opacity-40"
-                      >
-                        <Bomb className="w-3.5 h-3.5" />
-                        <span>11. Bomba Nuclear</span>
-                      </button>
-
-                      <button
-                        disabled={isMp}
-                        onClick={() => {
-                          onRainRelics();
-                          onClose();
-                        }}
-                        className="bg-amber-950/75 hover:bg-amber-900 border-2 border-amber-500/70 rounded-2xl p-2 font-game text-[11px] text-amber-200 flex items-center justify-center gap-1.5 disabled:opacity-40"
-                      >
-                        <Gift className="w-3.5 h-3.5" />
-                        <span>12. Chuva Relíquias (12)</span>
-                      </button>
-
-                      <button
-                        disabled={isMp}
-                        onClick={() => {
-                          onEarthquake();
-                          onClose();
-                        }}
-                        className="bg-orange-950/75 hover:bg-orange-900 border-2 border-orange-500/70 rounded-2xl p-2 font-game text-[11px] text-orange-200 flex items-center justify-center gap-1.5 disabled:opacity-40"
-                      >
-                        <Flame className="w-3.5 h-3.5" />
-                        <span>13. Terremoto Global</span>
-                      </button>
-
-                      <button
-                        disabled={isMp}
-                        onClick={onMaxFuryInstant}
-                        className="bg-rose-950/75 hover:bg-rose-900 border-2 border-rose-500/70 rounded-2xl p-2 font-game text-[11px] text-rose-200 flex items-center justify-center gap-1.5 disabled:opacity-40"
-                      >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>14. Fúria Máxima 10x</span>
-                      </button>
-
-                      <button
-                        disabled={isMp}
-                        onClick={() => {
-                          onCompletePhaseObjective();
-                          onClose();
-                        }}
-                        className="col-span-2 bg-emerald-600/30 hover:bg-emerald-600/45 border-2 border-emerald-400 rounded-2xl p-2 font-game text-xs text-emerald-200 flex items-center justify-center gap-1.5 disabled:opacity-40"
-                      >
-                        <CheckCircle2 className="w-4 h-4" />
-                        <span>15. Concluir Objetivo da Fase Atual</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Option 15: Admin Nick Whitelist Management */}
-                  <div className="bg-zinc-950 border border-rose-500/40 rounded-2xl p-3.5 space-y-2.5">
-                    <div className="flex items-center justify-between text-xs font-semibold text-rose-300">
-                      <span className="flex items-center gap-1.5">
-                        <UserPlus className="w-4 h-4" />
-                        <span>15. Lista de Admins (Desbloqueio Automático no Login)</span>
-                      </span>
+                  <div className="bg-zinc-950 border border-rose-500/35 rounded-2xl p-3 space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-rose-300">
+                      <UserPlus className="w-4 h-4" />
+                      <span>Admins Comuns (Não altera Donos/Owners)</span>
                     </div>
                     <div className="flex gap-2">
                       <input
@@ -1083,11 +656,11 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           if (e.key === 'Enter') handleAdminListAction('add', newAdminNick);
                         }}
                         placeholder="Adicionar nick de admin..."
-                        className="flex-1 bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-1.5 text-xs sm:text-sm text-white focus:outline-none focus:border-rose-400"
+                        className="flex-1 bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-rose-400"
                       />
                       <button
                         onClick={() => handleAdminListAction('add', newAdminNick)}
-                        className="bg-rose-500 hover:bg-rose-400 text-white font-game text-xs px-3 py-1.5 rounded-xl flex items-center gap-1 shrink-0"
+                        className="bg-rose-500 hover:bg-rose-400 text-white font-game text-xs px-3 py-1.5 rounded-xl flex items-center gap-1 shrink-0 cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Adicionar</span>
@@ -1100,12 +673,12 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       {adminNicks.map((nick) => (
                         <div
                           key={nick}
-                          className="bg-zinc-900 border border-rose-400/50 rounded-lg px-2.5 py-1 text-xs text-rose-200 flex items-center gap-1.5"
+                          className="bg-zinc-900 border border-rose-400/50 rounded-lg px-2 py-1 text-xs text-rose-200 flex items-center gap-1.5"
                         >
                           <span className="font-semibold">{nick}</span>
                           <button
                             onClick={() => handleAdminListAction('remove', nick)}
-                            className="text-zinc-400 hover:text-red-400"
+                            className="text-zinc-400 hover:text-red-400 cursor-pointer"
                             title={`Remover ${nick}`}
                           >
                             <X className="w-3.5 h-3.5" />
@@ -1116,342 +689,797 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                   </div>
                 </>
               ) : !isMp ? (
-                <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-5 text-center space-y-2">
+                <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-6 text-center space-y-2">
                   <Users className="w-8 h-8 text-emerald-400 mx-auto" />
                   <div className="font-game text-base text-amber-300">
-                    Exclusivo do Modo Multiplayer
+                    Entre em uma Sala Multiplayer
                   </div>
                   <p className="text-xs text-zinc-400">
-                    Entre em uma sala online pelo menu principal para liberar anúncios globais,
-                    trégua de PvP, chuva de loot, eventos na sala e controle dos jogadores.
+                    As 70 opções de moderação, eventos justos e kits de armas ficam liberadas dentro de uma arena online.
                   </p>
                 </div>
               ) : (
                 <>
+                  {/* Target Player Picker (Owners Protected) */}
                   <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-rose-300">
-                        <Megaphone className="w-4 h-4" />
-                        <span>Aviso nesta Sala ({hud.multiplayer.roomCode})</span>
-                      </div>
-                      <button
-                        onClick={() =>
-                          onMpAction({
-                            action: 'set_visibility',
-                            visibility:
-                              hud.multiplayer.visibility === 'public' ? 'private' : 'public',
-                          })
-                        }
-                        className={`border rounded-lg px-2.5 py-1 text-[11px] font-game flex items-center gap-1 cursor-pointer transition ${
-                          hud.multiplayer.visibility === 'public'
-                            ? 'bg-emerald-950/80 border-emerald-400/70 text-emerald-200'
-                            : 'bg-amber-950/80 border-amber-400/70 text-amber-200'
-                        }`}
-                        title="Alternar visibilidade da sala na lista pública"
-                      >
-                        {hud.multiplayer.visibility === 'public' ? (
-                          <>
-                            <Globe className="w-3.5 h-3.5" />
-                            <span>Sala Pública</span>
-                          </>
-                        ) : (
-                          <>
-                            <Lock className="w-3.5 h-3.5" />
-                            <span>Sala Privada</span>
-                          </>
-                        )}
-                      </button>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-emerald-300">
+                        Jogador Alvo ({hud.multiplayer.leaderboard.length} na sala {hud.multiplayer.roomCode})
+                      </span>
+                      <span className="text-[10px] text-zinc-400">
+                        Admins não podem afetar Owners
+                      </span>
                     </div>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        maxLength={90}
-                        value={announceText}
-                        onChange={(e) => setAnnounceText(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') sendAnnounce();
-                        }}
-                        placeholder="Ex: Evento começando agora!"
-                        className="flex-1 bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-1.5 text-xs sm:text-sm text-white focus:outline-none focus:border-rose-400"
-                      />
-                      <button
-                        onClick={sendAnnounce}
-                        className="bg-rose-500 hover:bg-rose-400 text-white font-game text-xs px-3 py-1.5 rounded-xl shrink-0"
-                      >
-                        Enviar
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      onClick={() => onMpAction({ action: 'toggle_pvp' })}
-                      className={`border-2 rounded-2xl p-2.5 font-game text-xs transition flex items-center justify-center gap-1.5 ${
-                        hud.multiplayer.pvpEnabled
-                          ? 'bg-red-950/75 border-red-400/80 text-red-200'
-                          : 'bg-sky-950/85 border-sky-400 text-sky-200'
-                      }`}
-                    >
-                      <Swords className="w-4 h-4" />
-                      <span>{hud.multiplayer.pvpEnabled ? 'PvP: ATIVO' : 'TRÉGUA (Sem PvP)'}</span>
-                    </button>
-                    <button
-                      onClick={() => onMpAction({ action: 'toggle_damage_mult' })}
-                      className={`border-2 rounded-2xl p-2.5 font-game text-xs transition flex items-center justify-center gap-1.5 ${
-                        hud.multiplayer.damageMult > 1
-                          ? 'bg-amber-950 border-amber-400 text-amber-200'
-                          : 'bg-zinc-800 border-zinc-600 text-zinc-200'
-                      }`}
-                    >
-                      <Zap className="w-4 h-4" />
-                      <span>Dano PvP: {hud.multiplayer.damageMult}x</span>
-                    </button>
-                    <button
-                      onClick={() => onMpAction({ action: 'loot_rain' })}
-                      className="bg-amber-950/75 hover:bg-amber-900 border-2 border-amber-500/70 rounded-2xl p-2.5 font-game text-xs text-amber-200 flex items-center justify-center gap-1.5"
-                    >
-                      <Gift className="w-4 h-4" />
-                      <span>Chuva de Loot (+12)</span>
-                    </button>
-                    <button
-                      onClick={() => onMpAction({ action: 'global_boost' })}
-                      className="bg-emerald-950/80 hover:bg-emerald-900 border-2 border-emerald-500/70 rounded-2xl p-2.5 font-game text-xs text-emerald-200 flex items-center justify-center gap-1.5"
-                    >
-                      <Sparkles className="w-4 h-4" />
-                      <span>Bênção (+15m Todos)</span>
-                    </button>
-                    <button
-                      onClick={() => onMpAction({ action: 'gather_all' })}
-                      className="bg-purple-950/80 hover:bg-purple-900 border-2 border-purple-500/70 rounded-2xl p-2.5 font-game text-xs text-purple-200 flex items-center justify-center gap-1.5"
-                    >
-                      <Users className="w-4 h-4" />
-                      <span>Reunir Todos</span>
-                    </button>
-                    <button
-                      onClick={() => onMpAction({ action: 'reset_room' })}
-                      className="bg-rose-950/80 hover:bg-rose-900 border-2 border-rose-500/70 rounded-2xl p-2.5 font-game text-xs text-rose-200 flex items-center justify-center gap-1.5"
-                    >
-                      <RotateCcw className="w-4 h-4" />
-                      <span>Reiniciar Arena</span>
-                    </button>
-                  </div>
-
-                  {/* 15 Novas Funções Exclusivas do Modo Multiplayer */}
-                  <div className="bg-zinc-950 border border-emerald-500/40 rounded-2xl p-3 space-y-2">
-                    <div className="text-xs font-semibold text-emerald-300">
-                      15 Novas Funções — Arena Multiplayer
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        onClick={() => onMpAction({ action: 'mp_heal_all' })}
-                        className="bg-emerald-950/75 hover:bg-emerald-900 border border-emerald-500/70 rounded-xl p-2 font-game text-[11px] text-emerald-200 flex items-center justify-center gap-1"
-                      >
-                        <HeartPulse className="w-3.5 h-3.5" />
-                        <span>1. Curar Todos</span>
-                      </button>
-                      <button
-                        onClick={() => onMpAction({ action: 'mp_smite_all' })}
-                        className="bg-red-950/75 hover:bg-red-900 border border-red-500/70 rounded-xl p-2 font-game text-[11px] text-red-200 flex items-center justify-center gap-1"
-                      >
-                        <Zap className="w-3.5 h-3.5" />
-                        <span>2. Raio em Todos</span>
-                      </button>
-                      <button
-                        onClick={() => onMpAction({ action: 'mp_freeze_all' })}
-                        className="bg-cyan-950/75 hover:bg-cyan-900 border border-cyan-500/70 rounded-xl p-2 font-game text-[11px] text-cyan-200 flex items-center justify-center gap-1"
-                      >
-                        <Snowflake className="w-3.5 h-3.5" />
-                        <span>3. Congelar Sala 6s</span>
-                      </button>
-                      <button
-                        onClick={() => onMpAction({ action: 'mp_speed_arena' })}
-                        className={`border rounded-xl p-2 font-game text-[11px] flex items-center justify-center gap-1 ${
-                          hud.multiplayer.speedArena
-                            ? 'bg-amber-950 border-amber-400 text-amber-200'
-                            : 'bg-zinc-900 border-zinc-700 text-zinc-200'
-                        }`}
-                      >
-                        <Gauge className="w-3.5 h-3.5" />
-                        <span>4. Turbo 2x: {hud.multiplayer.speedArena ? 'ON' : 'OFF'}</span>
-                      </button>
-                      <button
-                        onClick={() => onMpAction({ action: 'mp_low_gravity' })}
-                        className={`border rounded-xl p-2 font-game text-[11px] flex items-center justify-center gap-1 ${
-                          hud.multiplayer.lowGravity
-                            ? 'bg-indigo-950 border-indigo-400 text-indigo-200'
-                            : 'bg-zinc-900 border-zinc-700 text-zinc-200'
-                        }`}
-                      >
-                        <Feather className="w-3.5 h-3.5" />
-                        <span>5. Baixa Grav.: {hud.multiplayer.lowGravity ? 'ON' : 'OFF'}</span>
-                      </button>
-                      <button
-                        onClick={() => onMpAction({ action: 'mp_vampire_pvp' })}
-                        className={`border rounded-xl p-2 font-game text-[11px] flex items-center justify-center gap-1 ${
-                          hud.multiplayer.vampirePvp
-                            ? 'bg-rose-950 border-rose-400 text-rose-200'
-                            : 'bg-zinc-900 border-zinc-700 text-zinc-200'
-                        }`}
-                      >
-                        <Droplets className="w-3.5 h-3.5" />
-                        <span>6. Vampiro PvP: {hud.multiplayer.vampirePvp ? 'ON' : 'OFF'}</span>
-                      </button>
-                      <button
-                        onClick={() => onMpAction({ action: 'mp_giant_all' })}
-                        className="bg-lime-950/75 hover:bg-lime-900 border border-lime-500/70 rounded-xl p-2 font-game text-[11px] text-lime-200 flex items-center justify-center gap-1"
-                      >
-                        <TrendingUp className="w-3.5 h-3.5" />
-                        <span>7. Gigantes (+25m)</span>
-                      </button>
-                      <button
-                        onClick={() => onMpAction({ action: 'mp_shrink_all' })}
-                        className="bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 rounded-xl p-2 font-game text-[11px] text-zinc-200 flex items-center justify-center gap-1"
-                      >
-                        <Users className="w-3.5 h-3.5" />
-                        <span>8. Encolher Todos (1m)</span>
-                      </button>
-                      <button
-                        onClick={() => onMpAction({ action: 'mp_scramble_positions' })}
-                        className="bg-purple-950/75 hover:bg-purple-900 border border-purple-500/70 rounded-xl p-2 font-game text-[11px] text-purple-200 flex items-center justify-center gap-1"
-                      >
-                        <Shuffle className="w-3.5 h-3.5" />
-                        <span>9. Embaralhar Posições</span>
-                      </button>
-                      <button
-                        onClick={() => onMpAction({ action: 'mp_shield_all' })}
-                        className="bg-sky-950/75 hover:bg-sky-900 border border-sky-500/70 rounded-xl p-2 font-game text-[11px] text-sky-200 flex items-center justify-center gap-1"
-                      >
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>10. Escudo Global</span>
-                      </button>
-                      <button
-                        onClick={() => onMpAction({ action: 'mp_strip_shields' })}
-                        className="bg-orange-950/75 hover:bg-orange-900 border border-orange-500/70 rounded-xl p-2 font-game text-[11px] text-orange-200 flex items-center justify-center gap-1"
-                      >
-                        <ShieldOff className="w-3.5 h-3.5" />
-                        <span>11. Quebrar Escudos</span>
-                      </button>
-                      <button
-                        onClick={() => onMpAction({ action: 'mp_meteor_storm' })}
-                        className="bg-amber-950/75 hover:bg-amber-900 border border-amber-500/70 rounded-xl p-2 font-game text-[11px] text-amber-200 flex items-center justify-center gap-1"
-                      >
-                        <Flame className="w-3.5 h-3.5" />
-                        <span>12. Meteoros na Sala</span>
-                      </button>
-                      <button
-                        onClick={() => onMpAction({ action: 'mp_random_weapons' })}
-                        className="bg-fuchsia-950/75 hover:bg-fuchsia-900 border border-fuchsia-500/70 rounded-xl p-2 font-game text-[11px] text-fuchsia-200 flex items-center justify-center gap-1"
-                      >
-                        <Crosshair className="w-3.5 h-3.5" />
-                        <span>13. Armas Aleatórias</span>
-                      </button>
-                      <button
-                        onClick={() => onMpAction({ action: 'mp_clear_chat' })}
-                        className="bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 rounded-xl p-2 font-game text-[11px] text-zinc-200 flex items-center justify-center gap-1"
-                      >
-                        <MessageSquareOff className="w-3.5 h-3.5" />
-                        <span>14. Limpar Chat</span>
-                      </button>
-                      <button
-                        onClick={() => onMpAction({ action: 'mp_toggle_mute' })}
-                        className={`col-span-2 border rounded-xl p-2 font-game text-[11px] flex items-center justify-center gap-1.5 ${
-                          hud.multiplayer.chatMutedAll
-                            ? 'bg-red-950 border-red-400 text-red-200'
-                            : 'bg-zinc-900 border-zinc-700 text-zinc-200'
-                        }`}
-                      >
-                        {hud.multiplayer.chatMutedAll ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-                        <span>15. Silenciar Chat da Sala: {hud.multiplayer.chatMutedAll ? 'ATIVADO' : 'LIVRE'}</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 space-y-2">
-                    <div className="flex items-center justify-between text-xs font-semibold text-emerald-300">
-                      <span>Jogadores na Sala ({hud.multiplayer.leaderboard.length})</span>
-                      <span className="text-[10px] text-zinc-400">Arena Aberta Única</span>
-                    </div>
-                    <div className="space-y-1.5">
+                    <div className="flex flex-wrap gap-1.5">
                       {hud.multiplayer.leaderboard.map((p) => {
-                        const isMe = p.id === hud.multiplayer.playerId;
+                        const isOwnerTarget = Boolean(p.isOwner);
+                        const selected = selectedTargetId === p.id;
                         return (
-                          <div
+                          <button
                             key={p.id}
-                            className="bg-zinc-900 border border-zinc-800 rounded-xl px-2.5 py-2 flex items-center justify-between gap-2"
+                            type="button"
+                            disabled={isOwnerTarget}
+                            onClick={() => setSelectedTargetId(selected ? '' : p.id)}
+                            className={`px-2.5 py-1 rounded-xl border text-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                              selected
+                                ? 'bg-emerald-500/20 border-emerald-400 text-white font-bold'
+                                : 'bg-zinc-900 border-zinc-700 text-zinc-200 hover:border-zinc-500'
+                            }`}
                           >
-                            <div className="min-w-0 flex items-center gap-2">
-                              <span
-                                className="w-2.5 h-2.5 rounded-full shrink-0"
-                                style={{ backgroundColor: p.colorCss }}
-                              />
-                              <div className="min-w-0">
-                                <div className="text-xs font-bold text-white truncate">
-                                  {p.name}
-                                  {isMe ? ' (você)' : ''}
-                                </div>
-                                <div className="text-[10px] font-num text-zinc-400">
-                                  {p.meters.toFixed(1)}m · {p.kills}k
-                                  {p.chatMuted ? ' · Mudo' : ''}
-                                </div>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                onClick={() =>
-                                  onMpAction({
-                                    action: 'set_size',
-                                    targetId: p.id,
-                                    meters: Math.min(500000, p.meters + 20),
-                                  })
-                                }
-                                className="bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-200 text-[10px] font-num font-bold px-2 py-1 rounded-lg"
-                                title="Dar +20m"
-                              >
-                                +20m
-                              </button>
-                              <button
-                                onClick={() => onMpAction({ action: 'heal', targetId: p.id })}
-                                className="bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-200 text-[10px] font-bold px-2 py-1 rounded-lg"
-                                title="Curar 100%"
-                              >
-                                Curar
-                              </button>
-                              <button
-                                onClick={() => onMpAction({ action: 'smite_player', targetId: p.id })}
-                                className="bg-red-500/20 hover:bg-red-500/35 border border-red-400/50 text-red-200 text-[10px] font-bold px-2 py-1 rounded-lg"
-                                title="Fulminar com Raio"
-                              >
-                                Raio
-                              </button>
-                              {!isMe && (
-                                <>
-                                  <button
-                                    onClick={() => onMpAction({ action: 'mp_toggle_mute', targetId: p.id })}
-                                    className={`border text-[10px] font-bold px-1.5 py-1 rounded-lg ${
-                                      p.chatMuted
-                                        ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
-                                        : 'bg-zinc-800 border-zinc-600 text-zinc-300'
-                                    }`}
-                                    title={p.chatMuted ? 'Desmutar no Chat' : 'Mutar no Chat'}
-                                  >
-                                    {p.chatMuted ? 'Falar' : 'Mutar'}
-                                  </button>
-                                  <button
-                                    onClick={() => onMpAction({ action: 'kick_player', targetId: p.id })}
-                                    className="bg-rose-500/25 hover:bg-rose-500/45 border border-rose-400/60 text-rose-200 px-2 py-1 rounded-lg flex items-center gap-1 text-[10px] font-bold cursor-pointer"
-                                    title="Expulsar da Sala"
-                                  >
-                                    <UserX className="w-3.5 h-3.5" />
-                                    <span>Expulsar</span>
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          </div>
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: p.colorCss }}
+                            />
+                            <span>{p.name}</span>
+                            <span className="font-num text-[10px] text-zinc-400">
+                              {p.meters.toFixed(0)}m
+                            </span>
+                            {isOwnerTarget && (
+                              <span className="text-[9px] font-bold text-amber-300 bg-amber-500/20 px-1 rounded">
+                                OWNER
+                              </span>
+                            )}
+                          </button>
                         );
                       })}
                     </div>
                   </div>
+
+                  <OptionCatalogGrid
+                    options={ADMIN_MP_OPTIONS}
+                    hud={hud}
+                    accent="emerald"
+                    hasTargetSelected={Boolean(selectedTargetId)}
+                    onTrigger={(opt) => {
+                      onRunMpAction(opt.id, selectedTargetId || undefined);
+                      setFeedback(`Admin MP: ${opt.label}`);
+                    }}
+                  />
+                </>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};
+
+interface OwnerModalProps {
+  unlocked: boolean;
+  hud: HudSnapshot;
+  playerNick: string;
+  serverBase: string;
+  onClaimOwner: (password: string) => Promise<{ ok: boolean; error?: string }>;
+  onListsChanged: () => Promise<void>;
+  onClose: () => void;
+  onRunSoloAction: (actionId: string) => void;
+  onRunMpAction: (actionId: string, targetId?: string) => void;
+  onSetSize: (meters: number) => void;
+  onJumpPhase: (phase: GamePhase) => void;
+  onRoomAnnounce: (text: string) => void;
+}
+
+const ALL_PHASES: GamePhase[] = [
+  1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+];
+
+export const OwnerModal: React.FC<OwnerModalProps> = ({
+  unlocked,
+  hud,
+  playerNick,
+  serverBase,
+  onClaimOwner,
+  onListsChanged,
+  onClose,
+  onRunSoloAction,
+  onRunMpAction,
+  onSetSize,
+  onJumpPhase,
+  onRoomAnnounce,
+}) => {
+  const isMp = hud.multiplayer.mode === 'multiplayer';
+  const isOwnerReady = unlocked || hud.ownerUnlocked;
+
+  const [pwd, setPwd] = useState('');
+  const [claimError, setClaimError] = useState<string | null>(null);
+  const [claimBusy, setClaimBusy] = useState(false);
+
+  const [tab, setTab] = useState<'solo' | 'multiplayer' | 'global'>(
+    isMp ? 'multiplayer' : 'solo',
+  );
+  const [sizeInput, setSizeInput] = useState(String(Math.round(hud.meters)));
+  const [selectedPhase, setSelectedPhase] = useState<GamePhase>(hud.phase);
+  const [selectedTargetId, setSelectedTargetId] = useState<string>('');
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  // Announcements state (Owner Exclusive)
+  const [audience, setAudience] = useState<AnnouncementAudience>('special');
+  const [globalTitle, setGlobalTitle] = useState('COMUNICADO DOS DONOS');
+  const [globalText, setGlobalText] = useState('');
+  const [globalBusy, setGlobalBusy] = useState(false);
+  const [globalFeedback, setGlobalFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [roomAnnounceText, setRoomAnnounceText] = useState('');
+
+  // Owner & Admin roster state
+  const [ownerNicks, setOwnerNicks] = useState<string[]>([]);
+  const [newOwnerNick, setNewOwnerNick] = useState('');
+  const [ownerListMsg, setOwnerListMsg] = useState<string | null>(null);
+
+  const [adminNicks, setAdminNicks] = useState<string[]>([]);
+  const [newAdminNick, setNewAdminNick] = useState('');
+  const [adminListMsg, setAdminListMsg] = useState<string | null>(null);
+
+  const loadLists = useCallback(async () => {
+    if (!isOwnerReady) return;
+    try {
+      const [resOwners, resAdmins] = await Promise.all([
+        fetch(`${serverBase}/api/owner/list`, { credentials: 'include' }),
+        fetch(`${serverBase}/api/admin/list`, { credentials: 'include' }),
+      ]);
+      if (resOwners.ok) {
+        const d1 = await resOwners.json();
+        if (Array.isArray(d1.ownerNicks)) setOwnerNicks(d1.ownerNicks);
+      }
+      if (resAdmins.ok) {
+        const d2 = await resAdmins.json();
+        if (Array.isArray(d2.adminNicks)) setAdminNicks(d2.adminNicks);
+      }
+    } catch {
+      // Ignore offline fetch failure
+    }
+  }, [isOwnerReady, serverBase]);
+
+  useEffect(() => {
+    loadLists();
+  }, [loadLists]);
+
+  useEffect(() => {
+    if (selectedTargetId && !hud.multiplayer.leaderboard.some((p) => p.id === selectedTargetId)) {
+      setSelectedTargetId('');
+    }
+  }, [hud.multiplayer.leaderboard, selectedTargetId]);
+
+  const tryClaimOwner = async () => {
+    setClaimBusy(true);
+    setClaimError(null);
+    const result = await onClaimOwner(pwd);
+    setClaimBusy(false);
+    if (!result.ok) {
+      setClaimError(result.error || 'Chave Owner incorreta.');
+    } else {
+      setPwd('');
+    }
+  };
+
+  const handleOwnerListAction = async (action: 'add' | 'remove', nick: string) => {
+    const clean = nick.trim();
+    if (!clean) return;
+    setOwnerListMsg(null);
+    try {
+      const res = await fetch(`${serverBase}/api/owner/list`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({ action, nick: clean }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setOwnerListMsg(data.error || 'Erro ao atualizar lista de donos.');
+        return;
+      }
+      if (Array.isArray(data.ownerNicks)) setOwnerNicks(data.ownerNicks);
+      if (action === 'add') setNewOwnerNick('');
+      await onListsChanged();
+    } catch {
+      setOwnerListMsg('Erro de conexão com o servidor.');
+    }
+  };
+
+  const handleAdminListAction = async (action: 'add' | 'remove', nick: string) => {
+    const clean = nick.trim();
+    if (!clean) return;
+    setAdminListMsg(null);
+    try {
+      const res = await fetch(`${serverBase}/api/admin/list`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({ action, nick: clean }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAdminListMsg(data.error || 'Erro ao atualizar lista de admins.');
+        return;
+      }
+      if (Array.isArray(data.adminNicks)) setAdminNicks(data.adminNicks);
+      if (action === 'add') setNewAdminNick('');
+      await onListsChanged();
+    } catch {
+      setAdminListMsg('Erro de conexão com o servidor.');
+    }
+  };
+
+  const sendOwnerGlobalAnnouncement = async () => {
+    const clean = globalText.trim();
+    if (!clean || globalBusy) return;
+    setGlobalBusy(true);
+    setGlobalFeedback(null);
+    try {
+      const res = await fetch(`${serverBase}/api/owner/global-announce`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({
+          title: globalTitle.trim() || 'COMUNICADO DOS DONOS',
+          text: clean,
+          audience,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setGlobalFeedback({ ok: false, text: data.error || 'Falha ao disparar anúncio.' });
+        return;
+      }
+      setGlobalText('');
+      setGlobalFeedback({
+        ok: true,
+        text: `Enviado para ${data.delivered ?? 0} jogador(es) em ${data.roomsCount ?? 0} sala(s)!`,
+      });
+    } catch {
+      setGlobalFeedback({ ok: false, text: 'Erro de conexão com o servidor.' });
+    } finally {
+      setGlobalBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 bg-zinc-950/85 flex items-center justify-center p-3 sm:p-4 z-40">
+      <div className="max-w-3xl w-full max-h-[92dvh] flex flex-col bg-zinc-900 border-2 border-amber-400/90 rounded-3xl p-4 sm:p-5 text-white shadow-2xl">
+        <div className="flex justify-between items-center mb-3 shrink-0 gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-amber-400/20 border border-amber-400/70 flex items-center justify-center shrink-0">
+              <Crown className="w-5 h-5 text-amber-300" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-game text-lg sm:text-2xl text-amber-300 leading-none truncate">
+                Painel Owner · 140 Opções Supremas
+              </h2>
+              <p className="text-[11px] text-zinc-400 mt-1 truncate">
+                {isMp
+                  ? `Dono: ${playerNick} · Sala ${hud.multiplayer.roomCode} (${hud.multiplayer.roomTier.toUpperCase()})`
+                  : `Exclusivo dos Donos · 70 Solo + 70 MP + Anúncios Globais`}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 rounded-xl px-3 py-1.5 text-sm font-medium flex items-center gap-1 shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+            <span>Fechar</span>
+          </button>
+        </div>
+
+        {!isOwnerReady ? (
+          <div className="bg-zinc-950 border border-amber-400/40 rounded-2xl p-4 space-y-3">
+            <div className="text-xs text-zinc-200 leading-relaxed">
+              A conta <span className="font-bold text-amber-300">{playerNick || 'atual'}</span> não
+              está registrada como <strong className="text-amber-300">Owner (Dono)</strong>. Se
+              ainda não houver nenhum dono cadastrado, deixe a senha vazia para assumir o 1º Owner,
+              ou digite a senha de Owner configurada no servidor.
+            </div>
+            <input
+              type="password"
+              value={pwd}
+              onChange={(e) => setPwd(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') tryClaimOwner();
+              }}
+              placeholder="Chave Owner (ou vazio se for o 1º dono)"
+              className="w-full bg-zinc-900 border border-amber-500/50 rounded-xl px-3 py-2.5 text-center text-sm tracking-wide text-amber-300 font-bold focus:outline-none focus:border-amber-400"
+            />
+            {claimError && (
+              <div className="text-xs text-red-400 font-bold text-center">{claimError}</div>
+            )}
+            <button
+              onClick={tryClaimOwner}
+              disabled={claimBusy}
+              className="btn-arcade w-full py-2.5 rounded-xl font-game text-base text-zinc-950 font-bold disabled:opacity-60 cursor-pointer"
+            >
+              {claimBusy ? 'Verificando...' : 'Ativar Painel Owner'}
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-3 gap-1.5 mb-3 shrink-0">
+              <button
+                onClick={() => setTab('solo')}
+                className={`py-2 px-1.5 rounded-xl font-game text-[11px] sm:text-xs flex items-center justify-center gap-1 transition cursor-pointer ${
+                  tab === 'solo'
+                    ? 'bg-amber-400 text-zinc-950 font-bold shadow'
+                    : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Solo (70)</span>
+              </button>
+              <button
+                onClick={() => setTab('multiplayer')}
+                className={`py-2 px-1.5 rounded-xl font-game text-[11px] sm:text-xs flex items-center justify-center gap-1 transition cursor-pointer ${
+                  tab === 'multiplayer'
+                    ? 'bg-emerald-500 text-zinc-950 font-bold shadow'
+                    : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Multiplayer (70)</span>
+              </button>
+              <button
+                onClick={() => setTab('global')}
+                className={`py-2 px-1.5 rounded-xl font-game text-[11px] sm:text-xs flex items-center justify-center gap-1 transition cursor-pointer ${
+                  tab === 'global'
+                    ? 'bg-rose-500 text-white font-bold shadow'
+                    : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                }`}
+              >
+                <Radio className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Anúncios &amp; Donos</span>
+              </button>
+            </div>
+
+            {feedback && (
+              <div className="mb-2 bg-zinc-950 border border-amber-400/60 rounded-xl px-3 py-1.5 text-xs text-amber-200 font-semibold flex items-center justify-between shrink-0">
+                <span>{feedback}</span>
+                <button onClick={() => setFeedback(null)} className="text-zinc-400 hover:text-white">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            <div className="flex-1 overflow-y-auto pr-1 space-y-3">
+              {tab === 'global' ? (
+                <div className="space-y-3">
+                  {/* Global Announcement Exclusively for Owners */}
+                  <div className="bg-zinc-950 border border-amber-400/60 rounded-2xl p-3.5 space-y-2.5">
+                    <div className="flex items-center gap-2 text-amber-300">
+                      <Radio className="w-5 h-5 shrink-0" />
+                      <div>
+                        <div className="font-game text-sm sm:text-base leading-none">
+                          Anúncio Global Exclusivo dos Donos
+                        </div>
+                        <p className="text-[11px] text-zinc-400 mt-0.5">
+                          Escolha enviar para todas as salas ou somente para Salas Especiais (Especial, VIP Owner e Evento).
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {(
+                        [
+                          { id: 'special', label: 'Salas Especiais' },
+                          { id: 'all', label: 'Todas as Salas' },
+                          { id: 'public', label: 'Salas Públicas' },
+                          { id: 'private', label: 'Salas Privadas' },
+                        ] as { id: AnnouncementAudience; label: string }[]
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setAudience(opt.id)}
+                          className={`py-1.5 px-2 rounded-xl border text-[11px] font-game cursor-pointer transition ${
+                            audience === opt.id
+                              ? 'bg-amber-400 text-zinc-950 font-bold border-amber-300'
+                              : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:border-zinc-500'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <input
+                      type="text"
+                      maxLength={36}
+                      value={globalTitle}
+                      onChange={(e) => setGlobalTitle(e.target.value)}
+                      placeholder="Título do Banner (ex: COMUNICADO DOS DONOS)"
+                      className="w-full bg-zinc-900 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-1.5 text-xs sm:text-sm text-amber-300 font-game outline-none"
+                    />
+
+                    <textarea
+                      rows={2}
+                      maxLength={140}
+                      value={globalText}
+                      onChange={(e) => setGlobalText(e.target.value)}
+                      placeholder="Mensagem global (até 140 caracteres)..."
+                      className="w-full bg-zinc-900 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-1.5 text-xs sm:text-sm text-white outline-none resize-none"
+                    />
+
+                    <div className="flex flex-wrap gap-1">
+                      {[
+                        'Evento VIP na Sala Especial! Entrem agora!',
+                        'Os Donos entraram na arena!',
+                        'Chuva de loot e bênçãos liberadas!',
+                        'Torneio valendo destaque na sala Especial!',
+                      ].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setGlobalText(preset)}
+                          className="bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 rounded-lg px-2 py-1 text-[10px] text-zinc-300 cursor-pointer"
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+
+                    {globalFeedback && (
+                      <div
+                        className={`rounded-xl px-3 py-1.5 text-xs font-semibold border ${
+                          globalFeedback.ok
+                            ? 'bg-emerald-950/70 border-emerald-500/60 text-emerald-200'
+                            : 'bg-red-950/70 border-red-500/60 text-red-200'
+                        }`}
+                      >
+                        {globalFeedback.text}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={globalBusy || !globalText.trim()}
+                      onClick={sendOwnerGlobalAnnouncement}
+                      className="w-full bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-zinc-950 font-game font-bold text-sm py-2 rounded-xl flex items-center justify-center gap-2 cursor-pointer transition"
+                    >
+                      <Send className="w-4 h-4" />
+                      <span>
+                        {globalBusy
+                          ? 'Disparando...'
+                          : audience === 'special'
+                            ? 'Enviar para Todas as Salas Especiais'
+                            : audience === 'all'
+                              ? 'Enviar para Todas as Salas'
+                              : audience === 'public'
+                                ? 'Enviar para Salas Públicas'
+                                : 'Enviar para Salas Privadas'}
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* Quick Room Announce when inside MP */}
+                  {isMp && (
+                    <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 space-y-2">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+                        <Megaphone className="w-4 h-4" />
+                        <span>Aviso Rápido na Sala Atual ({hud.multiplayer.roomCode})</span>
+                      </div>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          maxLength={90}
+                          value={roomAnnounceText}
+                          onChange={(e) => setRoomAnnounceText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && roomAnnounceText.trim()) {
+                              onRoomAnnounce(roomAnnounceText.trim());
+                              setRoomAnnounceText('');
+                            }
+                          }}
+                          placeholder="Aviso direto nesta sala..."
+                          className="flex-1 bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-1.5 text-xs text-white outline-none"
+                        />
+                        <button
+                          onClick={() => {
+                            if (!roomAnnounceText.trim()) return;
+                            onRoomAnnounce(roomAnnounceText.trim());
+                            setRoomAnnounceText('');
+                          }}
+                          className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-game font-bold text-xs px-3 py-1.5 rounded-xl cursor-pointer"
+                        >
+                          Enviar
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Owners Management */}
+                  <div className="bg-zinc-950 border border-amber-400/50 rounded-2xl p-3 space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+                      <Crown className="w-4 h-4" />
+                      <span>Lista de Donos (Owners · Você e seu amigo)</span>
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        maxLength={18}
+                        value={newOwnerNick}
+                        onChange={(e) => setNewOwnerNick(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleOwnerListAction('add', newOwnerNick);
+                        }}
+                        placeholder="Adicionar nick de Owner (ex: nick do amigo)..."
+                        className="flex-1 bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400"
+                      />
+                      <button
+                        onClick={() => handleOwnerListAction('add', newOwnerNick)}
+                        className="bg-amber-400 hover:bg-amber-300 text-zinc-950 font-game font-bold text-xs px-3 py-1.5 rounded-xl flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Adicionar</span>
+                      </button>
+                    </div>
+                    {ownerListMsg && (
+                      <div className="text-[11px] text-rose-300 font-semibold">{ownerListMsg}</div>
+                    )}
+                    <div className="flex flex-wrap gap-1.5">
+                      {ownerNicks.map((nick) => (
+                        <div
+                          key={nick}
+                          className="bg-zinc-900 border border-amber-400/60 rounded-lg px-2 py-1 text-xs text-amber-200 flex items-center gap-1.5"
+                        >
+                          <span className="font-semibold">{nick}</span>
+                          <button
+                            onClick={() => handleOwnerListAction('remove', nick)}
+                            className="text-zinc-400 hover:text-red-400 cursor-pointer"
+                            title={`Remover ${nick}`}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Regular Admins Management */}
+                  <div className="bg-zinc-950 border border-rose-500/40 rounded-2xl p-3 space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-rose-300">
+                      <UserPlus className="w-4 h-4" />
+                      <span>Lista de Admins Comuns</span>
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        maxLength={18}
+                        value={newAdminNick}
+                        onChange={(e) => setNewAdminNick(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleAdminListAction('add', newAdminNick);
+                        }}
+                        placeholder="Adicionar nick de admin comum..."
+                        className="flex-1 bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-rose-400"
+                      />
+                      <button
+                        onClick={() => handleAdminListAction('add', newAdminNick)}
+                        className="bg-rose-500 hover:bg-rose-400 text-white font-game text-xs px-3 py-1.5 rounded-xl flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Adicionar</span>
+                      </button>
+                    </div>
+                    {adminListMsg && (
+                      <div className="text-[11px] text-amber-300 font-semibold">{adminListMsg}</div>
+                    )}
+                    <div className="flex flex-wrap gap-1.5">
+                      {adminNicks.map((nick) => (
+                        <div
+                          key={nick}
+                          className="bg-zinc-900 border border-rose-400/50 rounded-lg px-2 py-1 text-xs text-rose-200 flex items-center gap-1.5"
+                        >
+                          <span className="font-semibold">{nick}</span>
+                          <button
+                            onClick={() => handleAdminListAction('remove', nick)}
+                            className="text-zinc-400 hover:text-red-400 cursor-pointer"
+                            title={`Remover ${nick}`}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ) : tab === 'solo' ? (
+                <>
+                  {!isMp ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 space-y-2">
+                        <label className="block text-xs font-semibold text-emerald-300">
+                          Saltar para Qualquer Fase (1 a 20)
+                        </label>
+                        <div className="flex gap-1.5">
+                          <select
+                            value={selectedPhase}
+                            onChange={(e) => setSelectedPhase(Number(e.target.value) as GamePhase)}
+                            className="flex-1 min-w-0 bg-zinc-900 border border-zinc-700 rounded-xl px-2.5 py-1.5 text-xs text-white outline-none"
+                          >
+                            {ALL_PHASES.map((ph) => (
+                              <option key={ph} value={ph}>
+                                F{ph}: {PHASE_META[ph].title} ({PHASE_META[ph].metersLabel})
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            onClick={() => {
+                              onJumpPhase(selectedPhase);
+                              onClose();
+                            }}
+                            className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-game font-bold text-xs px-3 py-1.5 rounded-xl flex items-center gap-1 shrink-0 cursor-pointer"
+                          >
+                            <span>Ir</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 space-y-2">
+                        <label className="block text-xs font-semibold text-amber-300">
+                          Tamanho Livre Owner (1m até 500.000m)
+                        </label>
+                        <div className="flex gap-1.5">
+                          <input
+                            type="number"
+                            step="1"
+                            min="1"
+                            max="500000"
+                            value={sizeInput}
+                            onChange={(e) => setSizeInput(e.target.value)}
+                            className="flex-1 min-w-0 bg-zinc-900 border border-zinc-700 rounded-xl px-2.5 py-1.5 text-xs font-num font-bold text-amber-300 outline-none"
+                          />
+                          <button
+                            onClick={() => onSetSize(parseFloat(sizeInput) || 1)}
+                            className="bg-amber-400 hover:bg-amber-300 text-zinc-950 font-game font-bold text-xs px-3 py-1.5 rounded-xl cursor-pointer shrink-0"
+                          >
+                            Aplicar
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="bg-zinc-950 border border-amber-500/40 rounded-2xl p-3 text-xs text-amber-200 font-semibold">
+                      Você está em sala Multiplayer. Entre no Solo para usar saltos de fase e as 70 ações Solo.
+                    </div>
+                  )}
+
+                  <OptionCatalogGrid
+                    options={OWNER_SOLO_OPTIONS}
+                    hud={hud}
+                    accent="amber"
+                    disabledAll={isMp}
+                    onTrigger={(opt) => {
+                      onRunSoloAction(opt.id);
+                      setFeedback(`Owner Solo: ${opt.label}`);
+                    }}
+                  />
+                </>
+              ) : !isMp ? (
+                <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-6 text-center space-y-2">
+                  <Users className="w-8 h-8 text-amber-400 mx-auto" />
+                  <div className="font-game text-base text-amber-300">
+                    Entre em uma Sala Multiplayer
+                  </div>
+                  <p className="text-xs text-zinc-400">
+                    As 70 funções supremas Multiplayer (Salas Especiais, VIP, Expulsar, Banir, Nuke e Minigun) ficam ativas dentro da sala.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {/* Room Tier Switcher + Size */}
+                  <div className="bg-zinc-950 border border-amber-400/40 rounded-2xl p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-amber-300">
+                        Tipo da Sala ({hud.multiplayer.roomCode})
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {(
+                          [
+                            { id: 'normal', action: 'own_m_tier_normal', label: 'Normal' },
+                            { id: 'especial', action: 'own_m_tier_especial', label: 'Especial' },
+                            { id: 'vip', action: 'own_m_tier_vip', label: 'VIP Owner' },
+                            { id: 'evento', action: 'own_m_tier_evento', label: 'Evento' },
+                          ] as const
+                        ).map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => onRunMpAction(t.action)}
+                            className={`px-2 py-1 rounded-lg border text-[11px] font-game cursor-pointer transition ${
+                              hud.multiplayer.roomTier === t.id
+                                ? 'bg-amber-400 text-zinc-950 font-bold border-amber-300'
+                                : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:border-zinc-500'
+                            }`}
+                          >
+                            {t.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between text-xs pt-1 border-t border-zinc-800">
+                      <span className="font-semibold text-emerald-300">
+                        Jogador Alvo ({hud.multiplayer.leaderboard.length} online)
+                      </span>
+                      <span className="text-[10px] text-zinc-400">
+                        {selectedTargetId ? 'Alvo selecionado' : 'Clique para ações em alvo'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {hud.multiplayer.leaderboard.map((p) => {
+                        const selected = selectedTargetId === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => setSelectedTargetId(selected ? '' : p.id)}
+                            className={`px-2.5 py-1 rounded-xl border text-xs flex items-center gap-1.5 transition cursor-pointer ${
+                              selected
+                                ? 'bg-amber-400/20 border-amber-400 text-amber-100 font-bold'
+                                : 'bg-zinc-900 border-zinc-700 text-zinc-200 hover:border-zinc-500'
+                            }`}
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: p.colorCss }}
+                            />
+                            <span>{p.name}</span>
+                            <span className="font-num text-[10px] text-zinc-400">
+                              {p.meters.toFixed(0)}m
+                            </span>
+                            {p.isOwner && (
+                              <span className="text-[9px] font-bold text-amber-300 bg-amber-500/20 px-1 rounded">
+                                OWN
+                              </span>
+                            )}
+                            {!p.isOwner && p.isAdmin && (
+                              <span className="text-[9px] font-bold text-rose-300 bg-rose-500/20 px-1 rounded">
+                                ADM
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <OptionCatalogGrid
+                    options={OWNER_MP_OPTIONS}
+                    hud={hud}
+                    accent="amber"
+                    hasTargetSelected={Boolean(selectedTargetId)}
+                    onTrigger={(opt) => {
+                      onRunMpAction(opt.id, selectedTargetId || undefined);
+                      setFeedback(`Owner MP: ${opt.label}`);
+                    }}
+                  />
                 </>
               )}
             </div>
@@ -1539,7 +1567,7 @@ export const RankingModal: React.FC<RankingModalProps> = ({
           <div className="mb-3 bg-rose-950/50 border border-rose-500/60 rounded-2xl px-3 py-2 text-xs text-rose-200 flex items-center gap-2">
             <Crown className="w-4 h-4 text-rose-400 shrink-0" />
             <span>
-              Conta Admin: suas partidas não são registradas e admins nunca aparecem no ranking.
+              Conta Admin/Owner: suas partidas não são registradas e admins/donos nunca aparecem no ranking.
             </span>
           </div>
         )}
@@ -2254,6 +2282,20 @@ export const PublicRoomsModal: React.FC<PublicRoomsModalProps> = ({
                       </span>
                     </div>
                     <div className="flex flex-wrap gap-1">
+                      {rm.roomTier && rm.roomTier !== 'normal' && (
+                        <span className="bg-amber-400/20 border border-amber-400/60 text-amber-200 text-[10px] font-bold px-1.5 py-0.5 rounded uppercase">
+                          {rm.roomTier === 'vip'
+                            ? 'VIP Owner'
+                            : rm.roomTier === 'evento'
+                              ? 'Evento'
+                              : 'Sala Especial'}
+                        </span>
+                      )}
+                      {rm.roomLocked && (
+                        <span className="bg-rose-500/20 border border-rose-400/50 text-rose-200 text-[10px] font-bold px-1.5 py-0.5 rounded">
+                          Trancada
+                        </span>
+                      )}
                       {!rm.pvpEnabled && (
                         <span className="bg-sky-500/20 border border-sky-400/40 text-sky-300 text-[10px] font-bold px-1.5 py-0.5 rounded">
                           Trégua

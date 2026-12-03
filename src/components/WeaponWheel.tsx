@@ -10,7 +10,7 @@ import {
 interface WeaponWheelProps {
   open: boolean;
   currentWeaponIndex: number;
-  adminUnlocked: boolean;
+  ownerUnlocked: boolean;
   onSelectWeapon: (index: number) => void;
   onClose: () => void;
 }
@@ -68,19 +68,19 @@ function categoryGlyph(cat: WeaponCategory): string {
 export const WeaponWheel: React.FC<WeaponWheelProps> = ({
   open,
   currentWeaponIndex,
-  adminUnlocked,
+  ownerUnlocked,
   onSelectWeapon,
   onClose,
 }) => {
   const availableWeapons = useMemo<IndexedWeapon[]>(() => {
     const out: IndexedWeapon[] = [];
     WEAPONS.forEach((w, index) => {
-      if (!w.adminOnly || adminUnlocked) {
+      if (!w.adminOnly || ownerUnlocked) {
         out.push({ ...w, index });
       }
     });
     return out;
-  }, [adminUnlocked]);
+  }, [ownerUnlocked]);
 
   const currentWeapon = availableWeapons.find((w) => w.index === currentWeaponIndex) ?? availableWeapons[0];
 
@@ -361,9 +361,9 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
                         <span className="text-xs font-bold truncate">{w.name}</span>
                       </div>
                       {w.adminOnly ? (
-                        <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/50 text-[9px] font-bold text-rose-300 flex items-center gap-0.5 shrink-0">
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/60 text-[9px] font-bold text-amber-300 flex items-center gap-0.5 shrink-0">
                           <ShieldAlert className="w-2.5 h-2.5" />
-                          ADM
+                          OWN
                         </span>
                       ) : isEquipped ? (
                         <span className="text-[9px] font-bold uppercase text-emerald-300 shrink-0">

@@ -23,6 +23,7 @@ import {
   PublicRoomInfo,
   RankEntry,
   RemoteTagLabel,
+  RoomTier,
   RoomVisibility,
   SKIN_CATALOG,
   SkinId,
@@ -32,6 +33,7 @@ import { GameHUD } from './components/GameHUD';
 import {
   AdminModal,
   InventoryModal,
+  OwnerModal,
   PublicRoomsModal,
   RankingModal,
   SkinsModal,
@@ -91,6 +93,8 @@ const INITIAL_HUD: HudSnapshot = {
   godMode: false,
   speedBoost: false,
   adminUnlocked: false,
+  ownerUnlocked: false,
+  panelToggles: {},
   superDamage: false,
   megaMagnet: false,
   infiniteFury: false,
@@ -112,6 +116,10 @@ const INITIAL_HUD: HudSnapshot = {
     connecting: false,
     roomCode: 'ARENA1',
     visibility: 'public',
+    roomTier: 'normal',
+    roomLocked: false,
+    slowChat: false,
+    fastRespawn: false,
     hostName: '',
     playerId: null,
     playersOnline: 0,
@@ -149,6 +157,8 @@ export default function App() {
   const [showSkins, setShowSkins] = useState(false);
   const [showAdmin, setShowAdmin] = useState(false);
   const [adminUnlocked, setAdminUnlocked] = useState(false);
+  const [showOwner, setShowOwner] = useState(false);
+  const [ownerUnlocked, setOwnerUnlocked] = useState(false);
   const [showRanking, setShowRanking] = useState(false);
   const [showPublicRooms, setShowPublicRooms] = useState(false);
   const [weaponWheelOpen, setWeaponWheelOpen] = useState(false);
@@ -173,6 +183,7 @@ export default function App() {
 
   const [roomCode, setRoomCode] = useState<string>('ARENA1');
   const [roomVisibility, setRoomVisibility] = useState<RoomVisibility>('public');
+  const [roomTier, setRoomTier] = useState<RoomTier>('normal');
   const [roomTitle, setRoomTitle] = useState<string>('');
   const [activeRooms, setActiveRooms] = useState<PublicRoomInfo[]>([]);
   const [roomsLoading, setRoomsLoading] = useState(false);
@@ -225,10 +236,14 @@ export default function App() {
       setAuthUser(user);
       if (user) {
         setAdminUnlocked(Boolean(user.isAdmin));
+        setOwnerUnlocked(Boolean(user.isOwner));
         engineRef.current?.setAdminUnlocked(Boolean(user.isAdmin));
+        engineRef.current?.setOwnerUnlocked(Boolean(user.isOwner));
       } else {
         setAdminUnlocked(false);
+        setOwnerUnlocked(false);
         engineRef.current?.setAdminUnlocked(false);
+        engineRef.current?.setOwnerUnlocked(false);
       }
     } catch {
       // Ignore offline fetch failure
@@ -313,7 +328,9 @@ export default function App() {
 
   useEffect(() => {
     engineRef.current?.setAdminUnlocked(Boolean(authUser?.isAdmin));
+    engineRef.current?.setOwnerUnlocked(Boolean(authUser?.isOwner));
     setAdminUnlocked(Boolean(authUser?.isAdmin));
+    setOwnerUnlocked(Boolean(authUser?.isOwner));
   }, [authUser]);
 
   useEffect(() => {
@@ -337,7 +354,7 @@ export default function App() {
 
   const recordRankingProgress = useCallback(
     async (completedRun: boolean, keepalive = false) => {
-      if (!authUser || authUser.isAdmin) return;
+      if (!authUser || authUser.isAdmin || authUser.isOwner) return;
       const adminUsed = engineRef.current?.wasAdminUsed() ?? false;
       const now = performance.now();
       const baseTime = lastSyncAtRef.current ?? sessionStartRef.current ?? now;
@@ -391,7 +408,7 @@ export default function App() {
   }, [hud.status, recordRankingProgress]);
 
   useEffect(() => {
-    if (hud.status !== 'PLAYING' || !authUser || authUser.isAdmin) return;
+    if (hud.status !== 'PLAYING' || !authUser || authUser.isAdmin || authUser.isOwner) return;
     const intervalId = window.setInterval(() => {
       void recordRankingProgress(false);
     }, 15000);
@@ -438,7 +455,9 @@ export default function App() {
       const user = data.user as AuthUser;
       setAuthUser(user);
       setAdminUnlocked(Boolean(user.isAdmin));
+      setOwnerUnlocked(Boolean(user.isOwner));
       engineRef.current?.setAdminUnlocked(Boolean(user.isAdmin));
+      engineRef.current?.setOwnerUnlocked(Boolean(user.isOwner));
       setAuthPassword('');
       void fetchRanking();
     } catch {
@@ -462,8 +481,11 @@ export default function App() {
     }
     setAuthUser(null);
     setAdminUnlocked(false);
+    setOwnerUnlocked(false);
     setShowAdmin(false);
+    setShowOwner(false);
     engineRef.current?.setAdminUnlocked(false);
+    engineRef.current?.setOwnerUnlocked(false);
   };
 
   const handleClaimAdmin = async (password: string): Promise<{ ok: boolean; error?: string }> => {
@@ -491,31 +513,62 @@ export default function App() {
     }
   };
 
+  const handleClaimOwner = async (password: string): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await fetch(`${SERVER_BASE}/api/owner/claim`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({ password }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.isOwner) {
+        engineRef.current?.sound.playHit();
+        return { ok: false, error: data.error || 'Chave Owner inválida.' };
+      }
+      if (password.trim()) {
+        engineRef.current?.setOwnerKey(password.trim());
+      }
+      await refreshAuth();
+      await fetchRanking();
+      engineRef.current?.sound.playMilestone();
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Erro de conexão com o servidor.' };
+    }
+  };
+
   const handleStart = useCallback(() => {
     if (!authUser) return;
     setShowInventory(false);
     setShowSkins(false);
     setShowAdmin(false);
+    setShowOwner(false);
     setShowRanking(false);
     setShowPublicRooms(false);
     engineRef.current?.startNewGame();
   }, [authUser]);
 
   const handleStartMultiplayer = useCallback(
-    (forcedCode?: string, forcedVisibility?: RoomVisibility) => {
+    (forcedCode?: string, forcedVisibility?: RoomVisibility, forcedTier?: RoomTier) => {
       if (!authUser) return;
       setShowInventory(false);
       setShowSkins(false);
       setShowAdmin(false);
+      setShowOwner(false);
       setShowRanking(false);
       setShowPublicRooms(false);
       const code = (forcedCode ?? roomCode).trim().toUpperCase() || 'ARENA1';
       const vis = forcedVisibility ?? roomVisibility;
+      const tier = forcedTier ?? roomTier;
       const title = vis === 'public' ? roomTitle.trim() : '';
       setRoomCode(code);
-      engineRef.current?.startMultiplayerGame(code, authUser.nick, vis, title);
+      engineRef.current?.startMultiplayerGame(code, authUser.nick, vis, title, tier);
     },
-    [authUser, roomCode, roomVisibility, roomTitle],
+    [authUser, roomCode, roomVisibility, roomTier, roomTitle],
   );
 
   useEffect(() => {
@@ -530,6 +583,7 @@ export default function App() {
         !showRanking &&
         !showSkins &&
         !showAdmin &&
+        !showOwner &&
         !showPublicRooms
       ) {
         e.preventDefault();
@@ -544,20 +598,30 @@ export default function App() {
         setShowInventory(false);
         setShowSkins(false);
         setShowAdmin(false);
+        setShowOwner(false);
         setShowRanking(false);
         setShowPublicRooms(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hud.status, authUser, showRanking, showSkins, showAdmin, showPublicRooms, handleStart]);
+  }, [
+    hud.status,
+    authUser,
+    showRanking,
+    showSkins,
+    showAdmin,
+    showOwner,
+    showPublicRooms,
+    handleStart,
+  ]);
 
   return (
     <div className="relative w-screen h-[100dvh] overflow-hidden bg-zinc-950">
       {/* Isolated WebGL Mount Container */}
       <div ref={mountRef} className="fixed inset-0 w-full h-full" />
 
-      {/* Global Admin Announcement Banner (All Rooms & Screens) */}
+      {/* Global Owner Announcement Banner (All or Special Rooms) */}
       {globalBanner && (
         <div className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-lg pointer-events-auto">
           <div className="bg-zinc-950/95 border-2 border-amber-400 rounded-2xl px-4 py-3 shadow-2xl flex items-start gap-3">
@@ -565,13 +629,25 @@ export default function App() {
               <Megaphone className="w-5 h-5" />
             </div>
             <div className="flex-1 min-w-0">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-game text-sm sm:text-base text-amber-300 truncate">
-                  {globalBanner.title}
-                </span>
-                <span className="text-[10px] font-semibold text-rose-300 shrink-0">
-                  Admin: {globalBanner.byName}
-                </span>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="bg-amber-400 text-zinc-950 text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0">
+                    OWNER
+                  </span>
+                  <span className="font-game text-sm sm:text-base text-amber-300 truncate">
+                    {globalBanner.title}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {globalBanner.audienceLabel && (
+                    <span className="bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[9px] font-bold px-1.5 py-0.5 rounded uppercase">
+                      {globalBanner.audienceLabel}
+                    </span>
+                  )}
+                  <span className="text-[10px] font-semibold text-amber-200">
+                    {globalBanner.byName}
+                  </span>
+                </div>
               </div>
               <p className="text-xs sm:text-sm text-white font-medium mt-0.5 break-words">
                 {globalBanner.text}
@@ -632,14 +708,20 @@ export default function App() {
               className="absolute top-0 left-0 flex flex-col items-center pointer-events-none"
             >
               <div
-                style={{ borderColor: b.isAdmin ? '#fb7185' : b.colorCss }}
+                style={{
+                  borderColor: b.isOwner ? '#fbbf24' : b.isAdmin ? '#fb7185' : b.colorCss,
+                }}
                 className="bg-white text-zinc-950 rounded-2xl px-2.5 py-1 shadow-xl border-2 text-[11px] sm:text-xs font-semibold leading-snug max-w-[190px] sm:max-w-[235px] break-words text-center"
               >
-                {b.isAdmin && (
+                {b.isOwner ? (
+                  <span className="bg-amber-400 text-zinc-950 text-[9px] font-bold px-1 py-0.2 rounded mr-1">
+                    OWNER
+                  </span>
+                ) : b.isAdmin ? (
                   <span className="bg-rose-600 text-white text-[9px] font-bold px-1 py-0.2 rounded mr-1">
                     ADMIN
                   </span>
-                )}
+                ) : null}
                 <span>{b.text}</span>
               </div>
               <div className="w-0 h-0 border-l-[6px] border-r-[6px] border-t-[7px] border-l-transparent border-r-transparent border-t-white -mt-[1px] drop-shadow" />
@@ -698,6 +780,7 @@ export default function App() {
           onOpenInventory={() => setShowInventory(true)}
           onOpenSkins={() => setShowSkins(true)}
           onOpenAdmin={() => setShowAdmin(true)}
+          onOpenOwner={() => setShowOwner(true)}
           onLeaveRoom={() => engineRef.current?.leaveToMenu()}
           onUseSkill={(slot) => engineRef.current?.useSkill(slot)}
           onAdvancePhase={() => engineRef.current?.advanceToUnlockedPhase()}
@@ -900,17 +983,40 @@ export default function App() {
                             {authUser.nick}
                           </span>
                         </div>
-                        {authUser.isAdmin && (
-                          <button
-                            type="button"
-                            onClick={() => setShowAdmin(true)}
-                            className="bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/70 text-rose-200 text-[10px] font-game px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0 cursor-pointer"
-                            title="Abrir Painel Admin"
-                          >
-                            <Crown className="w-2.5 h-2.5 text-rose-400" />
-                            <span>ADM</span>
-                          </button>
-                        )}
+                        <div className="flex items-center gap-1 shrink-0">
+                          {authUser.isOwner && (
+                            <button
+                              type="button"
+                              onClick={() => setShowOwner(true)}
+                              className="bg-amber-400/20 hover:bg-amber-400/35 border border-amber-400/80 text-amber-200 text-[10px] font-game px-1.5 py-0.5 rounded-md flex items-center gap-0.5 cursor-pointer"
+                              title="Abrir Painel Owner (Donos)"
+                            >
+                              <Crown className="w-2.5 h-2.5 text-amber-300" />
+                              <span>OWN</span>
+                            </button>
+                          )}
+                          {authUser.isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => setShowAdmin(true)}
+                              className="bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/70 text-rose-200 text-[10px] font-game px-1.5 py-0.5 rounded-md flex items-center gap-0.5 cursor-pointer"
+                              title="Abrir Painel Admin"
+                            >
+                              <Crown className="w-2.5 h-2.5 text-rose-400" />
+                              <span>ADM</span>
+                            </button>
+                          )}
+                          {!authUser.isOwner && !authUser.isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => setShowOwner(true)}
+                              className="bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-400 hover:text-amber-300 text-[9px] font-game px-1.5 py-0.5 rounded-md flex items-center gap-0.5 cursor-pointer"
+                              title="Ativar Owner / Dono"
+                            >
+                              <Crown className="w-2.5 h-2.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       <button
@@ -926,30 +1032,45 @@ export default function App() {
                       </button>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-1.5">
+                    <div className="grid grid-cols-3 gap-1">
                       <button
                         type="button"
                         onClick={() => setRoomVisibility('public')}
-                        className={`py-1 px-2 rounded-xl border text-[11px] font-game flex items-center justify-center gap-1 cursor-pointer transition ${
+                        className={`py-1 px-1.5 rounded-xl border text-[10px] sm:text-[11px] font-game flex items-center justify-center gap-1 cursor-pointer transition ${
                           roomVisibility === 'public'
                             ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
                             : 'bg-zinc-950 border-zinc-700 text-zinc-400 hover:text-zinc-200'
                         }`}
                       >
-                        <Globe className="w-3 h-3" />
+                        <Globe className="w-3 h-3 shrink-0" />
                         <span>Pública</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => setRoomVisibility('private')}
-                        className={`py-1 px-2 rounded-xl border text-[11px] font-game flex items-center justify-center gap-1 cursor-pointer transition ${
+                        className={`py-1 px-1.5 rounded-xl border text-[10px] sm:text-[11px] font-game flex items-center justify-center gap-1 cursor-pointer transition ${
                           roomVisibility === 'private'
                             ? 'bg-amber-500/20 border-amber-400 text-amber-200'
                             : 'bg-zinc-950 border-zinc-700 text-zinc-400 hover:text-zinc-200'
                         }`}
                       >
-                        <Lock className="w-3 h-3" />
+                        <Lock className="w-3 h-3 shrink-0" />
                         <span>Privada</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRoomTier((t) => (t === 'normal' ? 'especial' : 'normal'))
+                        }
+                        title="Marcar sala como Sala Especial (recebe avisos especiais dos Donos)"
+                        className={`py-1 px-1.5 rounded-xl border text-[10px] sm:text-[11px] font-game flex items-center justify-center gap-1 cursor-pointer transition ${
+                          roomTier !== 'normal'
+                            ? 'bg-amber-400/25 border-amber-400 text-amber-200'
+                            : 'bg-zinc-950 border-zinc-700 text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        <Crown className="w-3 h-3 shrink-0" />
+                        <span>Especial</span>
                       </button>
                     </div>
                   </div>
@@ -1018,9 +1139,10 @@ export default function App() {
                       <button
                         key={rm.code}
                         type="button"
-                        onClick={() => handleStartMultiplayer(rm.code, 'public')}
+                        onClick={() => handleStartMultiplayer(rm.code, 'public', rm.roomTier)}
                         className="bg-zinc-900 hover:bg-emerald-950/60 border border-emerald-500/45 rounded-lg px-2 py-0.5 text-[10px] font-num text-emerald-300 cursor-pointer transition truncate"
                       >
+                        {rm.roomTier && rm.roomTier !== 'normal' ? '★ ' : ''}
                         {rm.code} ({rm.players}/{rm.maxPlayers})
                       </button>
                     ))}
@@ -1141,70 +1263,35 @@ export default function App() {
             await fetchRanking();
           }}
           onClose={() => setShowAdmin(false)}
+          onRunSoloAction={(actionId) => engineRef.current?.runSoloPanelAction('admin', actionId)}
+          onRunMpAction={(actionId, targetId) =>
+            engineRef.current?.runMpPanelAction('admin', actionId, targetId)
+          }
           onSetSize={(m) => engineRef.current?.setAdminSize(m)}
-          onToggleGodMode={() => engineRef.current?.setGodMode(!hud.godMode)}
-          onToggleSpeedBoost={() => engineRef.current?.setAdminSpeedBoost(!hud.speedBoost)}
-          onHeal={() => engineRef.current?.adminHeal()}
-          onGiveAllItems={() => engineRef.current?.adminGiveAllItems()}
-          onClearEnemies={() => engineRef.current?.adminClearEnemies()}
+        />
+      )}
+
+      {showOwner && (
+        <OwnerModal
+          unlocked={ownerUnlocked}
+          hud={hud}
+          playerNick={authUser?.nick ?? 'Papa-Pau'}
+          serverBase={SERVER_BASE}
+          onClaimOwner={handleClaimOwner}
+          onListsChanged={async () => {
+            await refreshAuth();
+            await fetchRanking();
+          }}
+          onClose={() => setShowOwner(false)}
+          onRunSoloAction={(actionId) => engineRef.current?.runSoloPanelAction('owner', actionId)}
+          onRunMpAction={(actionId, targetId) =>
+            engineRef.current?.runMpPanelAction('owner', actionId, targetId)
+          }
+          onSetSize={(m) => engineRef.current?.setAdminSize(m)}
           onJumpPhase={(phase) => engineRef.current?.jumpToPhase(phase)}
-          onEquipAdminMinigun={() => engineRef.current?.equipAdminMinigun()}
-          onResetCooldowns={() => engineRef.current?.adminResetCooldowns()}
-          onToggleSkillsAllUnlocked={() =>
-            engineRef.current?.setSkillsAllUnlocked(!hud.skillsAllUnlocked)
+          onRoomAnnounce={(text) =>
+            engineRef.current?.adminTriggerAction({ action: 'announce', text })
           }
-          onToggleSuperDamage={() => engineRef.current?.setSuperDamage(!hud.superDamage)}
-          onToggleMegaMagnet={() => engineRef.current?.setMegaMagnet(!hud.megaMagnet)}
-          onToggleInfiniteFury={() => engineRef.current?.setInfiniteFury(!hud.infiniteFury)}
-          onToggleInfiniteShield={() => engineRef.current?.setInfiniteShield(!hud.infiniteShield)}
-          onDemolishAll={() => engineRef.current?.adminDemolishAll()}
-          onMeteorShower={() => engineRef.current?.adminMeteorShower()}
-          onFreezeEnemies={() => engineRef.current?.adminFreezeEnemies()}
-          onSpawnPhaseBoss={() => engineRef.current?.adminSpawnPhaseBoss()}
-          onDoubleSize={() => engineRef.current?.adminDoubleSize()}
-          onTitanHp={() => engineRef.current?.adminTitanHp()}
-          onSpawnCrowBoss={() =>
-            engineRef.current?.spawnBoss({
-              tier: 'p2_boss1',
-              isLakersCrow: true,
-              name: 'CHEFÃO: CORVO DOS LAKERS #67',
-              hp: 2600,
-              radius: 9.2,
-              speed: 16,
-              colorHex: 0xfacc15,
-            })
-          }
-          onSpawnExuBoss={() =>
-            engineRef.current?.spawnBoss({
-              tier: 'p2_boss2',
-              isExuBolinha: true,
-              name: 'CHEFÃO FINAL: EXU BOLINHA',
-              hp: 3400,
-              radius: 9.5,
-              speed: 17,
-              colorHex: 0x0c0c0e,
-            })
-          }
-          onToggleOneHitKill={() => engineRef.current?.setSoloOneHitKill(!hud.oneHitKill)}
-          onToggleAutoAim={() => engineRef.current?.setSoloAutoAim(!hud.autoAim)}
-          onToggleVampireMode={() => engineRef.current?.setSoloVampireMode(!hud.vampireMode)}
-          onToggleSoloLowGravity={() => engineRef.current?.setSoloLowGravity(!hud.lowGravity)}
-          onToggleGiantBite={() => engineRef.current?.setSoloGiantBite(!hud.giantBite)}
-          onSoloTimeSlow={() => engineRef.current?.adminSoloTimeSlow()}
-          onSoloInvisibility={() => engineRef.current?.adminSoloInvisibility()}
-          onToggleUnlimitedDash={() =>
-            engineRef.current?.setSoloUnlimitedDash(!hud.unlimitedDash)
-          }
-          onToggleWeaponsPhase1={() =>
-            engineRef.current?.setSoloWeaponsPhase1(!hud.weaponsPhase1)
-          }
-          onSpawnPreyHorde={() => engineRef.current?.adminSpawnPreyHorde()}
-          onNukeArena={() => engineRef.current?.adminNukeArena()}
-          onRainRelics={() => engineRef.current?.adminRainRelics()}
-          onEarthquake={() => engineRef.current?.adminEarthquake()}
-          onMaxFuryInstant={() => engineRef.current?.adminMaxFuryInstant()}
-          onCompletePhaseObjective={() => engineRef.current?.adminCompletePhaseObjective()}
-          onMpAction={(action) => engineRef.current?.adminTriggerAction(action)}
         />
       )}
 
@@ -1220,7 +1307,7 @@ export default function App() {
         <RankingModal
           entries={ranking}
           currentNick={authUser?.nick ?? null}
-          isAdmin={Boolean(authUser?.isAdmin)}
+          isAdmin={Boolean(authUser?.isAdmin || authUser?.isOwner)}
           loading={rankingLoading}
           onRefresh={fetchRanking}
           onClose={() => setShowRanking(false)}
@@ -1232,12 +1319,15 @@ export default function App() {
           rooms={activeRooms}
           loading={roomsLoading}
           onRefresh={fetchRooms}
-          onJoinRoom={(code) => handleStartMultiplayer(code, 'public')}
+          onJoinRoom={(code) => {
+            const rm = activeRooms.find((r) => r.code === code);
+            handleStartMultiplayer(code, 'public', rm?.roomTier);
+          }}
           onCreatePublicRoom={() => {
             setShowPublicRooms(false);
             setRoomVisibility('public');
             const randomCode = `SALA${Math.floor(100 + Math.random() * 900)}`;
-            handleStartMultiplayer(randomCode, 'public');
+            handleStartMultiplayer(randomCode, 'public', roomTier);
           }}
           onClose={() => setShowPublicRooms(false)}
         />
