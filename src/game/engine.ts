@@ -80,6 +80,10 @@ import {
 } from './models';
 import { AdminSyncPayload, MultiplayerClient } from './net';
 import {
+  AbuseEventTheme,
+  AbuseParticleMode,
+  ActiveRoomEvent,
+  ADMIN_ABUSE_EVENTS,
   AdminMpAction,
   AdminRoomSettings,
   BossVisualKind,
@@ -94,6 +98,7 @@ import {
   ITEM_CATALOG,
   InventorySlot,
   ItemId,
+  NetBossState,
   NetChatMessage,
   NetKillFeedEntry,
   NetLootState,
@@ -235,6 +240,10 @@ interface VehicleEntity {
 }
 
 interface BossEntity {
+  netId?: string;
+  netTargetX?: number;
+  netTargetZ?: number;
+  netTargetRot?: number;
   x: number;
   z: number;
   vx: number;
@@ -562,6 +571,14 @@ export class PapaPau3DEngine {
   private netSlowChat = false;
   private netFastRespawn = false;
   private netHostName = '';
+  private netActiveEvent: ActiveRoomEvent | null = null;
+  private netFreeAdminActive = false;
+  private netFreeAdminEndsAt = 0;
+  private netBossHitAccum = 0;
+  private netBossHitLastSentAt = 0;
+  private currentEventTheme: AbuseEventTheme = 'night';
+  private currentParticleMode: AbuseParticleMode = 'none';
+  private eventParticleTimer = 0;
   private netFrozenTimer = 0;
   private netInvisibleTimer = 0;
   private netSyncTimer = 0;
@@ -973,6 +990,9 @@ export class PapaPau3DEngine {
         this.netSlowChat = Boolean(data.settings?.slowChat);
         this.netFastRespawn = Boolean(data.settings?.fastRespawn);
         this.netHostName = data.settings?.hostName ?? this.netHostName;
+        this.netActiveEvent = data.settings?.activeEvent ?? null;
+        this.netFreeAdminActive = Boolean(data.settings?.freeAdminActive);
+        this.netFreeAdminEndsAt = Number(data.settings?.freeAdminEndsAt || 0);
         this.netChatMessages = Array.isArray(data.chatHistory) ? data.chatHistory : [];
         this.netChatMuted = Boolean(data.chatMuted);
         this.chatBubblesByPlayer.clear();
@@ -989,9 +1009,16 @@ export class PapaPau3DEngine {
         this.syncPlayerScale();
 
         this.buildOpenArenaWorld(data.worldSeed);
+        if (this.netActiveEvent) {
+          this.applyEventAtmosphere(this.netActiveEvent.theme, this.netActiveEvent.particleMode, true);
+        } else {
+          this.currentEventTheme = 'night';
+          this.currentParticleMode = 'none';
+        }
         this.spawnInitialActors(true);
         this.reconcileRemotePlayers(data.players);
         this.syncServerLoots(data.loots);
+        this.syncServerBoss(data.boss ?? null);
         this.netLeaderboard = [...data.players].sort(
           (a, b) => b.meters - a.meters || b.kills - a.kills,
         );
@@ -1005,7 +1032,7 @@ export class PapaPau3DEngine {
         );
         this.emitHudSnapshot();
       },
-      onState: (players, loots, settings?: AdminRoomSettings) => {
+      onState: (players, loots, settings?: AdminRoomSettings, boss?: NetBossState | null) => {
         if (this.gameMode !== 'multiplayer' || this.status !== 'PLAYING') return;
         if (settings) {
           this.netPvpEnabled = settings.pvpEnabled;
@@ -1020,9 +1047,22 @@ export class PapaPau3DEngine {
           if (typeof settings.slowChat === 'boolean') this.netSlowChat = settings.slowChat;
           if (typeof settings.fastRespawn === 'boolean') this.netFastRespawn = settings.fastRespawn;
           if (settings.hostName) this.netHostName = settings.hostName;
+          const prevEvId = this.netActiveEvent?.id ?? null;
+          this.netActiveEvent = settings.activeEvent ?? null;
+          this.netFreeAdminActive = Boolean(settings.freeAdminActive);
+          this.netFreeAdminEndsAt = Number(settings.freeAdminEndsAt || 0);
+          const nextEvId = this.netActiveEvent?.id ?? null;
+          if (prevEvId !== nextEvId) {
+            if (this.netActiveEvent) {
+              this.applyEventAtmosphere(this.netActiveEvent.theme, this.netActiveEvent.particleMode, true);
+            } else {
+              this.applyEventAtmosphere('night', 'none', true);
+            }
+          }
         }
         this.reconcileRemotePlayers(players);
         this.syncServerLoots(loots);
+        this.syncServerBoss(boss ?? null);
         this.netLeaderboard = [...players].sort(
           (a, b) => b.meters - a.meters || b.kills - a.kills,
         );
@@ -1248,6 +1288,46 @@ export class PapaPau3DEngine {
         this.sound.playMilestone();
         this.emitHudSnapshot();
       },
+      onBossSpawn: (boss) => {
+        if (this.gameMode !== 'multiplayer' || this.status !== 'PLAYING') return;
+        this.syncServerBoss(boss);
+        this.sound.playMilestone();
+        this.screenShake = Math.max(this.screenShake, 1.5);
+        this.emitHudSnapshot();
+      },
+      onBossDefeated: (bossName, killerName, rewardMeters) => {
+        if (this.gameMode !== 'multiplayer') return;
+        if (this.boss) {
+          this.createParticles(this.boss.x, 5, this.boss.z, 0xfacc15, 36, 28);
+          this.actorsGroup.remove(this.boss.mesh);
+          this.boss = null;
+        }
+        this.sound.playMilestone();
+        this.screenShake = Math.max(this.screenShake, 2.0);
+        this.showBanner(
+          `${bossName} DERROTADO!`,
+          `${killerName} deu o golpe final! (+${rewardMeters}m e caixas raras!)`,
+          1,
+          3600,
+        );
+        this.emitHudSnapshot();
+      },
+      onAdminAbuseEvent: (event, soundKind) => {
+        if (this.gameMode !== 'multiplayer') return;
+        this.netActiveEvent = event;
+        this.netFreeAdminActive = Boolean(event?.freeAdmin);
+        this.netFreeAdminEndsAt = event?.freeAdmin ? event.endsAt : 0;
+        if (event) {
+          this.applyEventAtmosphere(event.theme, event.particleMode, true);
+        } else {
+          this.applyEventAtmosphere('night', 'none', true);
+        }
+        if (soundKind !== 'stop') {
+          this.sound.playMilestone();
+          this.screenShake = Math.max(this.screenShake, 1.2);
+        }
+        this.emitHudSnapshot();
+      },
       onRoomReset: (data) => {
         if (this.gameMode !== 'multiplayer') return;
         this.netWorldSeed = data.worldSeed;
@@ -1261,6 +1341,9 @@ export class PapaPau3DEngine {
         this.netRoomLocked = Boolean(data.settings.roomLocked);
         this.netSlowChat = Boolean(data.settings.slowChat);
         this.netFastRespawn = Boolean(data.settings.fastRespawn);
+        this.netActiveEvent = data.settings.activeEvent ?? null;
+        this.netFreeAdminActive = Boolean(data.settings.freeAdminActive);
+        this.netFreeAdminEndsAt = Number(data.settings.freeAdminEndsAt || 0);
         this.netAlive = true;
         this.netRespawnTimer = 0;
         this.netEliminatedBy = null;
@@ -1278,9 +1361,11 @@ export class PapaPau3DEngine {
         this.aimReticleMesh.visible = true;
         this.syncPlayerScale();
         this.buildOpenArenaWorld(data.worldSeed);
+        this.applyEventAtmosphere('night', 'none', true);
         this.spawnInitialActors(true);
         this.reconcileRemotePlayers(data.players);
         this.syncServerLoots(data.loots);
+        this.syncServerBoss(data.boss ?? null);
         this.sound.playMilestone();
         this.showBanner('ARENA REINICIADA!', 'NOVA ARENA ABERTA GERADA PELO OWNER — BOA CAÇADA!', 1, 3200);
         this.emitHudSnapshot();
@@ -3235,6 +3320,8 @@ export class PapaPau3DEngine {
     this.panelToggles = {};
     this.netFrozenTimer = 0;
     this.netInvisibleTimer = 0;
+    this.netBossHitAccum = 0;
+    this.netBossHitLastSentAt = 0;
     this.previousWeaponIndex = 1;
     if (this.tabHoldTimer !== null) {
       window.clearTimeout(this.tabHoldTimer);
@@ -3759,6 +3846,46 @@ export class PapaPau3DEngine {
     });
   }
 
+  private syncServerBoss(sb: NetBossState | null): void {
+    if (!sb) {
+      if (this.boss && this.boss.netId) {
+        this.actorsGroup.remove(this.boss.mesh);
+        this.boss = null;
+        this.emitHudSnapshot();
+      }
+      return;
+    }
+    if (!this.boss || this.boss.netId !== sb.id) {
+      this.spawnBoss({
+        tier: 'mp_boss',
+        bossKind: sb.bossKind,
+        isExuBolinha: sb.isExuBolinha,
+        isLakersCrow: sb.isLakersCrow,
+        phaseAccentHex: sb.phaseAccentHex,
+        name: sb.name,
+        hp: sb.maxHp,
+        radius: sb.radius,
+        speed: 18,
+        colorHex: sb.colorHex,
+        initialX: sb.x,
+        initialZ: sb.z,
+      });
+      if (this.boss) {
+        this.boss.netId = sb.id;
+      }
+    }
+    if (this.boss) {
+      this.boss.hp = sb.hp;
+      this.boss.maxHp = sb.maxHp;
+      this.boss.netTargetX = sb.x;
+      this.boss.netTargetZ = sb.z;
+      this.boss.netTargetRot = sb.facingAngle;
+      if (sb.chargeActive) {
+        this.boss.chargeTimer = Math.max(this.boss.chargeTimer, 0.35);
+      }
+    }
+  }
+
   public spawnBoss(customConfig?: {
     tier: string;
     bossKind?: BossVisualKind;
@@ -3773,6 +3900,8 @@ export class PapaPau3DEngine {
     speed: number;
     colorHex: number;
     rewardMeters?: number;
+    initialX?: number;
+    initialZ?: number;
   }): void {
     if (this.boss) {
       this.actorsGroup.remove(this.boss.mesh);
@@ -3806,8 +3935,11 @@ export class PapaPau3DEngine {
                 ? 'cosmic_emperor'
                 : 'lakers_crow');
 
-    const bx = Math.max(-HALF_WORLD + 20, Math.min(HALF_WORLD - 20, this.player.x + 44));
-    const bz = this.player.z;
+    const bx =
+      typeof customConfig?.initialX === 'number'
+        ? customConfig.initialX
+        : Math.max(-HALF_WORLD + 20, Math.min(HALF_WORLD - 20, this.player.x + 44));
+    const bz = typeof customConfig?.initialZ === 'number' ? customConfig.initialZ : this.player.z;
 
     if (kind === 'exu_bolinha') {
       const rig = createExuBolinhaRig(this.shadowTex);
@@ -4861,7 +4993,8 @@ export class PapaPau3DEngine {
       this.emitHudSnapshot();
       return;
     }
-    if (role === 'admin' && !this.adminUnlocked && !this.ownerUnlocked) {
+    const freeAdmin = this.netFreeAdminActive || this.netFreeAdminEndsAt > Date.now();
+    if (role === 'admin' && !this.adminUnlocked && !this.ownerUnlocked && !freeAdmin) {
       this.netError = 'Ative sua conta Admin ou Owner antes de usar este painel.';
       this.sound.playHit();
       this.emitHudSnapshot();
@@ -4900,6 +5033,46 @@ export class PapaPau3DEngine {
     );
   }
 
+  public triggerAdminAbuseEvent(eventId: string): void {
+    if (!this.ownerUnlocked) {
+      this.netError = 'Apenas Owners podem acionar o painel Admin Abuse.';
+      this.sound.playHit();
+      this.emitHudSnapshot();
+      return;
+    }
+    if (this.gameMode === 'multiplayer') {
+      if (!this.netConnected) {
+        this.netError = 'Conexão multiplayer desconectada.';
+        this.emitHudSnapshot();
+        return;
+      }
+      this.netError = null;
+      this.net.sendAdminAbuseEvent(eventId, this.adminKey, this.ownerKey);
+      return;
+    }
+    // Solo local preview for Owners
+    const ev = ADMIN_ABUSE_EVENTS.find((item) => item.id === eventId);
+    if (!ev) return;
+    if (eventId === 'ev_stop_events') {
+      this.applyEventAtmosphere('night', 'none');
+      this.showBanner('EVENTOS ENCERRADOS', 'Atmosfera padrão restaurada.', this.phase, 2500);
+      return;
+    }
+    this.ensureSoloPlayingFromMenu();
+    this.applyEventAtmosphere(ev.theme, ev.particleMode);
+    this.sound.playMilestone();
+    this.screenShake = Math.max(this.screenShake, 1.4);
+    this.showBanner(`EVENTO: ${ev.name.toUpperCase()}`, ev.desc, this.phase, 3200);
+    if (ev.id === 'ev_boss_lakers') this.runSoloPanelAction('owner', 'own_s_boss_crow');
+    else if (ev.id === 'ev_boss_exu' || ev.id === 'ev_sexta_13') this.runSoloPanelAction('owner', 'own_s_boss_exu');
+    else if (ev.id === 'ev_boss_kaiju') this.runSoloPanelAction('owner', 'own_s_boss_kaiju');
+    else if (ev.id === 'ev_boss_exu_omega') this.runSoloPanelAction('owner', 'own_s_boss_exu_omega');
+    else if (ev.id === 'ev_boss_zeus') this.runSoloPanelAction('owner', 'own_s_boss_zeus');
+    else if (ev.id === 'ev_free_minigun') this.runSoloPanelAction('owner', 'own_s_minigun_admin');
+    else if (ev.id === 'ev_meteor_apocalypse') this.runSoloPanelAction('owner', 'own_s_meteor_storm');
+    else if (ev.id === 'ev_nuke_party') this.runSoloPanelAction('owner', 'own_s_nuke_arena');
+  }
+
   public sendChatMessage(text: string): void {
     if (this.gameMode !== 'multiplayer') return;
     this.net.sendChat(text);
@@ -4910,15 +5083,36 @@ export class PapaPau3DEngine {
   }
 
   private applySkyTheme(theme: 'night' | 'blood' | 'emerald' | 'sunset' | 'arctic' | 'neon'): void {
-    const map: Record<typeof theme, { bg: number; fog: number; dens: number; sky: number; gnd: number; key: number; label: string }> = {
+    this.applyEventAtmosphere(theme, 'none');
+  }
+
+  private applyEventAtmosphere(
+    theme: AbuseEventTheme,
+    particleMode: AbuseParticleMode = 'none',
+    silent = false,
+  ): void {
+    const map: Record<AbuseEventTheme, { bg: number; fog: number; dens: number; sky: number; gnd: number; key: number; label: string }> = {
       night: { bg: 0x070d1b, fog: 0x070d1b, dens: 0.0046, sky: 0x60a5fa, gnd: 0x0f1f14, key: 0xc7d2fe, label: 'Noite Clássica' },
       blood: { bg: 0x24060b, fog: 0x2f0810, dens: 0.0038, sky: 0xf87171, gnd: 0x3b0712, key: 0xfca5a5, label: 'Lua Sangrenta' },
       emerald: { bg: 0x041d15, fog: 0x062c20, dens: 0.0034, sky: 0x34d399, gnd: 0x064e3b, key: 0xa7f3d0, label: 'Mata Mística' },
       sunset: { bg: 0x3b180e, fog: 0x4a2010, dens: 0.0026, sky: 0xfdba74, gnd: 0x451a03, key: 0xfde047, label: 'Crepúsculo' },
       arctic: { bg: 0x0b2239, fog: 0x163859, dens: 0.0028, sky: 0xbae6fd, gnd: 0x0c4a6e, key: 0xe0f2fe, label: 'Nevasca Ártica' },
       neon: { bg: 0x120628, fog: 0x1e093d, dens: 0.0028, sky: 0xe879f9, gnd: 0x2e1065, key: 0x38bdf8, label: 'Cyber Neon' },
+      halloween: { bg: 0x1c0824, fog: 0x2c0e1c, dens: 0.0048, sky: 0xf97316, gnd: 0x2e1065, key: 0xfb923c, label: 'Halloween' },
+      natal: { bg: 0x091d34, fog: 0x123254, dens: 0.0032, sky: 0xe0f2fe, gnd: 0x14532d, key: 0xfecaca, label: 'Natal Nevado' },
+      ano_novo: { bg: 0x120e24, fog: 0x1f193d, dens: 0.0024, sky: 0xfde047, gnd: 0x312e81, key: 0xfef08a, label: 'Ano Novo' },
+      pascoa: { bg: 0x1f142e, fog: 0x2e1c47, dens: 0.0022, sky: 0xf9a8d4, gnd: 0x065f46, key: 0xfde68a, label: 'Páscoa' },
+      carnaval: { bg: 0x1e0836, fog: 0x2f0d54, dens: 0.0025, sky: 0xe879f9, gnd: 0x4c1d95, key: 0x22d3ee, label: 'Carnaval' },
+      dia_mortos: { bg: 0x210529, fog: 0x3b0740, dens: 0.0036, sky: 0xc084fc, gnd: 0x4a044e, key: 0xfbbf24, label: 'Dia dos Mortos' },
+      sao_joao: { bg: 0x261006, fog: 0x3b1a09, dens: 0.0030, sky: 0xfb923c, gnd: 0x431407, key: 0xfde047, label: 'São João' },
+      toxic: { bg: 0x091804, fog: 0x132e08, dens: 0.0044, sky: 0xa3e635, gnd: 0x1a2e05, key: 0xd9f99d, label: 'Surto Tóxico' },
+      cosmic: { bg: 0x05081f, fog: 0x0d1440, dens: 0.0024, sky: 0x818cf8, gnd: 0x1e1b4b, key: 0x38bdf8, label: 'Cosmos' },
+      gold: { bg: 0x241903, fog: 0x3b2a06, dens: 0.0025, sky: 0xfef08a, gnd: 0x422006, key: 0xfde047, label: 'Ouro Supremo' },
+      eclipse: { bg: 0x030308, fog: 0x090912, dens: 0.0062, sky: 0xef4444, gnd: 0x09090b, key: 0x991b1b, label: 'Eclipse Total' },
     };
-    const t = map[theme];
+    const t = map[theme] ?? map.night;
+    this.currentEventTheme = theme;
+    this.currentParticleMode = particleMode;
     this.scene.background = new THREE.Color(t.bg);
     const fog = this.scene.fog as THREE.FogExp2;
     fog.color.setHex(t.fog);
@@ -4929,8 +5123,10 @@ export class PapaPau3DEngine {
     this.hemiLight.color.setHex(t.sky);
     this.hemiLight.groundColor.setHex(t.gnd);
     this.keyLight.color.setHex(t.key);
-    this.sound.playMilestone();
-    this.addFloatingText(this.player.x, 8, this.player.z, `CLIMA: ${t.label.toUpperCase()}!`, '#38bdf8');
+    if (!silent) {
+      this.sound.playMilestone();
+      this.addFloatingText(this.player.x, 8, this.player.z, `CLIMA: ${t.label.toUpperCase()}!`, '#38bdf8');
+    }
     this.emitHudSnapshot();
   }
 
@@ -6581,6 +6777,26 @@ export class PapaPau3DEngine {
 
   private damageBoss(dmg: number): void {
     if (!this.boss || this.boss.hp <= 0) return;
+    if (this.gameMode === 'multiplayer') {
+      if (!this.netAlive) return;
+      const relicMult = this.equippedRelic === 'relic_crown' ? 1.35 : 1.0;
+      const finalDmg = Math.max(1, Math.round(dmg * relicMult));
+      this.boss.hitFlash = 0.12;
+      this.boss.hp = Math.max(1, this.boss.hp - finalDmg);
+      this.netBossHitAccum += finalDmg;
+      const nowMs = performance.now();
+      if (this.netBossHitAccum >= 25 || finalDmg >= 40 || nowMs - this.netBossHitLastSentAt >= 65) {
+        this.net.sendBossHit(this.netBossHitAccum);
+        this.netBossHitAccum = 0;
+        this.netBossHitLastSentAt = nowMs;
+      }
+      this.createParticles(this.boss.x, 4, this.boss.z, 0xef4444, 8, 14);
+      if (finalDmg >= 8) {
+        this.addFloatingText(this.boss.x, 11, this.boss.z, `-${finalDmg}`, '#fca5a5');
+      }
+      return;
+    }
+
     const relicMult = this.equippedRelic === 'relic_crown' ? 1.35 : 1.0;
     const finalDmg = this.gameMode === 'solo' && this.soloOneHitKill ? 999999 : Math.round(dmg * relicMult);
     this.boss.hp = Math.max(0, this.boss.hp - finalDmg);
@@ -7665,34 +7881,38 @@ export class PapaPau3DEngine {
       }
     }
 
-    // Update Boss (paused while frozen)
-    if (this.boss && this.freezeEnemiesTimer <= 0) {
+    // Ambient Admin Abuse Event Particles
+    if (this.currentParticleMode !== 'none') {
+      this.eventParticleTimer -= dt;
+      if (this.eventParticleTimer <= 0) {
+        this.eventParticleTimer = 0.14;
+        const px = this.player.x + (Math.random() - 0.5) * 85;
+        const pz = this.player.z + (Math.random() - 0.5) * 85;
+        const py = this.currentParticleMode === 'fire' ? 1.5 : 18 + Math.random() * 14;
+        const paletteMap: Record<AbuseParticleMode, number[]> = {
+          none: [0xffffff],
+          snow: [0xe0f2fe, 0xffffff],
+          confetti: [0xf472b6, 0x38bdf8, 0xfacc15, 0x34d399, 0xa855f7],
+          fire: [0xf97316, 0xef4444, 0xfacc15],
+          bats: [0x9333ea, 0x18181b, 0xf97316],
+          toxic: [0xa3e635, 0x4d7c0f],
+          stars: [0xfef08a, 0x38bdf8, 0xc084fc],
+          lightning: [0x38bdf8, 0x22d3ee, 0xfef08a],
+        };
+        const colors = paletteMap[this.currentParticleMode] || [0xffffff];
+        const chosenColor = colors[Math.floor(Math.random() * colors.length)];
+        this.createParticles(px, py, pz, chosenColor, 2, this.currentParticleMode === 'snow' ? 5 : 11);
+      }
+    }
+
+    // Update Boss (Server-synced in MP; Local simulation in Solo)
+    if (this.boss && (this.gameMode === 'multiplayer' || this.freezeEnemiesTimer <= 0)) {
       const b = this.boss;
       if (b.hitFlash > 0) {
         b.hitFlash -= enemyDt;
         b.flashMat.color.setHex(b.hitFlash > 0 ? 0xffffff : b.baseColorHex);
       }
       b.animPhase += enemyDt * 5;
-      b.attackTimer -= enemyDt;
-
-      const bdx = this.player.x - b.x;
-      const bdz = this.player.z - b.z;
-      const bdist = Math.hypot(bdx, bdz);
-
-      if (bdist > 0.1) {
-        const spdMult = b.chargeTimer > 0 ? 2.1 : 1.0;
-        if (b.chargeTimer > 0) b.chargeTimer -= enemyDt;
-        b.vx = (bdx / bdist) * b.speed * spdMult;
-        b.vz = (bdz / bdist) * b.speed * spdMult;
-      }
-
-      b.x = Math.max(-HALF_WORLD + b.radius, Math.min(HALF_WORLD - b.radius, b.x + b.vx * enemyDt));
-      b.z = Math.max(-HALF_WORLD + b.radius, Math.min(HALF_WORLD - b.radius, b.z + b.vz * enemyDt));
-      b.mesh.position.set(b.x, 0, b.z);
-      if (bdist > 0.1) {
-        b.mesh.rotation.y = Math.atan2(bdx, bdz);
-      }
-
       if (b.wingLeft && b.wingRight) {
         const flap = Math.sin(b.animPhase * 1.6) * 0.45;
         b.wingLeft.rotation.z = flap;
@@ -7714,67 +7934,109 @@ export class PapaPau3DEngine {
         b.haloGroup.rotation.z = -this.elapsed * 1.9;
       }
 
-      if (b.attackTimer <= 0 && bdist > 0.1 && !(this.gameMode === 'solo' && this.soloInvisibleTimer > 0)) {
-        const isFinal = b.tier === 'p2_boss2' || b.tier === 'p5_boss' || b.tier === 'p6_boss' || this.phase >= 7;
-        b.attackTimer = b.tier === 'p20_boss' ? 0.95 : b.tier === 'p6_boss' || this.phase >= 7 ? 1.15 : isFinal ? 1.5 : 2.05;
-        b.chargeTimer = isFinal ? 0.85 : 0.65;
-        const baseAng = Math.atan2(bdx, bdz);
-        const spreadCount = b.tier === 'p20_boss' ? 6 : b.tier === 'p6_boss' || this.phase >= 7 ? 5 : isFinal ? 4 : 2;
-        const shotColor =
-          b.bossKind === 'zeus'
-            ? 0xfef08a
-            : b.bossKind === 'el_rubio'
-              ? 0xfacc15
-              : b.bossKind === 'kaiju'
-                ? 0x38bdf8
-                : b.bossKind === 'forest_alpha'
-                  ? 0x34d399
-                  : b.tier === 'p6_boss'
-                    ? 0x22d3ee
-                    : b.tier === 'p5_boss'
-                      ? 0xf97316
-                      : isFinal
-                        ? 0xef4444
-                        : 0xf97316;
-        for (let sp = -spreadCount; sp <= spreadCount; sp++) {
-          const shotAng = baseAng + sp * 0.19;
-          const shotSpd = b.tier === 'p6_boss' || this.phase >= 7 ? 48 : isFinal ? 42 : 36;
-          this.spawnProjectile(
-            this.enemyBullets,
-            b.x + Math.sin(shotAng) * b.radius * 0.85,
-            3.0,
-            b.z + Math.cos(shotAng) * b.radius * 0.85,
-            Math.sin(shotAng) * shotSpd,
-            0,
-            Math.cos(shotAng) * shotSpd,
-            isFinal ? 20 : 16,
-            shotColor,
-            false,
-            0.75,
-            2.8,
-            true,
-          );
+      if (this.gameMode === 'multiplayer') {
+        const tx = typeof b.netTargetX === 'number' ? b.netTargetX : b.x;
+        const tz = typeof b.netTargetZ === 'number' ? b.netTargetZ : b.z;
+        b.x = THREE.MathUtils.damp(b.x, tx, 11, dt);
+        b.z = THREE.MathUtils.damp(b.z, tz, 11, dt);
+        b.mesh.position.set(b.x, 0, b.z);
+        if (typeof b.netTargetRot === 'number') {
+          let rdiff = b.netTargetRot - b.mesh.rotation.y;
+          while (rdiff > Math.PI) rdiff -= Math.PI * 2;
+          while (rdiff < -Math.PI) rdiff += Math.PI * 2;
+          b.mesh.rotation.y += rdiff * Math.min(1, dt * 12);
         }
-      }
-
-      if (this.netAlive && bdist < pRadius + b.radius * 0.8) {
-        const isAttacking = isSurging || furyOn || this.player.dashTimer > 0;
-        if (isAttacking && b.hitFlash <= 0) {
-          const dmg = isSurging ? 380 : furyOn ? 260 : 180;
-          this.damageBoss(dmg);
-          if (this.boss && bdist > 0.1) {
-            this.boss.x -= (bdx / bdist) * 8;
-            this.boss.z -= (bdz / bdist) * 8;
+        const bdist = Math.hypot(this.player.x - b.x, this.player.z - b.z);
+        if (this.netAlive && bdist < pRadius + b.radius * 0.85) {
+          const isAttacking = isSurging || furyOn || this.player.dashTimer > 0;
+          if (isAttacking && b.hitFlash <= 0) {
+            const dmg = isSurging ? 380 : furyOn ? 260 : 180;
+            this.damageBoss(dmg);
           }
-        } else if (!isAttacking && this.player.invulnTimer <= 0 && !(this.gameMode === 'solo' && this.soloInvisibleTimer > 0)) {
-          this.player.hp -= 16;
-          this.player.invulnTimer = 0.9;
-          this.screenShake = 1.4;
-          this.sound.playHit();
-          this.addFloatingText(this.player.x, 7, this.player.z, '-16 HP!', '#f87171');
-          if (this.player.hp <= 0) {
-            this.endGame();
-            return;
+        }
+      } else {
+        b.attackTimer -= enemyDt;
+
+        const bdx = this.player.x - b.x;
+        const bdz = this.player.z - b.z;
+        const bdist = Math.hypot(bdx, bdz);
+
+        if (bdist > 0.1) {
+          const spdMult = b.chargeTimer > 0 ? 2.1 : 1.0;
+          if (b.chargeTimer > 0) b.chargeTimer -= enemyDt;
+          b.vx = (bdx / bdist) * b.speed * spdMult;
+          b.vz = (bdz / bdist) * b.speed * spdMult;
+        }
+
+        b.x = Math.max(-HALF_WORLD + b.radius, Math.min(HALF_WORLD - b.radius, b.x + b.vx * enemyDt));
+        b.z = Math.max(-HALF_WORLD + b.radius, Math.min(HALF_WORLD - b.radius, b.z + b.vz * enemyDt));
+        b.mesh.position.set(b.x, 0, b.z);
+        if (bdist > 0.1) {
+          b.mesh.rotation.y = Math.atan2(bdx, bdz);
+        }
+
+        if (b.attackTimer <= 0 && bdist > 0.1 && !(this.gameMode === 'solo' && this.soloInvisibleTimer > 0)) {
+          const isFinal = b.tier === 'p2_boss2' || b.tier === 'p5_boss' || b.tier === 'p6_boss' || this.phase >= 7;
+          b.attackTimer = b.tier === 'p20_boss' ? 0.95 : b.tier === 'p6_boss' || this.phase >= 7 ? 1.15 : isFinal ? 1.5 : 2.05;
+          b.chargeTimer = isFinal ? 0.85 : 0.65;
+          const baseAng = Math.atan2(bdx, bdz);
+          const spreadCount = b.tier === 'p20_boss' ? 6 : b.tier === 'p6_boss' || this.phase >= 7 ? 5 : isFinal ? 4 : 2;
+          const shotColor =
+            b.bossKind === 'zeus'
+              ? 0xfef08a
+              : b.bossKind === 'el_rubio'
+                ? 0xfacc15
+                : b.bossKind === 'kaiju'
+                  ? 0x38bdf8
+                  : b.bossKind === 'forest_alpha'
+                    ? 0x34d399
+                    : b.tier === 'p6_boss'
+                      ? 0x22d3ee
+                      : b.tier === 'p5_boss'
+                        ? 0xf97316
+                        : isFinal
+                          ? 0xef4444
+                          : 0xf97316;
+          for (let sp = -spreadCount; sp <= spreadCount; sp++) {
+            const shotAng = baseAng + sp * 0.19;
+            const shotSpd = b.tier === 'p6_boss' || this.phase >= 7 ? 48 : isFinal ? 42 : 36;
+            this.spawnProjectile(
+              this.enemyBullets,
+              b.x + Math.sin(shotAng) * b.radius * 0.85,
+              3.0,
+              b.z + Math.cos(shotAng) * b.radius * 0.85,
+              Math.sin(shotAng) * shotSpd,
+              0,
+              Math.cos(shotAng) * shotSpd,
+              isFinal ? 20 : 16,
+              shotColor,
+              false,
+              0.75,
+              2.8,
+              true,
+            );
+          }
+        }
+
+        if (this.netAlive && bdist < pRadius + b.radius * 0.8) {
+          const isAttacking = isSurging || furyOn || this.player.dashTimer > 0;
+          if (isAttacking && b.hitFlash <= 0) {
+            const dmg = isSurging ? 380 : furyOn ? 260 : 180;
+            this.damageBoss(dmg);
+            if (this.boss && bdist > 0.1) {
+              this.boss.x -= (bdx / bdist) * 8;
+              this.boss.z -= (bdz / bdist) * 8;
+            }
+          } else if (!isAttacking && this.player.invulnTimer <= 0 && !(this.gameMode === 'solo' && this.soloInvisibleTimer > 0)) {
+            this.player.hp -= 16;
+            this.player.invulnTimer = 0.9;
+            this.screenShake = 1.4;
+            this.sound.playHit();
+            this.addFloatingText(this.player.x, 7, this.player.z, '-16 HP!', '#f87171');
+            if (this.player.hp <= 0) {
+              this.endGame();
+              return;
+            }
           }
         }
       }
@@ -8733,6 +8995,9 @@ export class PapaPau3DEngine {
         slowChat: this.netSlowChat,
         fastRespawn: this.netFastRespawn,
         hostName: this.netHostName,
+        activeEvent: this.netActiveEvent,
+        freeAdminActive: this.netFreeAdminActive || (this.netFreeAdminEndsAt > Date.now()),
+        freeAdminEndsAt: this.netFreeAdminEndsAt,
       },
     });
   }

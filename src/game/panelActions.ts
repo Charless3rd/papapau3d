@@ -348,4 +348,18 @@ export const OWNER_MP_OPTIONS: PanelOptionDef[] = [
   { id: 'own_m_target_freeze', label: 'Congelar Alvo (10s)', category: 'Alvo Owner', desc: 'Paralisa o alvo por 10 segundos.', requiresTarget: true },
   { id: 'own_m_target_mute', label: 'Mutar / Desmutar Alvo', category: 'Alvo Owner', desc: 'Silencia ou libera o alvo no chat.', requiresTarget: true },
   { id: 'own_m_target_bring', label: 'Puxar Alvo até Mim', category: 'Alvo Owner', desc: 'Teleporta o alvo para sua posição.', requiresTarget: true },
+
+  // 7. Chefões Sincronizados na Sala Multiplayer (12)
+  { id: 'own_m_boss_crow', label: 'Spawn Boss: Corvo Lakers #67', category: 'Chefões MP', desc: 'Invoca o Corvo #67 para toda a sala enfrentar.' },
+  { id: 'own_m_boss_exu', label: 'Spawn Boss: Exu Bolinha', category: 'Chefões MP', desc: 'Invoca Exu Bolinha sincronizado para todos.' },
+  { id: 'own_m_boss_forest', label: 'Spawn Boss: Caçador Alfa', category: 'Chefões MP', desc: 'Invoca o Caçador Alfa na arena online.' },
+  { id: 'own_m_boss_general', label: 'Spawn Boss: General Comandante', category: 'Chefões MP', desc: 'Invoca o General militar para a sala.' },
+  { id: 'own_m_boss_kaiju', label: 'Spawn Boss: Kaiju Destruidor', category: 'Chefões MP', desc: 'Invoca o Kaiju gigante na sala.' },
+  { id: 'own_m_boss_el_rubio', label: 'Spawn Boss: El Rubio', category: 'Chefões MP', desc: 'Invoca El Rubio na arena multiplayer.' },
+  { id: 'own_m_boss_magma', label: 'Spawn Boss: Titã de Magma', category: 'Chefões MP', desc: 'Invoca o Titã Vulcânico na sala.' },
+  { id: 'own_m_boss_cosmic', label: 'Spawn Boss: Imperador Sombrio', category: 'Chefões MP', desc: 'Invoca o Imperador Sombrio na sala.' },
+  { id: 'own_m_boss_exu_omega', label: 'Spawn Boss: Exu Omega', category: 'Chefões MP', desc: 'Invoca Exu Supremo Omega na sala.' },
+  { id: 'own_m_boss_zeus', label: 'Spawn Boss: Zeus do Olimpo', category: 'Chefões MP', desc: 'Invoca Zeus na sala para todos!' },
+  { id: 'own_m_boss_smite', label: 'Ferir Boss da Sala (-50%)', category: 'Chefões MP', desc: 'Corta pela metade a vida do Chefão atual.' },
+  { id: 'own_m_boss_kill', label: 'Executar Boss da Sala', category: 'Chefões MP', desc: 'Derrota e limpa o Chefão ativo da sala.' },
 ];

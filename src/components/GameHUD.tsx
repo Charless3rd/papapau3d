@@ -54,6 +54,7 @@ interface GameHUDProps {
   onOpenSkins: () => void;
   onOpenAdmin: () => void;
   onOpenOwner: () => void;
+  onOpenAdminAbuse?: () => void;
   onLeaveRoom?: () => void;
   onUseSkill: (slot: SkillSlot) => void;
   onAdvancePhase: () => void;
@@ -127,6 +128,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onOpenSkins,
   onOpenAdmin,
   onOpenOwner,
+  onOpenAdminAbuse,
   onLeaveRoom,
   onUseSkill,
   onAdvancePhase,
@@ -159,6 +161,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const [unreadChat, setUnreadChat] = useState(0);
   const lastSeenChatCountRef = useRef(hud.multiplayer.chatMessages.length);
   const [chatInput, setChatInput] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const isMp = hud.multiplayer.mode === 'multiplayer';
   const totalInv = hud.inventory.reduce((sum, item) => sum + item.qty, 0);
@@ -166,6 +169,18 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const allowAdminWeapon = hud.ownerUnlocked || Boolean(hud.lentAdminMinigun);
   const maxWeapons = allowAdminWeapon ? WEAPONS.length : REGULAR_WEAPON_MAX_INDEX + 1;
   const phaseMeta = PHASE_META[hud.phase];
+  const activeEvent = isMp ? hud.multiplayer.activeEvent ?? null : null;
+  const freeAdminActive = isMp && Boolean(hud.multiplayer.freeAdminActive);
+  const eventRemainingSec = activeEvent
+    ? Math.max(0, Math.ceil((activeEvent.endsAt - nowMs) / 1000))
+    : 0;
+
+  useEffect(() => {
+    if (!activeEvent) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 500);
+    return () => window.clearInterval(id);
+  }, [activeEvent?.id, activeEvent?.endsAt]);
 
   // Track unread chat messages when collapsed on mobile
   useEffect(() => {
@@ -611,10 +626,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                         onOpenAdmin();
                         setMobileMenuOpen(false);
                       }}
-                      className="w-full bg-zinc-900 hover:bg-zinc-800 border border-rose-400/60 rounded-xl px-2.5 py-1.5 text-rose-200 font-game text-xs flex items-center gap-2"
+                      className="w-full bg-zinc-900 hover:bg-zinc-800 border border-rose-400/60 rounded-xl px-2.5 py-1.5 text-rose-200 font-game text-xs flex items-center justify-between gap-2"
                     >
-                      <Crown className="w-4 h-4 text-rose-400" />
-                      <span>Painel Admin</span>
+                      <span className="flex items-center gap-2">
+                        <Crown className="w-4 h-4 text-rose-400" />
+                        <span>Painel Admin</span>
+                      </span>
+                      {freeAdminActive && !hud.adminUnlocked && !hud.ownerUnlocked && (
+                        <span className="bg-rose-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded animate-pulse">
+                          FREE!
+                        </span>
+                      )}
                     </button>
                     <button
                       onClick={() => {
@@ -626,6 +648,18 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       <Crown className="w-4 h-4 text-amber-400" />
                       <span>Painel Owner</span>
                     </button>
+                    {hud.ownerUnlocked && onOpenAdminAbuse && (
+                      <button
+                        onClick={() => {
+                          onOpenAdminAbuse();
+                          setMobileMenuOpen(false);
+                        }}
+                        className="w-full bg-orange-950/75 hover:bg-orange-900 border border-orange-400/80 rounded-xl px-2.5 py-1.5 text-orange-200 font-game text-xs flex items-center gap-2"
+                      >
+                        <Flame className="w-4 h-4 text-orange-400" />
+                        <span>Admin Abuse</span>
+                      </button>
+                    )}
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         onClick={onToggleMusic}
@@ -692,12 +726,19 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <button
                   onClick={onOpenAdmin}
                   className={`bg-zinc-950/90 hover:bg-zinc-800 border rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 ${
-                    hud.adminUnlocked ? 'border-rose-400 shadow-[0_0_10px_rgba(244,63,94,0.35)]' : 'border-rose-500/75'
+                    hud.adminUnlocked || freeAdminActive
+                      ? 'border-rose-400 shadow-[0_0_10px_rgba(244,63,94,0.35)]'
+                      : 'border-rose-500/75'
                   }`}
                   title="Painel Admin"
                 >
                   <Crown className="w-4 h-4 text-rose-400" />
                   <span className="font-game text-xs text-rose-300">Admin</span>
+                  {freeAdminActive && !hud.adminUnlocked && !hud.ownerUnlocked && (
+                    <span className="bg-rose-500 text-white text-[9px] font-bold px-1 rounded animate-pulse">
+                      FREE!
+                    </span>
+                  )}
                 </button>
 
                 <button
@@ -710,6 +751,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   <Crown className="w-4 h-4 text-amber-400" />
                   <span className="font-game text-xs text-amber-300">Owner</span>
                 </button>
+
+                {hud.ownerUnlocked && onOpenAdminAbuse && (
+                  <button
+                    onClick={onOpenAdminAbuse}
+                    className="bg-orange-950/85 hover:bg-orange-900 border border-orange-400 rounded-xl px-3 py-2 text-orange-200 flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 shadow-[0_0_12px_rgba(249,115,22,0.4)] cursor-pointer"
+                    title="Admin Abuse · Eventos Ao Vivo (Exclusivo Owner)"
+                  >
+                    <Flame className="w-4 h-4 text-orange-400" />
+                    <span className="font-game text-xs text-orange-200">Admin Abuse</span>
+                  </button>
+                )}
 
                 {onLeaveRoom && (
                   <button
@@ -758,6 +810,28 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           )}
         </div>
       </div>
+
+      {/* Active Admin Abuse Event Pill */}
+      {isMp && activeEvent && eventRemainingSec > 0 && (
+        <div
+          className={`fixed ${
+            vp.isShortLandscape ? 'top-2' : 'top-14 sm:top-16'
+          } left-1/2 -translate-x-1/2 z-20 pointer-events-none max-w-[92vw]`}
+        >
+          <div className="bg-zinc-950/90 border border-orange-400/80 rounded-full px-3.5 py-1 shadow-xl flex items-center gap-2 text-[11px] sm:text-xs">
+            <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+            <span className="font-game text-orange-200 truncate">{activeEvent.name}</span>
+            {activeEvent.freeAdmin && (
+              <span className="bg-rose-500 text-white text-[9px] font-bold px-1.5 py-0.2 rounded shrink-0">
+                FREE ADMIN
+              </span>
+            )}
+            <span className="font-num text-amber-300 font-bold shrink-0">
+              {eventRemainingSec}s
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Multiplayer Server Rejection / Status Toast */}
       {isMp && hud.multiplayer.error && (

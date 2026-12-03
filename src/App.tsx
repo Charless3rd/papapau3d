@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Crown,
+  Flame,
   Globe,
   Lock,
   LogOut,
@@ -32,6 +33,7 @@ import {
 } from './game/types';
 import { GameHUD } from './components/GameHUD';
 import {
+  AdminAbuseModal,
   AdminModal,
   InventoryModal,
   OwnerModal,
@@ -160,6 +162,7 @@ export default function App() {
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const [showOwner, setShowOwner] = useState(false);
   const [ownerUnlocked, setOwnerUnlocked] = useState(false);
+  const [showAdminAbuse, setShowAdminAbuse] = useState(false);
   const [showRanking, setShowRanking] = useState(false);
   const [showPublicRooms, setShowPublicRooms] = useState(false);
   const [weaponWheelOpen, setWeaponWheelOpen] = useState(false);
@@ -506,6 +509,7 @@ export default function App() {
     setOwnerUnlocked(false);
     setShowAdmin(false);
     setShowOwner(false);
+    setShowAdminAbuse(false);
     engineRef.current?.setAdminUnlocked(false);
     engineRef.current?.setOwnerUnlocked(false);
   };
@@ -572,6 +576,7 @@ export default function App() {
     setShowSkins(false);
     setShowAdmin(false);
     setShowOwner(false);
+    setShowAdminAbuse(false);
     setShowRanking(false);
     setShowPublicRooms(false);
     engineRef.current?.startNewGame();
@@ -584,6 +589,7 @@ export default function App() {
       setShowSkins(false);
       setShowAdmin(false);
       setShowOwner(false);
+      setShowAdminAbuse(false);
       setShowRanking(false);
       setShowPublicRooms(false);
       const code = (forcedCode ?? roomCode).trim().toUpperCase() || 'ARENA1';
@@ -609,6 +615,7 @@ export default function App() {
         !showSkins &&
         !showAdmin &&
         !showOwner &&
+        !showAdminAbuse &&
         !showPublicRooms
       ) {
         e.preventDefault();
@@ -624,6 +631,7 @@ export default function App() {
         setShowSkins(false);
         setShowAdmin(false);
         setShowOwner(false);
+        setShowAdminAbuse(false);
         setShowRanking(false);
         setShowPublicRooms(false);
       }
@@ -637,6 +645,7 @@ export default function App() {
     showSkins,
     showAdmin,
     showOwner,
+    showAdminAbuse,
     showPublicRooms,
     handleStart,
   ]);
@@ -806,6 +815,9 @@ export default function App() {
           onOpenSkins={() => setShowSkins(true)}
           onOpenAdmin={() => setShowAdmin(true)}
           onOpenOwner={() => setShowOwner(true)}
+          onOpenAdminAbuse={
+            ownerUnlocked || hud.ownerUnlocked ? () => setShowAdminAbuse(true) : undefined
+          }
           onLeaveRoom={() => engineRef.current?.leaveToMenu()}
           onUseSkill={(slot) => engineRef.current?.useSkill(slot)}
           onAdvancePhase={() => engineRef.current?.advanceToUnlockedPhase()}
@@ -1011,15 +1023,25 @@ export default function App() {
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
                           {authUser.isOwner && (
-                            <button
-                              type="button"
-                              onClick={() => setShowOwner(true)}
-                              className="bg-amber-400/20 hover:bg-amber-400/35 border border-amber-400/80 text-amber-200 text-[10px] font-game px-1.5 py-0.5 rounded-md flex items-center gap-0.5 cursor-pointer"
-                              title="Abrir Painel Owner (Donos)"
-                            >
-                              <Crown className="w-2.5 h-2.5 text-amber-300" />
-                              <span>OWN</span>
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setShowOwner(true)}
+                                className="bg-amber-400/20 hover:bg-amber-400/35 border border-amber-400/80 text-amber-200 text-[10px] font-game px-1.5 py-0.5 rounded-md flex items-center gap-0.5 cursor-pointer"
+                                title="Abrir Painel Owner (Donos)"
+                              >
+                                <Crown className="w-2.5 h-2.5 text-amber-300" />
+                                <span>OWN</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setShowAdminAbuse(true)}
+                                className="bg-orange-500/20 hover:bg-orange-500/35 border border-orange-400/80 text-orange-200 text-[10px] font-game px-1.5 py-0.5 rounded-md flex items-center gap-0.5 cursor-pointer"
+                                title="Abrir Admin Abuse (Eventos Ao Vivo)"
+                              >
+                                <Flame className="w-2.5 h-2.5 text-orange-300" />
+                              </button>
+                            </>
                           )}
                           {authUser.isAdmin && (
                             <button
@@ -1282,12 +1304,7 @@ export default function App() {
           unlocked={adminUnlocked}
           hud={hud}
           playerNick={authUser?.nick ?? 'Papa-Pau'}
-          serverBase={SERVER_BASE}
           onClaimAdmin={handleClaimAdmin}
-          onAdminListChanged={async () => {
-            await refreshAuth();
-            await fetchRanking();
-          }}
           onClose={() => setShowAdmin(false)}
           onRunSoloAction={(actionId) => engineRef.current?.runSoloPanelAction('admin', actionId)}
           onRunMpAction={(actionId, targetId) =>
@@ -1301,6 +1318,7 @@ export default function App() {
       {showOwner && (
         <OwnerModal
           unlocked={ownerUnlocked}
+          isSuperOwner={Boolean(authUser?.isSuperOwner)}
           hud={hud}
           playerNick={authUser?.nick ?? 'Papa-Pau'}
           serverBase={SERVER_BASE}
@@ -1319,6 +1337,17 @@ export default function App() {
           onRoomAnnounce={(text) =>
             engineRef.current?.adminTriggerAction({ action: 'announce', text })
           }
+          onClearNetError={() => engineRef.current?.clearNetError()}
+        />
+      )}
+
+      {showAdminAbuse && (ownerUnlocked || hud.ownerUnlocked) && (
+        <AdminAbuseModal
+          unlocked={ownerUnlocked}
+          hud={hud}
+          playerNick={authUser?.nick ?? 'Papa-Pau'}
+          onClose={() => setShowAdminAbuse(false)}
+          onTriggerEvent={(eventId) => engineRef.current?.triggerAdminAbuseEvent(eventId)}
           onClearNetError={() => engineRef.current?.clearNetError()}
         />
       )}

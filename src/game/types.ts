@@ -24,6 +24,8 @@ export type GameStatus = 'MENU' | 'PLAYING' | 'GAMEOVER';
 
 export * from './weapons';
 export * from './panelActions';
+export * from './adminAbuseEvents';
+import type { ActiveRoomEvent } from './adminAbuseEvents';
 import type { AnnouncementAudience, PanelRole, RoomTier } from './panelActions';
 
 export type ItemId =
@@ -83,6 +85,7 @@ export interface AuthUser {
   nick: string;
   isAdmin: boolean;
   isOwner: boolean;
+  isSuperOwner?: boolean;
 }
 
 export interface FloatingLabel {
@@ -127,6 +130,23 @@ export interface NetLootState {
   x: number;
   z: number;
   itemId: ItemId;
+}
+
+export interface NetBossState {
+  id: string;
+  name: string;
+  bossKind: BossVisualKind;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  x: number;
+  z: number;
+  facingAngle: number;
+  chargeActive: boolean;
+  colorHex: number;
+  phaseAccentHex?: number;
+  isExuBolinha: boolean;
+  isLakersCrow: boolean;
 }
 
 export interface NetProjectileEvent {
@@ -226,10 +246,14 @@ export interface AdminRoomSettings {
   roomLocked?: boolean;
   slowChat?: boolean;
   fastRespawn?: boolean;
+  activeEvent?: ActiveRoomEvent | null;
+  freeAdminActive?: boolean;
+  freeAdminEndsAt?: number;
 }
 
 export type AdminMpAction =
   | { action: 'panel_action'; role: PanelRole; actionId: string; targetId?: string }
+  | { action: 'admin_abuse'; eventId: string }
   | { action: 'announce'; text: string }
   | { action: 'global_announce'; title?: string; text: string; audience?: AnnouncementAudience }
   | { action: 'set_visibility'; visibility: RoomVisibility }
@@ -287,6 +311,9 @@ export interface MultiplayerHudState {
   lowGravity: boolean;
   vampirePvp: boolean;
   chatMutedAll: boolean;
+  activeEvent?: ActiveRoomEvent | null;
+  freeAdminActive?: boolean;
+  freeAdminEndsAt?: number;
 }
 
 export type PhaseObjectiveMode =

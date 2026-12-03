@@ -1,10 +1,12 @@
 import type {
+  ActiveRoomEvent,
   AdminMpAction,
   AdminRoomSettings,
   AnnouncementAudience,
   GamePhase,
   GlobalAnnouncementBanner,
   ItemId,
+  NetBossState,
   NetChatMessage,
   NetLootState,
   NetPlayerState,
@@ -21,6 +23,7 @@ export interface RoomJoinedPayload {
   spawn: { x: number; z: number };
   players: NetPlayerState[];
   loots: NetLootState[];
+  boss?: NetBossState | null;
   chatHistory?: NetChatMessage[];
   chatMuted?: boolean;
   settings?: AdminRoomSettings;
@@ -47,7 +50,12 @@ export interface AdminSyncPayload {
 
 export interface NetCallbacks {
   onJoined: (data: RoomJoinedPayload) => void;
-  onState: (players: NetPlayerState[], loots: NetLootState[], settings?: AdminRoomSettings) => void;
+  onState: (
+    players: NetPlayerState[],
+    loots: NetLootState[],
+    settings?: AdminRoomSettings,
+    boss?: NetBossState | null,
+  ) => void;
   onProjectile: (proj: NetProjectileEvent) => void;
   onDamaged: (hp: number, damage: number, byName: string) => void;
   onBlocked: (x: number, z: number, reason?: string) => void;
@@ -59,10 +67,14 @@ export interface NetCallbacks {
   onGlobalAnnounce: (banner: GlobalAnnouncementBanner) => void;
   onKicked: (reason: string) => void;
   onAdminSync: (data: AdminSyncPayload) => void;
+  onBossSpawn?: (boss: NetBossState, byName?: string) => void;
+  onBossDefeated?: (bossName: string, killerName: string, rewardMeters: number) => void;
+  onAdminAbuseEvent?: (event: ActiveRoomEvent | null, soundKind?: string) => void;
   onRoomReset: (data: {
     worldSeed: number;
     loots: NetLootState[];
     players: NetPlayerState[];
+    boss?: NetBossState | null;
     settings: AdminRoomSettings;
   }) => void;
   onChatMessage: (message: NetChatMessage) => void;
@@ -188,6 +200,7 @@ export class MultiplayerClient {
             (msg.players as NetPlayerState[]) || [],
             (msg.loots as NetLootState[]) || [],
             msg.settings as AdminRoomSettings | undefined,
+            (msg.boss as NetBossState | null | undefined) ?? null,
           );
           break;
         case 'net:projectile':
@@ -270,11 +283,33 @@ export class MultiplayerClient {
         case 'net:admin_sync':
           this.callbacks.onAdminSync(msg as unknown as AdminSyncPayload);
           break;
+        case 'net:boss_spawn':
+          if (msg.boss && typeof msg.boss === 'object') {
+            this.callbacks.onBossSpawn?.(
+              msg.boss as NetBossState,
+              typeof msg.byName === 'string' ? msg.byName : undefined,
+            );
+          }
+          break;
+        case 'net:boss_defeated':
+          this.callbacks.onBossDefeated?.(
+            String(msg.bossName || 'Chefão'),
+            String(msg.killerName || 'Equipe'),
+            Number(msg.rewardMeters || 0),
+          );
+          break;
+        case 'net:admin_abuse_event':
+          this.callbacks.onAdminAbuseEvent?.(
+            (msg.event as ActiveRoomEvent | null | undefined) ?? null,
+            typeof msg.soundKind === 'string' ? msg.soundKind : undefined,
+          );
+          break;
         case 'net:room_reset':
           this.callbacks.onRoomReset({
             worldSeed: Number(msg.worldSeed),
             loots: (msg.loots as NetLootState[]) || [],
             players: (msg.players as NetPlayerState[]) || [],
+            boss: (msg.boss as NetBossState | null | undefined) ?? null,
             settings: (msg.settings as AdminRoomSettings) || {
               pvpEnabled: true,
               damageMult: 1,
@@ -382,6 +417,10 @@ export class MultiplayerClient {
     this.send({ type: 'combat:hit', targetId, damage, kind });
   }
 
+  public sendBossHit(damage: number): void {
+    this.send({ type: 'combat:hit_boss', damage });
+  }
+
   public sendHealItem(amount: number): void {
     this.send({ type: 'player:heal_item', amount });
   }
@@ -396,6 +435,17 @@ export class MultiplayerClient {
 
   public sendChat(text: string): void {
     this.send({ type: 'chat:send', text });
+  }
+
+  public sendAdminAbuseEvent(eventId: string, adminKey = '', ownerKey = ''): void {
+    this.send({
+      type: 'admin:action',
+      action: 'admin_abuse',
+      eventId,
+      ...(adminKey ? { adminKey } : {}),
+      ...(ownerKey ? { ownerKey } : {}),
+      ...(this.authToken ? { authToken: this.authToken } : {}),
+    });
   }
 
   public sendAdminAction(adminKey: string, payload: AdminMpAction, ownerKey = ''): void {

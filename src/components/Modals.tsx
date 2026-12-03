@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowRight,
   Backpack,
+  Ban,
   Check,
   ChevronLeft,
   ChevronRight,
   Crown,
+  Flame,
   Globe,
   Lock,
   Megaphone,
@@ -21,6 +23,7 @@ import {
   UserPlus,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   ADMIN_MP_OPTIONS,
@@ -32,6 +35,9 @@ import {
 } from '../game/panelActions';
 import { getAuthHeaders } from '../game/sessionToken';
 import {
+  AbuseEventCategory,
+  ADMIN_ABUSE_CATEGORIES,
+  ADMIN_ABUSE_EVENTS,
   GamePhase,
   HudSnapshot,
   ITEM_CATALOG,
@@ -385,9 +391,7 @@ interface AdminModalProps {
   unlocked: boolean;
   hud: HudSnapshot;
   playerNick: string;
-  serverBase: string;
   onClaimAdmin: (password: string) => Promise<{ ok: boolean; error?: string }>;
-  onAdminListChanged: () => Promise<void>;
   onClose: () => void;
   onRunSoloAction: (actionId: string) => void;
   onRunMpAction: (actionId: string, targetId?: string) => void;
@@ -399,9 +403,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   unlocked,
   hud,
   playerNick,
-  serverBase,
   onClaimAdmin,
-  onAdminListChanged,
   onClose,
   onRunSoloAction,
   onRunMpAction,
@@ -409,7 +411,9 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   onClearNetError,
 }) => {
   const isMp = hud.multiplayer.mode === 'multiplayer';
-  const isAdminReady = unlocked || hud.adminUnlocked;
+  const freeAdminActive = Boolean(isMp && hud.multiplayer.freeAdminActive);
+  const isPermanentAdmin = unlocked || hud.adminUnlocked;
+  const isAdminReady = isPermanentAdmin || freeAdminActive;
   const [pwd, setPwd] = useState('');
   const [claimError, setClaimError] = useState<string | null>(null);
   const [claimBusy, setClaimBusy] = useState(false);
@@ -418,31 +422,6 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   const [sizeInput, setSizeInput] = useState(String(Math.min(80, Math.round(hud.meters))));
   const [selectedTargetId, setSelectedTargetId] = useState<string>('');
   const [feedback, setFeedback] = useState<string | null>(null);
-
-  const [adminNicks, setAdminNicks] = useState<string[]>([]);
-  const [newAdminNick, setNewAdminNick] = useState('');
-  const [adminListMsg, setAdminListMsg] = useState<string | null>(null);
-
-  const loadAdminList = useCallback(async () => {
-    if (!isAdminReady) return;
-    try {
-      const res = await fetch(`${serverBase}/api/admin/list`, {
-        credentials: 'include',
-        headers: getAuthHeaders(),
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (Array.isArray(data.adminNicks)) {
-        setAdminNicks(data.adminNicks);
-      }
-    } catch {
-      // Ignore network hiccup
-    }
-  }, [isAdminReady, serverBase]);
-
-  useEffect(() => {
-    loadAdminList();
-  }, [loadAdminList]);
 
   useEffect(() => {
     if (selectedTargetId && !hud.multiplayer.leaderboard.some((p) => p.id === selectedTargetId)) {
@@ -459,35 +438,6 @@ export const AdminModal: React.FC<AdminModalProps> = ({
       setClaimError(result.error || 'Acesso negado.');
     } else {
       setPwd('');
-    }
-  };
-
-  const handleAdminListAction = async (action: 'add' | 'remove', nick: string) => {
-    const clean = nick.trim();
-    if (!clean) return;
-    setAdminListMsg(null);
-    try {
-      const res = await fetch(`${serverBase}/api/admin/list`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: getAuthHeaders({
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-        }),
-        body: JSON.stringify({ action, nick: clean }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setAdminListMsg(data.error || 'Falha ao atualizar lista de admins.');
-        return;
-      }
-      if (Array.isArray(data.adminNicks)) {
-        setAdminNicks(data.adminNicks);
-      }
-      if (action === 'add') setNewAdminNick('');
-      await onAdminListChanged();
-    } catch {
-      setAdminListMsg('Erro de conexão com o servidor.');
     }
   };
 
@@ -521,7 +471,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
           <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4 space-y-3">
             <div className="text-xs text-zinc-300 leading-relaxed">
               O nick <span className="font-bold text-amber-300">{playerNick || 'atual'}</span> não
-              está na lista de Admins comuns. Peça a um Owner ou Admin para adicioná-lo, ou insira a
+              está na lista de Admins comuns. Somente um <strong className="text-amber-300">Owner (Dono)</strong> pode
+              adicioná-lo, ou aguarde um evento <strong className="text-rose-300">Free Admin</strong> na sala, ou insira a
               chave de Admin abaixo.
             </div>
             <input
@@ -531,7 +482,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') tryClaim();
               }}
-              placeholder="Chave Admin (ou vazio se 1º admin)"
+              placeholder="Chave Admin do servidor"
               className="w-full bg-zinc-900 border border-zinc-600 rounded-xl px-3 py-2.5 text-center text-sm tracking-wide text-amber-300 font-bold focus:outline-none focus:border-rose-400"
             />
             {claimError && (
@@ -547,6 +498,14 @@ export const AdminModal: React.FC<AdminModalProps> = ({
           </div>
         ) : (
           <>
+            {freeAdminActive && !isPermanentAdmin && (
+              <div className="mb-2.5 bg-rose-950/75 border border-rose-400/75 rounded-xl px-3 py-2 text-xs text-rose-100 font-semibold flex items-center justify-between gap-2 shrink-0">
+                <span className="flex items-center gap-1.5">
+                  <Zap className="w-4 h-4 text-amber-300 shrink-0" />
+                  <span>FREE ADMIN ATIVO! Painel Admin Multiplayer liberado temporariamente na sala.</span>
+                </span>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-2 mb-3 shrink-0">
               <button
                 onClick={() => setTab('solo')}
@@ -655,53 +614,6 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       setFeedback(`Solo Admin: ${opt.label}`);
                     }}
                   />
-
-                  <div className="bg-zinc-950 border border-rose-500/35 rounded-2xl p-3 space-y-2">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-rose-300">
-                      <UserPlus className="w-4 h-4" />
-                      <span>Admins Comuns (Não altera Donos/Owners)</span>
-                    </div>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        maxLength={18}
-                        value={newAdminNick}
-                        onChange={(e) => setNewAdminNick(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') handleAdminListAction('add', newAdminNick);
-                        }}
-                        placeholder="Adicionar nick de admin..."
-                        className="flex-1 bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-rose-400"
-                      />
-                      <button
-                        onClick={() => handleAdminListAction('add', newAdminNick)}
-                        className="bg-rose-500 hover:bg-rose-400 text-white font-game text-xs px-3 py-1.5 rounded-xl flex items-center gap-1 shrink-0 cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Adicionar</span>
-                      </button>
-                    </div>
-                    {adminListMsg && (
-                      <div className="text-[11px] text-amber-300 font-semibold">{adminListMsg}</div>
-                    )}
-                    <div className="flex flex-wrap gap-1.5">
-                      {adminNicks.map((nick) => (
-                        <div
-                          key={nick}
-                          className="bg-zinc-900 border border-rose-400/50 rounded-lg px-2 py-1 text-xs text-rose-200 flex items-center gap-1.5"
-                        >
-                          <span className="font-semibold">{nick}</span>
-                          <button
-                            onClick={() => handleAdminListAction('remove', nick)}
-                            className="text-zinc-400 hover:text-red-400 cursor-pointer"
-                            title={`Remover ${nick}`}
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
                 </>
               ) : !isMp ? (
                 <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-6 text-center space-y-2">
@@ -789,6 +701,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
 interface OwnerModalProps {
   unlocked: boolean;
+  isSuperOwner?: boolean;
   hud: HudSnapshot;
   playerNick: string;
   serverBase: string;
@@ -809,6 +722,7 @@ const ALL_PHASES: GamePhase[] = [
 
 export const OwnerModal: React.FC<OwnerModalProps> = ({
   unlocked,
+  isSuperOwner = false,
   hud,
   playerNick,
   serverBase,
@@ -1018,9 +932,9 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
           <div className="bg-zinc-950 border border-amber-400/40 rounded-2xl p-4 space-y-3">
             <div className="text-xs text-zinc-200 leading-relaxed">
               A conta <span className="font-bold text-amber-300">{playerNick || 'atual'}</span> não
-              está registrada como <strong className="text-amber-300">Owner (Dono)</strong>. Se
-              ainda não houver nenhum dono cadastrado, deixe a senha vazia para assumir o 1º Owner,
-              ou digite a senha de Owner configurada no servidor.
+              está registrada como <strong className="text-amber-300">Owner (Dono)</strong>. Peça a um
+              Owner (ou ao Owner Geral <strong className="text-amber-200">PapadorMaster</strong>) para
+              adicioná-lo, ou digite a chave de Owner configurada no servidor.
             </div>
             <input
               type="password"
@@ -1029,7 +943,7 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') tryClaimOwner();
               }}
-              placeholder="Chave Owner (ou vazio se for o 1º dono)"
+              placeholder="Chave Owner do servidor"
               className="w-full bg-zinc-900 border border-amber-500/50 rounded-xl px-3 py-2.5 text-center text-sm tracking-wide text-amber-300 font-bold focus:outline-none focus:border-amber-400"
             />
             {claimError && (
@@ -1249,9 +1163,14 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
 
                   {/* Owners Management */}
                   <div className="bg-zinc-950 border border-amber-400/50 rounded-2xl p-3 space-y-2">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
-                      <Crown className="w-4 h-4" />
-                      <span>Lista de Donos (Owners · Você e seu amigo)</span>
+                    <div className="flex items-center justify-between gap-2 text-xs font-semibold text-amber-300">
+                      <span className="flex items-center gap-1.5">
+                        <Crown className="w-4 h-4" />
+                        <span>Lista de Donos (Owners · Somente adicionar)</span>
+                      </span>
+                      <span className="text-[10px] text-zinc-400 font-normal">
+                        {isSuperOwner ? 'Owner Geral: pode remover' : 'Apenas PapadorMaster remove'}
+                      </span>
                     </div>
                     <div className="flex gap-2">
                       <input
@@ -1262,7 +1181,7 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') handleOwnerListAction('add', newOwnerNick);
                         }}
-                        placeholder="Adicionar nick de Owner (ex: nick do amigo)..."
+                        placeholder="Adicionar nick de Owner..."
                         className="flex-1 bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400"
                       />
                       <button
@@ -1277,29 +1196,48 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
                       <div className="text-[11px] text-rose-300 font-semibold">{ownerListMsg}</div>
                     )}
                     <div className="flex flex-wrap gap-1.5">
-                      {ownerNicks.map((nick) => (
-                        <div
-                          key={nick}
-                          className="bg-zinc-900 border border-amber-400/60 rounded-lg px-2 py-1 text-xs text-amber-200 flex items-center gap-1.5"
-                        >
-                          <span className="font-semibold">{nick}</span>
-                          <button
-                            onClick={() => handleOwnerListAction('remove', nick)}
-                            className="text-zinc-400 hover:text-red-400 cursor-pointer"
-                            title={`Remover ${nick}`}
+                      {ownerNicks.map((nick) => {
+                        const isMaster = nick.toLowerCase() === 'papadormaster';
+                        return (
+                          <div
+                            key={nick}
+                            className={`bg-zinc-900 border rounded-lg px-2 py-1 text-xs flex items-center gap-1.5 ${
+                              isMaster
+                                ? 'border-amber-300 text-amber-100'
+                                : 'border-amber-400/60 text-amber-200'
+                            }`}
                           >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ))}
+                            <span className="font-semibold">{nick}</span>
+                            {isMaster && (
+                              <span className="bg-amber-400 text-zinc-950 text-[9px] font-bold px-1 rounded">
+                                GERAL
+                              </span>
+                            )}
+                            {isSuperOwner && !isMaster && (
+                              <button
+                                onClick={() => handleOwnerListAction('remove', nick)}
+                                className="text-zinc-400 hover:text-red-400 cursor-pointer"
+                                title={`Remover ${nick}`}
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
 
-                  {/* Regular Admins Management */}
+                  {/* Regular Admins Management (Owner-only) */}
                   <div className="bg-zinc-950 border border-rose-500/40 rounded-2xl p-3 space-y-2">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-rose-300">
-                      <UserPlus className="w-4 h-4" />
-                      <span>Lista de Admins Comuns</span>
+                    <div className="flex items-center justify-between gap-2 text-xs font-semibold text-rose-300">
+                      <span className="flex items-center gap-1.5">
+                        <UserPlus className="w-4 h-4" />
+                        <span>Lista de Admins Comuns (Exclusivo Owners)</span>
+                      </span>
+                      <span className="text-[10px] text-zinc-400 font-normal">
+                        {isSuperOwner ? 'Owner Geral: pode remover' : 'Somente adicionar'}
+                      </span>
                     </div>
                     <div className="flex gap-2">
                       <input
@@ -1331,13 +1269,15 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
                           className="bg-zinc-900 border border-rose-400/50 rounded-lg px-2 py-1 text-xs text-rose-200 flex items-center gap-1.5"
                         >
                           <span className="font-semibold">{nick}</span>
-                          <button
-                            onClick={() => handleAdminListAction('remove', nick)}
-                            className="text-zinc-400 hover:text-red-400 cursor-pointer"
-                            title={`Remover ${nick}`}
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
+                          {isSuperOwner && (
+                            <button
+                              onClick={() => handleAdminListAction('remove', nick)}
+                              className="text-zinc-400 hover:text-red-400 cursor-pointer"
+                              title={`Remover ${nick}`}
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -2383,4 +2323,246 @@ export const PublicRoomsModal: React.FC<PublicRoomsModalProps> = ({
     </div>
   );
 };
+
+interface AdminAbuseModalProps {
+  unlocked: boolean;
+  hud: HudSnapshot;
+  playerNick: string;
+  onClose: () => void;
+  onTriggerEvent: (eventId: string) => void;
+  onClearNetError?: () => void;
+}
+
+export const AdminAbuseModal: React.FC<AdminAbuseModalProps> = ({
+  unlocked,
+  hud,
+  playerNick,
+  onClose,
+  onTriggerEvent,
+  onClearNetError,
+}) => {
+  const isOwnerReady = unlocked || hud.ownerUnlocked;
+  const isMp = hud.multiplayer.mode === 'multiplayer';
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState<'Todas' | AbuseEventCategory>('Todas');
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 500);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const activeEv = isMp ? hud.multiplayer.activeEvent : null;
+  const remainingSec = activeEv ? Math.max(0, Math.ceil((activeEv.endsAt - nowMs) / 1000)) : 0;
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return ADMIN_ABUSE_EVENTS.filter((ev) => {
+      if (category !== 'Todas' && ev.category !== category) return false;
+      if (!q) return true;
+      return (
+        ev.name.toLowerCase().includes(q) ||
+        ev.desc.toLowerCase().includes(q) ||
+        ev.category.toLowerCase().includes(q)
+      );
+    });
+  }, [category, search]);
+
+  if (!isOwnerReady) {
+    return (
+      <div className="fixed inset-0 bg-zinc-950/85 flex items-center justify-center p-4 z-50">
+        <div className="max-w-md w-full bg-zinc-900 border-2 border-red-500/80 rounded-3xl p-5 text-white shadow-2xl space-y-4 text-center">
+          <Lock className="w-10 h-10 text-red-400 mx-auto" />
+          <h2 className="font-game text-xl text-red-300">Painel Exclusivo dos Owners</h2>
+          <p className="text-xs text-zinc-300">
+            O painel <strong className="text-amber-300">Admin Abuse</strong> é restrito exclusivamente aos Owners (Donos).
+          </p>
+          <button
+            onClick={onClose}
+            className="bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 rounded-xl px-4 py-2 text-sm font-game cursor-pointer"
+          >
+            Fechar
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="fixed inset-0 bg-zinc-950/85 flex items-center justify-center p-3 sm:p-4 z-50">
+      <div className="max-w-4xl w-full max-h-[92dvh] flex flex-col bg-zinc-900 border-2 border-orange-500/90 rounded-3xl p-4 sm:p-5 text-white shadow-2xl">
+        <div className="flex justify-between items-center mb-3 shrink-0 gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-orange-500/20 border border-orange-400/80 flex items-center justify-center shrink-0">
+              <Flame className="w-5 h-5 text-orange-300" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-game text-lg sm:text-2xl text-orange-300 leading-none truncate">
+                Admin Abuse · {ADMIN_ABUSE_EVENTS.length} Eventos Ao Vivo
+              </h2>
+              <p className="text-[11px] text-zinc-400 mt-1 truncate">
+                Exclusivo Owner ({playerNick}) · {isMp ? `Sala ${hud.multiplayer.roomCode}` : 'Modo Solo (Prévia Visual)'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isMp && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClearNetError?.();
+                  onTriggerEvent('ev_stop_events');
+                  setFeedback('Eventos encerrados e arena restaurada!');
+                }}
+                className="bg-red-950/80 hover:bg-red-900 border border-red-500/70 rounded-xl px-2.5 py-1.5 text-xs font-game text-red-200 flex items-center gap-1 cursor-pointer"
+                title="Encerrar evento ativo e restaurar clima/regras"
+              >
+                <Ban className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Encerrar</span>
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              className="bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 rounded-xl px-3 py-1.5 text-sm font-medium flex items-center gap-1 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+              <span>Fechar</span>
+            </button>
+          </div>
+        </div>
+
+        {activeEv && remainingSec > 0 && (
+          <div className="mb-2.5 bg-orange-950/75 border border-orange-400/80 rounded-2xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: activeEv.freeAdmin ? '#f43f5e' : '#fb923c' }}
+              />
+              <span className="font-game text-xs sm:text-sm text-orange-100 truncate">
+                EVENTO ATIVO: {activeEv.name}
+              </span>
+              {activeEv.freeAdmin && (
+                <span className="bg-rose-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0">
+                  FREE ADMIN
+                </span>
+              )}
+            </div>
+            <div className="text-[11px] font-num text-amber-200 shrink-0">
+              Por {activeEv.byName} · {remainingSec}s restantes
+            </div>
+          </div>
+        )}
+
+        {isMp && hud.multiplayer.error && (
+          <div className="mb-2 bg-red-950/85 border border-red-500/75 rounded-xl px-3 py-1.5 text-xs text-red-200 font-semibold flex items-center justify-between shrink-0 gap-2">
+            <span>{hud.multiplayer.error}</span>
+            {onClearNetError && (
+              <button onClick={onClearNetError} className="text-red-300 hover:text-white cursor-pointer shrink-0">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        )}
+
+        {feedback && (
+          <div className="mb-2 bg-zinc-950 border border-orange-400/60 rounded-xl px-3 py-1.5 text-xs text-orange-200 font-semibold flex items-center justify-between shrink-0">
+            <span>{feedback}</span>
+            <button onClick={() => setFeedback(null)} className="text-zinc-400 hover:text-white cursor-pointer">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        <div className="space-y-2 mb-2.5 shrink-0">
+          <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+            <div className="relative flex-1">
+              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Buscar evento (Halloween, Natal, Free Admin, Minigun, Exu...)"
+                className="w-full bg-zinc-950 border border-zinc-700 focus:border-orange-400 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white outline-none"
+              />
+            </div>
+            <span className="text-[11px] font-num text-zinc-400 shrink-0 text-right">
+              {filtered.length}/{ADMIN_ABUSE_EVENTS.length} eventos
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-1">
+            {(['Todas', ...ADMIN_ABUSE_CATEGORIES] as const).map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setCategory(cat)}
+                className={`px-2.5 py-1 rounded-lg border text-[11px] font-game transition cursor-pointer ${
+                  category === cat
+                    ? 'bg-orange-400 text-zinc-950 font-bold border-orange-300'
+                    : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-600'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 gap-2 content-start">
+          {filtered.map((ev) => {
+            const isActive = activeEv?.id === ev.id && remainingSec > 0;
+            return (
+              <button
+                key={ev.id}
+                type="button"
+                onClick={() => {
+                  onClearNetError?.();
+                  onTriggerEvent(ev.id);
+                  setFeedback(`Evento ativado: ${ev.name}`);
+                }}
+                className={`text-left rounded-2xl border p-3 transition cursor-pointer flex flex-col justify-between gap-1.5 ${
+                  isActive
+                    ? 'bg-orange-500/20 border-orange-400 shadow-lg'
+                    : 'bg-zinc-950 hover:bg-zinc-800/90 border-zinc-800 hover:border-orange-400/70'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: ev.accent }}
+                    />
+                    <span className="font-game text-xs sm:text-sm text-white truncate">
+                      {ev.name}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {ev.grantsFreeAdmin && (
+                      <span className="bg-rose-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded">
+                        FREE ADM
+                      </span>
+                    )}
+                    <span className="bg-zinc-900 border border-zinc-700 text-zinc-300 font-num text-[10px] px-1.5 py-0.5 rounded">
+                      {ev.durationSec > 0 ? `${ev.durationSec}s` : 'Reset'}
+                    </span>
+                  </div>
+                </div>
+                <p className="text-[11px] text-zinc-400 leading-snug">{ev.desc}</p>
+                <div className="flex items-center justify-between text-[10px] text-zinc-500 pt-0.5">
+                  <span>{ev.category}</span>
+                  <span className="text-orange-300 font-semibold">
+                    {isActive ? 'ATIVO AGORA' : isMp ? 'Disparar na Sala' : 'Prévia Visual'}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};
+
 
