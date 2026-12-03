@@ -276,7 +276,15 @@ export function getEnemyEventStyle(themeKey: string | null | undefined): EnemyEv
   return ENEMY_EVENT_STYLES[themeKey] ?? null;
 }
 
+const cosmeticProtoCache = new Map<string, THREE.Group>();
+
 export function createEnemyEventCosmeticGroup(style: EnemyEventStyle): THREE.Group {
+  const cacheKey = `${style.propKind}_${style.primaryHex}_${style.secondaryHex}_${style.emissiveHex}`;
+  const cached = cosmeticProtoCache.get(cacheKey);
+  if (cached) {
+    return cached.clone();
+  }
+
   const g = new THREE.Group();
   const primaryMat = new THREE.MeshStandardMaterial({
     color: style.primaryHex,
@@ -288,14 +296,13 @@ export function createEnemyEventCosmeticGroup(style: EnemyEventStyle): THREE.Gro
     roughness: 0.36,
     metalness: 0.24,
   });
-  const glassMat = new THREE.MeshPhysicalMaterial({
+  const glassMat = new THREE.MeshStandardMaterial({
     color: style.emissiveHex,
     emissive: style.emissiveHex,
     emissiveIntensity: 0.9,
     roughness: 0.08,
-    metalness: 0.15,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.08,
+    metalness: 0.3,
+    envMapIntensity: 1.35,
   });
   const glowMat = new THREE.MeshStandardMaterial({
     color: style.emissiveHex,
@@ -578,5 +585,6 @@ export function createEnemyEventCosmeticGroup(style: EnemyEventStyle): THREE.Gro
     }
   }
 
-  return g;
+  cosmeticProtoCache.set(cacheKey, g);
+  return g.clone();
 }

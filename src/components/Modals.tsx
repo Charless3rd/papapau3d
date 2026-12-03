@@ -1520,14 +1520,38 @@ interface SkinsModalProps {
 
 const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
   const arch = skin.archetype;
-  const isSuited =
-    arch === 'suit' ||
-    arch === 'fedora' ||
-    arch === 'cape_skull' ||
-    arch === 'blonde_boss' ||
-    arch === 'crow' ||
-    arch === 'general' ||
-    arch === 'zeus';
+  const variant =
+    skin.bodyVariant ??
+    (arch === 'crow'
+      ? 'crow_lakers'
+      : arch === 'zeus'
+        ? 'olympian_robe'
+        : arch === 'general'
+          ? 'general_pods'
+          : arch === 'blonde_boss'
+            ? 'tuxedo_open'
+            : arch === 'suit' || arch === 'fedora' || arch === 'cape_skull'
+              ? 'suit'
+              : arch === 'cyber'
+                ? 'cyber_armor'
+                : arch === 'king'
+                  ? 'royal_armor'
+                  : arch === 'angel'
+                    ? 'astral_robe'
+                    : arch === 'horned'
+                      ? 'demon_armor'
+                      : 'papa');
+
+  const isPapaFace = variant === 'papa';
+  const isSuited = variant === 'suit' || variant === 'tuxedo_open' || variant === 'general_pods';
+  const isRobed =
+    variant === 'olympian_robe' || variant === 'astral_robe' || variant === 'cosmic_emperor';
+  const isArmored =
+    variant === 'cyber_armor' ||
+    variant === 'royal_armor' ||
+    variant === 'demon_armor' ||
+    variant === 'titan_core' ||
+    variant === 'kaiju';
 
   const hatStyle =
     skin.hatStyle ??
@@ -1539,7 +1563,9 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
   const eyewear =
     skin.eyewear ??
     (arch === 'suit' || arch === 'blonde_boss' || arch === 'general' ? 'shades' : 'none');
-  const backAcc = skin.backAccessory ?? (arch === 'cape_skull' ? 'cape' : arch === 'angel' ? 'wings' : 'none');
+  const backAcc =
+    skin.backAccessory ??
+    (arch === 'cape_skull' ? 'cape' : arch === 'angel' || variant === 'crow_lakers' ? 'wings' : 'none');
   const headgearExtra =
     skin.headgearExtra ??
     (arch === 'horned'
@@ -1551,6 +1577,10 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
           : 'none');
   const facialHair = skin.facialHair ?? (arch === 'zeus' ? 'full_beard' : 'none');
   const pattern = skin.pattern ?? 'solid';
+  const torsoFill =
+    isSuited || isRobed || isArmored || variant === 'crow_lakers' || variant === 'beast_alpha'
+      ? skin.secondaryCss
+      : skin.primaryCss;
 
   return (
     <svg viewBox="0 0 64 64" className="w-14 h-14 shrink-0" aria-hidden="true">
@@ -1558,24 +1588,65 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
 
       {/* Back accessories behind torso/head */}
       {backAcc === 'wings' && (
-        <g fill={skin.accentCss} opacity="0.85">
-          <path d="M18 46 Q6 32 10 20 Q20 26 22 42 Z" />
-          <path d="M46 46 Q58 32 54 20 Q44 26 42 42 Z" />
+        <g fill={variant === 'crow_lakers' ? '#18181b' : skin.accentCss} opacity="0.9">
+          <path d="M18 47 Q5 32 9 18 Q19 25 22 42 Z" />
+          <path d="M46 47 Q59 32 55 18 Q45 25 42 42 Z" />
         </g>
       )}
       {backAcc === 'cape' && (
-        <path d="M13 58 L20 39 H44 L51 58 Z" fill={skin.accentCss} opacity="0.88" />
+        <path d="M12 58 L19 39 H45 L52 58 Z" fill={skin.accentCss} opacity="0.88" />
       )}
       {backAcc === 'jetpack' && (
         <g fill={skin.accentCss}>
-          <rect x="13" y="38" width="5" height="14" rx="2" />
-          <rect x="46" y="38" width="5" height="14" rx="2" />
+          <rect x="12" y="38" width="5.5" height="14" rx="2" />
+          <rect x="46.5" y="38" width="5.5" height="14" rx="2" />
         </g>
       )}
-      {backAcc === 'spikes_back' && (
+      {(backAcc === 'spikes_back' || variant === 'kaiju') && (
         <g fill={skin.accentCss}>
-          <polygon points="15,48 9,41 18,42" />
-          <polygon points="49,48 55,41 46,42" />
+          <polygon points="15,48 8,40 18,42" />
+          <polygon points="49,48 56,40 46,42" />
+          {variant === 'kaiju' && (
+            <>
+              <polygon points="29,18 32,7 35,18" />
+              <polygon points="22,20 20,11 26,18" />
+              <polygon points="42,20 44,11 38,18" />
+            </>
+          )}
+        </g>
+      )}
+
+      {/* Zeus / Cosmic Emperor orbiting storm halo */}
+      {(variant === 'olympian_robe' || variant === 'cosmic_emperor') && (
+        <g opacity="0.9">
+          <circle
+            cx="32"
+            cy="28"
+            r="22"
+            fill="none"
+            stroke={skin.accentCss}
+            strokeWidth="1.8"
+            strokeDasharray="5 3"
+          />
+          <circle cx="11" cy="22" r="2" fill={skin.accentCss} />
+          <circle cx="53" cy="22" r="2" fill={skin.accentCss} />
+          <circle cx="32" cy="6" r="2" fill={skin.accentCss} />
+        </g>
+      )}
+
+      {/* General shoulder rocket pods */}
+      {variant === 'general_pods' && (
+        <g>
+          <rect x="9" y="34" width="9" height="10" rx="1.5" fill="#1f2937" stroke={skin.accentCss} strokeWidth="0.9" />
+          <circle cx="12" cy="37" r="1.2" fill="#ef4444" />
+          <circle cx="15" cy="37" r="1.2" fill="#ef4444" />
+          <circle cx="12" cy="41" r="1.2" fill="#f59e0b" />
+          <circle cx="15" cy="41" r="1.2" fill="#f59e0b" />
+          <rect x="46" y="34" width="9" height="10" rx="1.5" fill="#1f2937" stroke={skin.accentCss} strokeWidth="0.9" />
+          <circle cx="49" cy="37" r="1.2" fill="#ef4444" />
+          <circle cx="52" cy="37" r="1.2" fill="#ef4444" />
+          <circle cx="49" cy="41" r="1.2" fill="#f59e0b" />
+          <circle cx="52" cy="41" r="1.2" fill="#f59e0b" />
         </g>
       )}
 
@@ -1607,11 +1678,13 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
         />
       )}
 
-      {/* Torso / Suit */}
-      <path
-        d="M16 56 C16 42, 48 42, 48 56 Z"
-        fill={isSuited ? skin.secondaryCss : skin.primaryCss}
-      />
+      {/* Torso */}
+      {isPapaFace ? (
+        <path d="M19 56 C19 42, 45 42, 45 56 Z" fill={skin.primaryCss} />
+      ) : (
+        <path d="M15 56 C15 41, 49 41, 49 56 Z" fill={torsoFill} />
+      )}
+
       {pattern === 'striped' && (
         <g stroke={skin.accentCss} strokeWidth="1.4" opacity="0.7">
           <line x1="22" y1="45" x2="22" y2="56" />
@@ -1628,29 +1701,142 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
         </g>
       )}
       {pattern === 'neon_trim' && (
-        <path d="M18 55 C19 44, 45 44, 46 55" fill="none" stroke={skin.accentCss} strokeWidth="1.8" />
+        <path d="M17 55 C18 43, 46 43, 47 55" fill="none" stroke={skin.accentCss} strokeWidth="1.8" />
       )}
-      {isSuited ? (
+
+      {/* Body variant torso details */}
+      {variant === 'crow_lakers' && (
         <>
-          <polygon points="28,44 36,44 32,56" fill={skin.shirtCss || '#f8fafc'} />
-          <polygon points="30,45 34,45 32,55" fill={skin.accentCss} />
+          <path d="M17 56 C18 44, 46 44, 47 56 Z" fill="#581c87" />
+          <path d="M25 43 L32 51 L39 43" fill="none" stroke="#facc15" strokeWidth="2.2" />
+          <text x="32" y="55" textAnchor="middle" fill="#facc15" fontSize="6.5" fontWeight="900">
+            67
+          </text>
         </>
-      ) : (
-        <path d="M24 47 H40 M26 51 H38" stroke={skin.accentCss} strokeWidth="2" strokeLinecap="round" />
+      )}
+      {variant === 'olympian_robe' && (
+        <>
+          <polygon points="18,45 25,43 44,56 36,56" fill={skin.accentCss} />
+          <ellipse cx="18" cy="45" rx="4.5" ry="2.6" fill={skin.accentCss} />
+          <ellipse cx="46" cy="45" rx="4.5" ry="2.6" fill={skin.accentCss} />
+        </>
+      )}
+      {variant === 'cosmic_emperor' && (
+        <>
+          <path d="M21 43 L32 49 L43 43 L40 39 L24 39 Z" fill={skin.accentCss} opacity="0.85" />
+          <circle cx="32" cy="51" r="3.4" fill={skin.accentCss} />
+        </>
+      )}
+      {variant === 'astral_robe' && (
+        <>
+          <path d="M23 44 L32 55 L41 44" fill="none" stroke={skin.accentCss} strokeWidth="2" />
+          <circle cx="32" cy="50" r="2.4" fill={skin.accentCss} />
+        </>
+      )}
+      {(variant === 'cyber_armor' || variant === 'titan_core' || variant === 'demon_armor') && (
+        <>
+          <path d="M16 47 L25 43 H39 L48 47 L46 56 H18 Z" fill={skin.secondaryCss} stroke={skin.accentCss} strokeWidth="1.1" />
+          <polygon points="32,46 36,50 32,54 28,50" fill={skin.accentCss} />
+        </>
+      )}
+      {variant === 'royal_armor' && (
+        <>
+          <rect x="18" y="44" width="28" height="12" rx="3" fill={skin.secondaryCss} stroke={skin.accentCss} strokeWidth="1.2" />
+          <polygon points="27,45 37,45 32,54" fill={skin.accentCss} />
+        </>
+      )}
+      {variant === 'kaiju' && (
+        <>
+          <path d="M22 45 H42 M24 50 H40" stroke={skin.accentCss} strokeWidth="2.4" strokeLinecap="round" />
+          <circle cx="32" cy="49" r="2.6" fill={skin.accentCss} />
+        </>
+      )}
+      {variant === 'beast_alpha' && (
+        <path d="M20 44 Q32 50 44 44" fill="none" stroke={skin.accentCss} strokeWidth="3" strokeLinecap="round" />
+      )}
+      {isSuited && (
+        <>
+          <polygon points="27,43 37,43 32,56" fill={skin.shirtCss || '#f8fafc'} />
+          {variant !== 'tuxedo_open' && variant !== 'general_pods' && (
+            <polygon points="30,44 34,44 32,55" fill={skin.accentCss} />
+          )}
+          {variant === 'general_pods' && (
+            <>
+              <rect x="16" y="42" width="7" height="2.4" rx="1" fill="#facc15" />
+              <rect x="41" y="42" width="7" height="2.4" rx="1" fill="#facc15" />
+              <rect x="21" y="47" width="6" height="2.5" rx="0.6" fill="#ef4444" />
+            </>
+          )}
+        </>
+      )}
+      {isPapaFace && (
+        <g stroke="#27272a" strokeWidth="1.2" strokeLinecap="round" opacity="0.72">
+          <line x1="25" y1="47" x2="29" y2="47" />
+          <line x1="35" y1="47" x2="39" y2="47" />
+          <line x1="26" y1="51" x2="29" y2="51" />
+          <line x1="35" y1="51" x2="38" y2="51" />
+        </g>
       )}
       {backAcc === 'scarf' && (
         <rect x="21" y="40" width="22" height="4.5" rx="2" fill={skin.accentCss} />
       )}
-      {arch === 'blonde_boss' && (
-        <path d="M23 44 Q32 50 41 44" fill="none" stroke="#facc15" strokeWidth="2.5" />
+      {(variant === 'tuxedo_open' || arch === 'blonde_boss') && (
+        <path d="M24 44 Q32 51 40 44" fill="none" stroke="#facc15" strokeWidth="2.4" />
+      )}
+
+      {/* Golden cane for Exu Bolinha / cane skins */}
+      {skin.hasCane && (
+        <g>
+          <line x1="53" y1="39" x2="53" y2="57" stroke="#18181b" strokeWidth="2.4" strokeLinecap="round" />
+          <circle cx="53" cy="38" r="2.7" fill="#facc15" stroke="#78350f" strokeWidth="0.6" />
+        </g>
       )}
 
       {/* Head */}
-      <rect x="21" y="18" width="22" height="22" rx="6" fill={skin.primaryCss} />
+      {isPapaFace ? (
+        <g>
+          {/* Pointed Goblin/Elf Ears */}
+          <polygon points="21,27 12,24 20,33" fill={skin.primaryCss} stroke="#18181b" strokeWidth="0.8" />
+          <polygon points="43,27 52,24 44,33" fill={skin.primaryCss} stroke="#18181b" strokeWidth="0.8" />
+          {/* Gaunt angular skull */}
+          <path
+            d="M22 17 Q32 15 42 17 L44 26 L41 34 L37 41 Q32 42 27 41 L23 34 L20 26 Z"
+            fill={skin.primaryCss}
+            stroke="#18181b"
+            strokeWidth="0.9"
+          />
+          {/* Sparse wispy dark stray hairs */}
+          {hatStyle === 'none' && (
+            <g stroke="#18181b" strokeWidth="1.1" strokeLinecap="round">
+              <line x1="24" y1="17" x2="22" y2="12" />
+              <line x1="28" y1="16" x2="28" y2="11" />
+              <line x1="33" y1="16" x2="34" y2="11" />
+              <line x1="38" y1="17" x2="40" y2="12" />
+            </g>
+          )}
+        </g>
+      ) : (
+        <g>
+          {variant === 'beast_alpha' && (
+            <g fill={skin.primaryCss}>
+              <polygon points="21,21 17,9 26,18" />
+              <polygon points="43,21 47,9 38,18" />
+            </g>
+          )}
+          <rect
+            x="21"
+            y="18"
+            width="22"
+            height="22"
+            rx={variant === 'crow_lakers' ? 8 : 6}
+            fill={variant === 'crow_lakers' ? '#111116' : skin.primaryCss}
+          />
+        </g>
+      )}
 
-      {/* Monster / Cyber Hair Spikes */}
-      {(arch === 'monster' || arch === 'cyber') && hatStyle === 'none' && (
-        <g fill={arch === 'cyber' ? skin.accentCss : skin.secondaryCss}>
+      {/* Cyber Hair Spikes */}
+      {arch === 'cyber' && !isPapaFace && hatStyle === 'none' && (
+        <g fill={skin.accentCss}>
           <polygon points="24,18 27,10 30,18" />
           <polygon points="30,18 32,8 34,18" />
           <polygon points="34,18 37,10 40,18" />
@@ -1746,7 +1932,7 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
         </g>
       )}
 
-      {/* Eyewear */}
+      {/* Eyewear / Eyes */}
       {eyewear === 'neon_visor' ? (
         <rect x="22" y="25" width="20" height="5.5" rx="2.5" fill={skin.accentCss} />
       ) : eyewear === 'shades' || eyewear === 'gold_shades' ? (
@@ -1773,6 +1959,17 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
           />
           <line x1="31" y1="27" x2="33" y2="27" stroke={skin.accentCss} strokeWidth="1.5" />
         </g>
+      ) : isPapaFace ? (
+        <g>
+          {/* Giant wide cream-yellow eyes with eerie lime/accent rim and big black pupils */}
+          <circle cx="26.5" cy="25.5" r="4.6" fill={skin.eyeCss} stroke={skin.accentCss} strokeWidth="1.4" />
+          <circle cx="37.5" cy="25.5" r="4.6" fill={skin.eyeCss} stroke={skin.accentCss} strokeWidth="1.4" />
+          <circle cx="26" cy="25.2" r="2.6" fill="#09090b" />
+          <circle cx="37" cy="25.2" r="2.6" fill="#09090b" />
+          {eyewear === 'monocle' && (
+            <circle cx="37.5" cy="25.5" r="5.6" fill="none" stroke={skin.accentCss} strokeWidth="1.3" />
+          )}
+        </g>
       ) : (
         <g>
           <circle cx="27" cy="28" r="2.7" fill={skin.eyeCss} />
@@ -1780,6 +1977,19 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
           {eyewear === 'monocle' && (
             <circle cx="37" cy="28" r="4.4" fill="none" stroke={skin.accentCss} strokeWidth="1.4" />
           )}
+        </g>
+      )}
+
+      {/* Authentic Papa-Pau sharp nose, plump crimson O-lips & white drool */}
+      {isPapaFace && (
+        <g>
+          <path d="M32 27 L31 30.5 L33 31" fill="none" stroke="#18181b" strokeWidth="1" strokeLinecap="round" />
+          <ellipse cx="32" cy="36.2" rx="5.2" ry="4.1" fill="#991b1b" stroke="#09090b" strokeWidth="0.7" />
+          <ellipse cx="32" cy="36.4" rx="2.7" ry="2.4" fill="#09090b" />
+          <path
+            d="M29.8 37.5 Q32 38.8 34.2 37.5 L34.6 41.2 L33.2 40 L32.2 42.4 L31 40.2 L29.6 41.6 Z"
+            fill="#f8fafc"
+          />
         </g>
       )}
 
@@ -1795,8 +2005,8 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
       )}
 
       {/* Crow Beak */}
-      {arch === 'crow' && (
-        <polygon points="29,31 35,31 32,37" fill="#facc15" />
+      {(variant === 'crow_lakers' || arch === 'crow') && (
+        <polygon points="29,30 35,30 32,37.5" fill="#facc15" stroke="#78350f" strokeWidth="0.5" />
       )}
     </svg>
   );
@@ -1922,7 +2132,7 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar entre as 600 skins (ex: Zé Pilintra, Malandro, Zeus, Samurai, Faraó...)"
+            placeholder={`Buscar entre as ${SKIN_CATALOG.length} skins (ex: Zé Pilintra, Malandro, Zeus, Samurai, Faraó...)`}
             className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl pl-9 pr-3 py-2 text-xs sm:text-sm text-white outline-none"
           />
         </div>

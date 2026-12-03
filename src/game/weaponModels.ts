@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { WeaponDef, WeaponId } from './types';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { WEAPONS, type WeaponDef, type WeaponId } from './types';
 
 export interface WeaponMaterialKit {
   gunMetal: THREE.MeshStandardMaterial;
@@ -16,7 +17,7 @@ export interface WeaponMaterialKit {
   gunBlue: THREE.MeshStandardMaterial;
   gunPolymer: THREE.MeshStandardMaterial;
   gunBrass: THREE.MeshStandardMaterial;
-  gunGlass: THREE.MeshPhysicalMaterial;
+  gunGlass: THREE.MeshStandardMaterial;
   gunBore: THREE.MeshStandardMaterial;
   getGlowMat: (colorCss: string) => THREE.MeshStandardMaterial;
 }
@@ -58,12 +59,11 @@ export function createWeaponMaterialKit(
 
   return {
     ...base,
-    gunChrome: new THREE.MeshPhysicalMaterial({
+    gunChrome: new THREE.MeshStandardMaterial({
       color: 0xe2e8f0,
       metalness: 0.96,
-      roughness: 0.11,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.08,
+      roughness: 0.12,
+      envMapIntensity: 1.35,
       bumpMap: metalBump ?? null,
       bumpScale: 0.003,
     }),
@@ -83,12 +83,11 @@ export function createWeaponMaterialKit(
     }),
     gunOrange: new THREE.MeshStandardMaterial({ color: 0xf97316, metalness: 0.2, roughness: 0.42 }),
     gunYellow: new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.25, roughness: 0.38 }),
-    gunWhite: new THREE.MeshPhysicalMaterial({
+    gunWhite: new THREE.MeshStandardMaterial({
       color: 0xf1f5f9,
       metalness: 0.32,
-      roughness: 0.24,
-      clearcoat: 0.65,
-      clearcoatRoughness: 0.12,
+      roughness: 0.22,
+      envMapIntensity: 1.2,
     }),
     gunRed: new THREE.MeshStandardMaterial({ color: 0xdc2626, metalness: 0.32, roughness: 0.38 }),
     gunBlue: new THREE.MeshStandardMaterial({ color: 0x2563eb, metalness: 0.35, roughness: 0.36 }),
@@ -106,14 +105,13 @@ export function createWeaponMaterialKit(
       bumpMap: metalBump ?? null,
       bumpScale: 0.004,
     }),
-    gunGlass: new THREE.MeshPhysicalMaterial({
+    gunGlass: new THREE.MeshStandardMaterial({
       color: 0x1e3a5f,
-      metalness: 0.2,
-      roughness: 0.04,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.02,
+      metalness: 0.35,
+      roughness: 0.06,
+      envMapIntensity: 1.4,
       emissive: 0x0ea5e9,
-      emissiveIntensity: 0.22,
+      emissiveIntensity: 0.25,
     }),
     gunBore: new THREE.MeshStandardMaterial({
       color: 0x050608,
@@ -121,6 +119,64 @@ export function createWeaponMaterialKit(
       roughness: 0.95,
     }),
   };
+}
+
+function normalizeWeaponGeo(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const g = geo.index ? geo.toNonIndexed() : geo.clone();
+  if (!g.getAttribute('normal')) {
+    g.computeVertexNormals();
+  }
+  const pos = g.getAttribute('position');
+  if (!g.getAttribute('uv') && pos) {
+    const uvs = new Float32Array(pos.count * 2);
+    for (let i = 0; i < pos.count; i++) {
+      uvs[i * 2] = pos.getX(i) * 0.5 + 0.5;
+      uvs[i * 2 + 1] = pos.getY(i) * 0.5 + 0.5;
+    }
+    g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  }
+  return g;
+}
+
+function mergeStaticMeshesInGroup(targetGroup: THREE.Group, skipSubtree?: THREE.Group): void {
+  targetGroup.updateMatrixWorld(true);
+  const rootInv = targetGroup.matrixWorld.clone().invert();
+  const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const toRemove: THREE.Object3D[] = [];
+
+  for (const child of targetGroup.children) {
+    if (skipSubtree && child === skipSubtree) continue;
+    child.traverse((obj) => {
+      if (skipSubtree && obj === skipSubtree) return;
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+      const geo = normalizeWeaponGeo(mesh.geometry);
+      const localMat = rootInv.clone().multiply(mesh.matrixWorld);
+      geo.applyMatrix4(localMat);
+      let list = buckets.get(mesh.material);
+      if (!list) {
+        list = [];
+        buckets.set(mesh.material, list);
+      }
+      list.push(geo);
+    });
+    toRemove.push(child);
+  }
+
+  for (const obj of toRemove) {
+    targetGroup.remove(obj);
+  }
+
+  for (const [mat, geos] of buckets.entries()) {
+    if (geos.length === 0) continue;
+    const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+    if (geos.length > 1) {
+      for (const gg of geos) gg.dispose();
+    }
+    if (merged) {
+      targetGroup.add(new THREE.Mesh(merged, mat));
+    }
+  }
 }
 
 export function buildWeapon3DModel(w: WeaponDef, mats: WeaponMaterialKit): BuiltWeaponModel {
@@ -1148,5 +1204,49 @@ export function buildWeapon3DModel(w: WeaponDef, mats: WeaponMaterialKit): Built
       return assertNever(id);
   }
 
+  mergeStaticMeshesInGroup(g, spinGroup);
+  if (spinGroup) {
+    mergeStaticMeshesInGroup(spinGroup);
+  }
   return { group: g, spinGroup };
+}
+
+let sharedEnemyWeaponKit: WeaponMaterialKit | null = null;
+const enemyWeaponProtoCache = new Map<WeaponId, THREE.Group>();
+
+function getSharedEnemyWeaponKit(): WeaponMaterialKit {
+  if (sharedEnemyWeaponKit) return sharedEnemyWeaponKit;
+  const glowCache = new Map<string, THREE.MeshStandardMaterial>();
+  sharedEnemyWeaponKit = createWeaponMaterialKit({
+    gunMetal: new THREE.MeshStandardMaterial({ color: 0x526176, metalness: 0.86, roughness: 0.24 }),
+    gunDark: new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.8, roughness: 0.3 }),
+    gunGold: new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.9, roughness: 0.18 }),
+    gunWood: new THREE.MeshStandardMaterial({ color: 0x7c3a13, metalness: 0.08, roughness: 0.58 }),
+    getGlowMat: (colorCss: string) => {
+      let mat = glowCache.get(colorCss);
+      if (!mat) {
+        const hex = new THREE.Color(colorCss).getHex();
+        mat = new THREE.MeshStandardMaterial({
+          color: hex,
+          emissive: hex,
+          emissiveIntensity: 1.35,
+          metalness: 0.3,
+          roughness: 0.25,
+        });
+        glowCache.set(colorCss, mat);
+      }
+      return mat;
+    },
+  });
+  return sharedEnemyWeaponKit;
+}
+
+export function getCachedEnemyWeaponModel(weaponId: WeaponId): THREE.Group {
+  let proto = enemyWeaponProtoCache.get(weaponId);
+  if (!proto) {
+    const def = WEAPONS.find((w) => w.id === weaponId) ?? WEAPONS[0];
+    proto = buildWeapon3DModel(def, getSharedEnemyWeaponKit()).group;
+    enemyWeaponProtoCache.set(weaponId, proto);
+  }
+  return proto.clone();
 }

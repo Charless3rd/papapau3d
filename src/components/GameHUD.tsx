@@ -49,6 +49,7 @@ import {
   WEAPONS,
 } from '../game/types';
 import { DEFAULT_GRAPHICS_SETTINGS, GraphicsSettings } from '../game/settings';
+import { SKIN_CATALOG } from '../game/skins';
 import { WeaponWheel } from './WeaponWheel';
 
 interface GameHUDProps {
@@ -1618,7 +1619,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     className="bg-zinc-900 hover:bg-zinc-800 border border-emerald-400/60 rounded-xl px-2.5 py-2 text-emerald-200 font-game text-xs flex items-center gap-1.5 truncate"
                   >
                     <Palette className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-                    <span className="truncate">600 Skins</span>
+                    <span className="truncate">{SKIN_CATALOG.length} Skins</span>
                   </button>
 
                   <button

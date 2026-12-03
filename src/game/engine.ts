@@ -767,7 +767,7 @@ export class PapaPau3DEngine {
     this.updateRendererPixelRatio();
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -836,9 +836,9 @@ export class PapaPau3DEngine {
     this.keyLight = new THREE.DirectionalLight(0xc7d2fe, 1.88);
     this.keyLight.position.set(45, 78, 35);
     this.keyLight.castShadow = !this.isSoftwareGl;
-    this.keyLight.shadow.mapSize.width = this.isTouchDevice ? 1024 : 2048;
-    this.keyLight.shadow.mapSize.height = this.isTouchDevice ? 1024 : 2048;
-    const d = 125;
+    this.keyLight.shadow.mapSize.width = this.isTouchDevice ? 512 : 1024;
+    this.keyLight.shadow.mapSize.height = this.isTouchDevice ? 512 : 1024;
+    const d = 88;
     this.keyLight.shadow.camera.left = -d;
     this.keyLight.shadow.camera.right = d;
     this.keyLight.shadow.camera.top = d;
@@ -988,6 +988,7 @@ export class PapaPau3DEngine {
       skinBump: this.skinBumpTex,
       fabricBump: this.fabricBumpTex,
       metalBump: this.brushedMetalBumpTex,
+      jerseyTex: this.jerseyTex,
     });
     applySkinToPapaPauRig(this.playerRig, this.currentSkinId);
     this.actorsGroup.add(this.playerRig.group);
@@ -1675,9 +1676,9 @@ export class PapaPau3DEngine {
     } else if (scale === 'medium') {
       this.renderer.setPixelRatio(Math.min(dpr, 1.0));
     } else if (scale === 'ultra') {
-      this.renderer.setPixelRatio(Math.min(dpr, 2.0));
+      this.renderer.setPixelRatio(Math.min(dpr, this.isTouchDevice ? 1.5 : 1.85));
     } else {
-      this.renderer.setPixelRatio(Math.min(dpr, this.isTouchDevice ? 1.5 : 1.75));
+      this.renderer.setPixelRatio(Math.min(dpr, this.isTouchDevice ? 1.25 : 1.5));
     }
   }
 
@@ -1754,21 +1755,21 @@ export class PapaPau3DEngine {
     const rockMat = new THREE.MeshStandardMaterial({
       color: 0x94a3b8,
       map: this.rockTex,
-      normalMap: this.rockNormalTex,
-      normalScale: new THREE.Vector2(0.85, 0.85),
+      bumpMap: this.surfaceBumpTex,
+      bumpScale: 0.08,
       roughness: 0.9,
     });
     const rockGeo = createSculptedRockGeometry(9.5, 1, 202, true);
 
     // Dense three-ring outer forest & rocky outcrops framing the expanded playable map
-    const treeCount = this.isTouchDevice ? 180 : 340;
+    const treeCount = this.isTouchDevice ? 180 : 320;
     const dummy = new THREE.Object3D();
     const { trunkGeo, foliageGeo: crownGeo } = createPerimeterTreeGeometries();
     const trunkMat = new THREE.MeshStandardMaterial({
       color: 0xc2ab9b,
       map: this.barkTex,
-      normalMap: this.barkNormalTex,
-      normalScale: new THREE.Vector2(0.85, 0.85),
+      bumpMap: this.surfaceBumpTex,
+      bumpScale: 0.07,
       roughness: 0.92,
     });
     const crownMat = new THREE.MeshStandardMaterial({
@@ -1779,8 +1780,11 @@ export class PapaPau3DEngine {
       roughness: 0.84,
     });
 
+    const rockCount = Math.ceil(treeCount / 5);
     const instTrunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
     const instCrowns = new THREE.InstancedMesh(crownGeo, crownMat, treeCount);
+    const instRocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
+    let rockIdx = 0;
 
     for (let i = 0; i < treeCount; i++) {
       const side = i % 4;
@@ -1817,21 +1821,23 @@ export class PapaPau3DEngine {
         new THREE.Color().setHSL(0.41, 0.4, 0.14 + Math.random() * 0.1),
       );
 
-      if (i % 5 === 0) {
-        const rock = new THREE.Mesh(rockGeo, rockMat);
-        rock.position.set(px * 0.97, -0.35, pz * 0.97);
-        rock.scale.set(1.35 + Math.random() * 1.0, 0.85 + Math.random() * 0.7, 1.35 + Math.random() * 1.0);
-        rock.rotation.set(0, Math.random() * Math.PI * 2, 0);
-        this.perimeterGroup.add(rock);
+      if (i % 5 === 0 && rockIdx < rockCount) {
+        dummy.position.set(px * 0.97, -0.35, pz * 0.97);
+        dummy.scale.set(1.35 + Math.random() * 1.0, 0.85 + Math.random() * 0.7, 1.35 + Math.random() * 1.0);
+        dummy.rotation.set(0, Math.random() * Math.PI * 2, 0);
+        dummy.updateMatrix();
+        instRocks.setMatrixAt(rockIdx++, dummy.matrix);
       }
     }
 
     instTrunks.instanceMatrix.needsUpdate = true;
     instCrowns.instanceMatrix.needsUpdate = true;
+    instRocks.instanceMatrix.needsUpdate = true;
     if (instCrowns.instanceColor) instCrowns.instanceColor.needsUpdate = true;
     instTrunks.computeBoundingSphere();
     instCrowns.computeBoundingSphere();
-    this.perimeterGroup.add(instTrunks, instCrowns);
+    instRocks.computeBoundingSphere();
+    this.perimeterGroup.add(instTrunks, instCrowns, instRocks);
   }
 
   private clearGroup(group: THREE.Group): void {
@@ -2133,7 +2139,7 @@ export class PapaPau3DEngine {
     }
 
     // Instanced forest bushes & ferns for lush undergrowth (non-blocking ground cover)
-    const bushCount = 720;
+    const bushCount = this.isTouchDevice ? 360 : 540;
     const bushGeo = createOrganicBushGeometry(1.25, 33);
     const bushMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -2172,13 +2178,13 @@ export class PapaPau3DEngine {
     this.worldPropsGroup.add(instBushes);
 
     // Instanced mossy boulders
-    const rockCount = 240;
+    const rockCount = this.isTouchDevice ? 140 : 210;
     const rockGeo = createSculptedRockGeometry(1.5, 1, 77, true);
     const rockMat = new THREE.MeshStandardMaterial({
       color: 0x94a3b8,
       map: this.rockTex,
-      normalMap: this.rockNormalTex,
-      normalScale: new THREE.Vector2(0.85, 0.85),
+      bumpMap: this.surfaceBumpTex,
+      bumpScale: 0.08,
       roughness: 0.92,
     });
     const instRocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
@@ -2858,15 +2864,15 @@ export class PapaPau3DEngine {
     const planterBoxMat = new THREE.MeshStandardMaterial({
       color: 0x475569,
       map: this.rockTex,
-      normalMap: this.rockNormalTex,
-      normalScale: new THREE.Vector2(0.55, 0.55),
+      bumpMap: this.surfaceBumpTex,
+      bumpScale: 0.06,
       roughness: 0.88,
     });
     const urbanTrunkMat = new THREE.MeshStandardMaterial({
       color: 0x8a6d56,
       map: this.barkTex,
-      normalMap: this.barkNormalTex,
-      normalScale: new THREE.Vector2(0.75, 0.75),
+      bumpMap: this.surfaceBumpTex,
+      bumpScale: 0.07,
       roughness: 0.92,
     });
     const urbanCanopyMat = new THREE.MeshStandardMaterial({
@@ -3316,8 +3322,8 @@ export class PapaPau3DEngine {
     const palmTrunkMat = new THREE.MeshStandardMaterial({
       color: 0x8a5a36,
       map: this.barkTex,
-      normalMap: this.barkNormalTex,
-      normalScale: new THREE.Vector2(0.85, 0.85),
+      bumpMap: this.surfaceBumpTex,
+      bumpScale: 0.07,
       roughness: 0.9,
     });
     const palmCrownMat = new THREE.MeshStandardMaterial({
@@ -3570,8 +3576,8 @@ export class PapaPau3DEngine {
     const astMat = new THREE.MeshStandardMaterial({
       color: 0x64748b,
       map: this.rockTex,
-      normalMap: this.rockNormalTex,
-      normalScale: new THREE.Vector2(0.85, 0.85),
+      bumpMap: this.surfaceBumpTex,
+      bumpScale: 0.08,
       roughness: 0.85,
       metalness: 0.25,
     });
@@ -3613,6 +3619,7 @@ export class PapaPau3DEngine {
           skinBump: this.skinBumpTex,
           fabricBump: this.fabricBumpTex,
           metalBump: this.brushedMetalBumpTex,
+          jerseyTex: this.jerseyTex,
         });
         applySkinToPapaPauRig(rig, nextSkin);
 
@@ -8307,6 +8314,7 @@ export class PapaPau3DEngine {
     while (this.fpWeaponAnchor.children.length > 0) {
       this.fpWeaponAnchor.remove(this.fpWeaponAnchor.children[0]);
     }
+    this.playerRig.ensureWeaponMesh(safeIdx);
     const src = this.playerRig.weaponMeshes[safeIdx];
     if (!src) return;
     const clone = src.clone();
@@ -9807,6 +9815,9 @@ export class PapaPau3DEngine {
         : 0;
       this.playerRig.leftArm.rotation.x = Math.sin(this.elapsed * 1.6) * 0.08;
       this.playerRig.rightArm.rotation.x = -Math.sin(this.elapsed * 1.6) * 0.08;
+      if (this.playerRig.stormHaloGroup.visible) {
+        this.playerRig.stormHaloGroup.rotation.z += dt * 1.1;
+      }
       this.stepThematicAnimationsAndParticles(dt, 0, 0);
       this.stepParticles(dt);
       return;
@@ -10210,6 +10221,9 @@ export class PapaPau3DEngine {
           ? 0.68
           : 0.14 + Math.sin(this.elapsed * 3) * 0.05
         : 0;
+      if (this.playerRig.stormHaloGroup.visible) {
+        this.playerRig.stormHaloGroup.rotation.z += dt * 1.1;
+      }
 
       if (armedNow && WEAPONS[this.player.weaponIndex]?.spinBarrels) {
         const spinGroup = this.playerRig.weaponSpinGroups.get(this.player.weaponIndex);
@@ -10283,6 +10297,9 @@ export class PapaPau3DEngine {
             ? 0.68
             : 0.14 + Math.sin(this.elapsed * 3) * 0.05
           : 0;
+        if (rp.rig.stormHaloGroup.visible) {
+          rp.rig.stormHaloGroup.rotation.z += dt * 1.1;
+        }
 
         rp.rig.weaponMount.visible = true;
         syncRigWeaponVisual(rp.rig, rp.state.weaponIndex, Boolean(rp.state.isOwner));
@@ -10492,10 +10509,16 @@ export class PapaPau3DEngine {
         }
       }
       const baseSpongeCap = isSwarmMode
-        ? 44
+        ? this.isTouchDevice
+          ? 32
+          : 42
         : this.gameMode === 'multiplayer'
-          ? 48
-          : 105;
+          ? this.isTouchDevice
+            ? 36
+            : 48
+          : this.isTouchDevice
+            ? 68
+            : 92;
       const spongeCap = this.potatoMode ? Math.round(baseSpongeCap * 0.52) : baseSpongeCap;
       if (this.sponges.length < spongeCap && Math.random() < (isSwarmMode ? 0.38 : 0.35)) {
         this.spawnSponge(isSwarmMode);

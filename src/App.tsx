@@ -1243,7 +1243,7 @@ export default function App() {
                 className="text-emerald-300 font-semibold text-[11px] sm:text-xs mb-1.5 sm:mb-2 [@media(max-height:520px)]:mb-0 [@media(max-height:520px)]:text-right"
                 style={activeThemeDef ? { color: activeThemeDef.ui.secondaryHex } : undefined}
               >
-                {activeThemeDef?.ui.tagline ?? 'Solo 20 Fases · Arena Aberta · 59 Armas & 600 Skins'}
+                {activeThemeDef?.ui.tagline ?? `Solo 20 Fases · Arena Aberta · 59 Armas & ${SKIN_CATALOG.length} Skins`}
               </p>
             </div>
 
@@ -1410,7 +1410,7 @@ export default function App() {
                         type="button"
                         onClick={() => setShowSkins(true)}
                         className="bg-zinc-950 hover:bg-zinc-900 border border-emerald-400/50 rounded-xl px-2 py-1 flex items-center justify-between gap-1 text-xs transition cursor-pointer min-w-0"
-                        title="Escolher entre 600 Skins 3D"
+                        title={`Escolher entre ${SKIN_CATALOG.length} Skins 3D`}
                       >
                         <Palette className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
                         <span className="font-bold text-amber-300 truncate text-[11px]">
