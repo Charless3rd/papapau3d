@@ -127,7 +127,8 @@ const INITIAL_HUD: HudSnapshot = {
   invisibleLeft: 0,
   unlimitedDash: false,
   weaponsPhase1: false,
-  cameraMode: 'free',
+  cameraMode: 'gta_medium',
+  pointerLocked: false,
   globalTheme: null,
   multiplayer: {
     mode: 'solo',
@@ -231,6 +232,39 @@ export default function App() {
   };
 
   const activeThemeDef = hud.globalTheme ? getGlobalThemeDef(hud.globalTheme.id) : null;
+
+  useEffect(() => {
+    document.body.dataset.gameStatus = hud.status;
+    if (
+      showInventory ||
+      showSkins ||
+      showAdmin ||
+      showOwner ||
+      showAdminAbuse ||
+      showSettings ||
+      showChangelog ||
+      showRanking ||
+      showPublicRooms ||
+      weaponWheelOpen ||
+      hud.phasePromptOpen ||
+      hud.status !== 'PLAYING'
+    ) {
+      engineRef.current?.exitPointerLock();
+    }
+  }, [
+    showInventory,
+    showSkins,
+    showAdmin,
+    showOwner,
+    showAdminAbuse,
+    showSettings,
+    showChangelog,
+    showRanking,
+    showPublicRooms,
+    weaponWheelOpen,
+    hud.phasePromptOpen,
+    hud.status,
+  ]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -981,6 +1015,7 @@ export default function App() {
             setMusicOn(eng.sound.toggleMusic());
           }}
           onToggleCamera={() => engineRef.current?.toggleCameraMode()}
+          onSelectCameraMode={(mode) => engineRef.current?.setCameraMode(mode)}
           onResetCamera={() => engineRef.current?.resetCamera()}
           onCycleWeapon={() => engineRef.current?.cycleWeapon()}
           onSelectWeapon={(idx) => engineRef.current?.selectWeapon(idx)}
@@ -1495,7 +1530,7 @@ export default function App() {
           </div>
 
           <div className="hidden sm:block [@media(max-height:520px)]:hidden theme-surface backdrop-blur-md border rounded-xl px-4 py-1.5 text-xs text-zinc-200 text-center shrink-0">
-            WASD Mover · Botão Direito / Scroll Câmera Livre · Espaço / Clique Bote ou Atirar · Q-U Habilidades · Tab/C Arma · V Voo Livre
+            WASD Mover · Botão Direito / Scroll Câmera GTA · Espaço / Clique Bote ou Atirar · Q-U Habilidades · Tab/C Arma · V Câmera (GTA / 1ª Pessoa / Fixas)
           </div>
         </div>
       )}

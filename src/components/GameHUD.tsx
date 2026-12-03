@@ -38,6 +38,9 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  CAMERA_MODE_META,
+  CAMERA_MODE_ORDER,
+  CameraMode,
   getGlobalThemeDef,
   HudSnapshot,
   PHASE_META,
@@ -58,6 +61,7 @@ interface GameHUDProps {
   onToggleMute: () => void;
   onToggleMusic: () => void;
   onToggleCamera: () => void;
+  onSelectCameraMode: (mode: CameraMode) => void;
   onResetCamera: () => void;
   onCycleWeapon: () => void;
   onSelectWeapon: (index: number) => void;
@@ -135,6 +139,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onToggleMute,
   onToggleMusic,
   onToggleCamera,
+  onSelectCameraMode,
   onResetCamera,
   onCycleWeapon,
   onSelectWeapon,
@@ -171,6 +176,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [cameraMenuOpen, setCameraMenuOpen] = useState(false);
   const [roomCardExpanded, setRoomCardExpanded] = useState(() => !vp.isCompact);
   const [chatOpen, setChatOpen] = useState(() => !vp.isCompact && !vp.isTouchDevice);
   const [unreadChat, setUnreadChat] = useState(0);
@@ -183,6 +189,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const isArmed = hud.weaponsUnlocked;
   const allowAdminWeapon = hud.ownerUnlocked || Boolean(hud.lentAdminMinigun);
   const maxWeapons = allowAdminWeapon ? WEAPONS.length : REGULAR_WEAPON_MAX_INDEX + 1;
+  const camMeta = CAMERA_MODE_META[hud.cameraMode] ?? CAMERA_MODE_META.gta_medium;
+  const activeWeaponColor = WEAPONS[hud.weaponIndex]?.color ?? '#facc15';
   const phaseMeta = PHASE_META[hud.phase];
   const activeEvent = isMp ? hud.multiplayer.activeEvent ?? null : null;
   const freeAdminActive = isMp && Boolean(hud.multiplayer.freeAdminActive);
@@ -636,17 +644,42 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     <button
                       onClick={() => {
                         onToggleCamera();
-                        setMobileMenuOpen(false);
                       }}
-                      className={`w-full bg-zinc-900 hover:bg-zinc-800 border rounded-xl px-2.5 py-1.5 font-game text-xs flex items-center gap-2 ${
-                        hud.cameraMode === 'fly'
-                          ? 'border-amber-400 text-amber-200'
+                      className={`w-full bg-zinc-900 hover:bg-zinc-800 border rounded-xl px-2.5 py-1.5 font-game text-xs flex items-center justify-between gap-2 ${
+                        hud.cameraMode === 'first_person'
+                          ? 'border-emerald-400 text-emerald-200'
                           : 'border-sky-400/50 text-sky-200'
                       }`}
                     >
-                      <Camera className="w-4 h-4 shrink-0" />
-                      <span>Câmera: {hud.cameraMode === 'free' ? 'Livre 360°' : 'Voo Solto'}</span>
+                      <span className="flex items-center gap-2 truncate">
+                        <Camera className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{camMeta.label}</span>
+                      </span>
+                      <span className="text-[9px] text-zinc-400 font-num">V</span>
                     </button>
+                    <div className="grid grid-cols-2 gap-1 px-0.5">
+                      {CAMERA_MODE_ORDER.map((mode) => {
+                        const m = CAMERA_MODE_META[mode];
+                        const active = hud.cameraMode === mode;
+                        return (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => {
+                              onSelectCameraMode(mode);
+                              setMobileMenuOpen(false);
+                            }}
+                            className={`rounded-lg px-1.5 py-1 text-[10px] font-game border transition truncate ${
+                              active
+                                ? 'bg-sky-500/25 border-sky-400 text-sky-100 font-bold'
+                                : 'bg-zinc-950 border-zinc-700/80 text-zinc-300 hover:bg-zinc-800'
+                            }`}
+                          >
+                            {m.shortLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
                     <button
                       onClick={() => {
                         onResetCamera();
@@ -775,23 +808,32 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </div>
             ) : (
               <>
-                <div className="flex items-center shrink-0">
+                <div className="relative flex items-center shrink-0">
                   <button
                     onClick={onToggleCamera}
                     className={`theme-surface hover:brightness-110 border rounded-l-xl px-2.5 py-2 font-game text-xs flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap cursor-pointer ${
-                      hud.cameraMode === 'fly' ? 'border-amber-400 text-amber-200' : 'text-sky-200'
+                      hud.cameraMode === 'first_person' ? 'border-emerald-400 text-emerald-200' : 'text-sky-200'
                     }`}
                     style={
-                      hud.cameraMode === 'free'
+                      hud.cameraMode !== 'first_person'
                         ? themeUi
                           ? { color: themeUi.secondaryHex }
                           : { borderColor: 'rgba(56, 189, 248, 0.6)' }
                         : undefined
                     }
-                    title="Alternar Câmera Livre 360° / Voo Solto (V) · Botão Direito gira e Scroll dá zoom"
+                    title={`${camMeta.desc} · Pressione V para alternar`}
                   >
                     <Camera className="w-4 h-4" />
-                    <span>{hud.cameraMode === 'free' ? 'Câmera Livre' : 'Voo Livre'}</span>
+                    <span>{camMeta.label}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCameraMenuOpen((v) => !v)}
+                    className="theme-surface hover:brightness-110 border border-l-0 px-1.5 py-2 text-sky-300 transition active:scale-95 cursor-pointer"
+                    style={themeUi ? { color: themeUi.secondaryHex } : { borderColor: 'rgba(56, 189, 248, 0.6)' }}
+                    title="Escolher modo de câmera GTA / 1ª Pessoa / Fixas"
+                  >
+                    <ChevronDown className="w-3.5 h-3.5" />
                   </button>
                   <button
                     onClick={onResetCamera}
@@ -801,6 +843,61 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                   </button>
+
+                  {cameraMenuOpen && (
+                    <div className="absolute right-0 top-11 w-60 theme-surface backdrop-blur-md border-2 border-sky-400/60 rounded-2xl p-2 shadow-2xl z-50 flex flex-col gap-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 px-2 pt-0.5">
+                        Distâncias GTA &amp; 1ª Pessoa
+                      </div>
+                      {(['gta_very_close', 'gta_close', 'gta_medium', 'gta_far', 'gta_ultra_far', 'first_person'] as CameraMode[]).map((mode) => {
+                        const m = CAMERA_MODE_META[mode];
+                        const active = hud.cameraMode === mode;
+                        return (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => {
+                              onSelectCameraMode(mode);
+                              setCameraMenuOpen(false);
+                            }}
+                            className={`w-full text-left rounded-xl px-2.5 py-1.5 text-xs font-game flex items-center justify-between border transition cursor-pointer ${
+                              active
+                                ? 'bg-sky-500/25 border-sky-400 text-white'
+                                : 'bg-zinc-900/80 hover:bg-zinc-800 border-zinc-700/70 text-zinc-300'
+                            }`}
+                          >
+                            <span>{m.label}</span>
+                            {active && <span className="text-[10px] text-sky-300 font-num">ATIVA</span>}
+                          </button>
+                        );
+                      })}
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 px-2 pt-1.5 border-t border-zinc-800">
+                        Modos Fixos
+                      </div>
+                      {(['fixed_rear', 'fixed_iso', 'fixed_top'] as CameraMode[]).map((mode) => {
+                        const m = CAMERA_MODE_META[mode];
+                        const active = hud.cameraMode === mode;
+                        return (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => {
+                              onSelectCameraMode(mode);
+                              setCameraMenuOpen(false);
+                            }}
+                            className={`w-full text-left rounded-xl px-2.5 py-1.5 text-xs font-game flex items-center justify-between border transition cursor-pointer ${
+                              active
+                                ? 'bg-amber-500/25 border-amber-400 text-white'
+                                : 'bg-zinc-900/80 hover:bg-zinc-800 border-zinc-700/70 text-zinc-300'
+                            }`}
+                          >
+                            <span>{m.label}</span>
+                            {active && <span className="text-[10px] text-amber-300 font-num">ATIVA</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 <button
@@ -928,29 +1025,91 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       </div>
 
-      {/* Active Voo Livre Banner, Global Theme & Room Admin Abuse Event Pills */}
-      {(hud.cameraMode === 'fly' || hud.globalTheme || (isMp && activeEvent && eventRemainingSec > 0)) && (
+      {/* First-Person Precision Crosshair (Mira de Armas e Bote em 1ª Pessoa) */}
+      {hud.cameraMode === 'first_person' && (
+        <div className="fixed inset-0 pointer-events-none z-10 flex items-center justify-center">
+          {isArmed ? (
+            <div className="relative flex items-center justify-center">
+              {/* Outer subtle tactical ring */}
+              <div
+                className="w-10 h-10 rounded-full border opacity-60"
+                style={{
+                  borderColor: activeWeaponColor,
+                  boxShadow: `0 0 10px ${activeWeaponColor}55, inset 0 0 6px rgba(0,0,0,0.65)`,
+                }}
+              />
+              {/* Top tick */}
+              <div
+                className="absolute -top-3 w-[2.5px] h-3 rounded-full"
+                style={{
+                  backgroundColor: activeWeaponColor,
+                  boxShadow: '0 0 3px #000, 0 0 6px rgba(0,0,0,0.9)',
+                }}
+              />
+              {/* Bottom tick */}
+              <div
+                className="absolute -bottom-3 w-[2.5px] h-3 rounded-full"
+                style={{
+                  backgroundColor: activeWeaponColor,
+                  boxShadow: '0 0 3px #000, 0 0 6px rgba(0,0,0,0.9)',
+                }}
+              />
+              {/* Left tick */}
+              <div
+                className="absolute -left-3 h-[2.5px] w-3 rounded-full"
+                style={{
+                  backgroundColor: activeWeaponColor,
+                  boxShadow: '0 0 3px #000, 0 0 6px rgba(0,0,0,0.9)',
+                }}
+              />
+              {/* Right tick */}
+              <div
+                className="absolute -right-3 h-[2.5px] w-3 rounded-full"
+                style={{
+                  backgroundColor: activeWeaponColor,
+                  boxShadow: '0 0 3px #000, 0 0 6px rgba(0,0,0,0.9)',
+                }}
+              />
+              {/* Center dot */}
+              <div
+                className="absolute w-1.5 h-1.5 rounded-full bg-white"
+                style={{
+                  boxShadow: `0 0 4px #000, 0 0 8px ${activeWeaponColor}`,
+                }}
+              />
+              <div
+                className="absolute top-12 whitespace-nowrap text-[10px] font-game tracking-wide px-2 py-0.5 rounded bg-zinc-950/65 border border-white/15"
+                style={{ color: activeWeaponColor }}
+              >
+                {hud.weaponName}
+              </div>
+            </div>
+          ) : (
+            <div className="relative flex items-center justify-center">
+              <div className="w-6 h-6 rounded-full border-2 border-emerald-300/75 shadow-[0_0_8px_rgba(0,0,0,0.85)]" />
+              <div className="absolute w-1.5 h-1.5 rounded-full bg-white shadow-[0_0_4px_#000]" />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Active First-Person Hint, Global Theme & Room Admin Abuse Event Pills */}
+      {((hud.cameraMode === 'first_person' && !vp.isTouchDevice && !hud.pointerLocked) ||
+        hud.globalTheme ||
+        (isMp && activeEvent && eventRemainingSec > 0)) && (
         <div
           className={`fixed ${
             vp.isShortLandscape ? 'top-2' : 'top-14 sm:top-16'
           } left-1/2 -translate-x-1/2 z-20 pointer-events-none max-w-[92vw] flex flex-col items-center gap-1.5`}
         >
-          {hud.cameraMode === 'fly' && (
-            <button
-              type="button"
-              onClick={onToggleCamera}
-              className="pointer-events-auto bg-cyan-950/90 hover:bg-cyan-900 border border-cyan-400/80 rounded-xl px-3.5 py-1.5 shadow-xl flex items-center gap-2 text-[11px] sm:text-xs text-cyan-100 transition active:scale-95 cursor-pointer"
-              title="Clique ou pressione V para voltar a acompanhar o personagem"
-            >
-              <Camera className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
-              <span className="font-game font-bold text-cyan-200">VOO LIVRE</span>
-              <span className="text-cyan-100/85 hidden sm:inline">
-                · WASD voa · Espaço sobe · Shift desce · Arraste gira · Clique ou V volta
+          {hud.cameraMode === 'first_person' && !vp.isTouchDevice && !hud.pointerLocked && (
+            <div className="bg-emerald-950/85 border border-emerald-400/75 rounded-xl px-3.5 py-1 shadow-xl flex items-center gap-2 text-[11px] sm:text-xs text-emerald-100">
+              <Crosshair className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+              <span className="font-game font-bold text-emerald-200">1ª PESSOA</span>
+              <span className="text-emerald-100/85">
+                · Clique no jogo p/ mirar com o mouse (ESC solta) ou arraste c/ botão direito · V troca câmera
               </span>
-              <span className="text-cyan-100/85 sm:hidden">
-                · Toque aqui p/ voltar
-              </span>
-            </button>
+            </div>
           )}
           {hud.globalTheme && (
             <div

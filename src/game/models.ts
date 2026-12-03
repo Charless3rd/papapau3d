@@ -631,6 +631,7 @@ export function createPapaPauRig(shadowTex: THREE.Texture): PapaPauRig {
         }
 
         const spinGroup = new THREE.Group();
+        spinGroup.name = 'spinBarrels';
         spinGroup.position.z = isAdmin ? 1.24 : 1.1;
         const brlRadius = isAdmin ? 0.17 : 0.14;
         const brlLen = isAdmin ? 1.22 : 1.02;

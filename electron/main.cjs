@@ -2,11 +2,25 @@ const { app, BrowserWindow, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
-const SERVER_URL = (
-  process.env.PAPA_PAU_SERVER_URL || 'https://papapau3d.onrender.com'
-)
-  .trim()
-  .replace(/\/+$/, '');
+function resolveServerUrl() {
+  if (process.env.PAPA_PAU_SERVER_URL && process.env.PAPA_PAU_SERVER_URL.trim()) {
+    return process.env.PAPA_PAU_SERVER_URL.trim().replace(/\/+$/, '');
+  }
+  try {
+    const cfgPath = path.join(__dirname, 'server-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+      if (parsed && typeof parsed.url === 'string' && parsed.url.trim()) {
+        return parsed.url.trim().replace(/\/+$/, '');
+      }
+    }
+  } catch {
+    // Fallback to default URL
+  }
+  return 'https://papapau3d.onrender.com';
+}
+
+const SERVER_URL = resolveServerUrl();
 
 let mainWindow = null;
 
@@ -15,6 +29,24 @@ function resolveAppAsset(...segments) {
   const candidate = path.join(appRoot, ...segments);
   if (fs.existsSync(candidate)) return candidate;
   return path.join(__dirname, '..', ...segments);
+}
+
+async function loadLiveServer(win) {
+  if (!win || win.isDestroyed()) return;
+  try {
+    // Clear HTTP cache and any previously registered Service Workers / CacheStorage
+    // while keeping cookies and localStorage so saved accounts stay logged in.
+    await win.webContents.session.clearCache();
+    await win.webContents.session.clearStorageData({
+      storages: ['serviceworkers', 'cachestorage'],
+    });
+  } catch {
+    // Continue loading even if cache cleanup fails
+  }
+  if (!win || win.isDestroyed()) return;
+  win.loadURL(SERVER_URL, {
+    extraHeaders: 'pragma: no-cache\nCache-Control: no-cache, no-store, must-revalidate',
+  });
 }
 
 function createWindow() {
@@ -49,9 +81,13 @@ function createWindow() {
       event.preventDefault();
       mainWindow.setFullScreen(!mainWindow.isFullScreen());
     }
-    if (input.type === 'keyDown' && input.key === 'F5' && mainWindow) {
+    if (
+      input.type === 'keyDown' &&
+      (input.key === 'F5' || ((input.control || input.meta) && input.key.toLowerCase() === 'r')) &&
+      mainWindow
+    ) {
       event.preventDefault();
-      mainWindow.loadURL(SERVER_URL);
+      void loadLiveServer(mainWindow);
     }
   });
 
@@ -66,7 +102,20 @@ function createWindow() {
     },
   );
 
-  mainWindow.loadURL(SERVER_URL);
+  mainWindow.webContents.on('did-navigate', (_event, url, httpResponseCode) => {
+    if (
+      typeof httpResponseCode === 'number' &&
+      httpResponseCode >= 500 &&
+      url &&
+      !url.startsWith('file://') &&
+      mainWindow &&
+      fs.existsSync(offlinePath)
+    ) {
+      mainWindow.loadFile(offlinePath);
+    }
+  });
+
+  void loadLiveServer(mainWindow);
   mainWindow.on('closed', () => {
     mainWindow = null;
   });

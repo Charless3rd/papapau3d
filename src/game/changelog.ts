@@ -18,6 +18,22 @@ export const CHANGELOG_CATEGORIES: ChangelogCategory[] = [
 
 export const GAME_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.9.0',
+    date: '03/12',
+    area: 'Sistema',
+    title: 'Auto-Update Real APK/EXE & +2 Distâncias GTA',
+    details:
+      'Corrigido o cache do Service Worker e WebView/Electron para que APK e EXE puxem automaticamente as atualizações do site ao abrir sem travar em versões antigas. Adicionadas mais 2 distâncias estilo GTA: GTA Bem Perto e GTA Panorâmica.',
+  },
+  {
+    version: '2.8.0',
+    date: '03/12',
+    area: 'Sistema',
+    title: 'Câmeras Estilo GTA & 1ª Pessoa com Mira',
+    details:
+      'Removido o modo Voo Livre (freecam). Agora você pode alternar na tecla V ou no menu entre distâncias estilo GTA (Perto, Média, Longe), 3 modos fixos (Fixa Traseira, Isométrica e Aérea GTA Clássico) e 1ª Pessoa com arma em mãos e mira central de precisão.',
+  },
+  {
     version: '2.7.0',
     date: '03/12',
     area: 'Mundo 3D',

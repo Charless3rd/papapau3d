@@ -331,6 +331,103 @@ export type PhaseObjectiveMode =
   | 'survival_waves'
   | 'boss_rush';
 
+export type CameraMode =
+  | 'gta_very_close'
+  | 'gta_close'
+  | 'gta_medium'
+  | 'gta_far'
+  | 'gta_ultra_far'
+  | 'first_person'
+  | 'fixed_rear'
+  | 'fixed_iso'
+  | 'fixed_top';
+
+export interface CameraModeMeta {
+  id: CameraMode;
+  label: string;
+  shortLabel: string;
+  group: 'gta' | 'fps' | 'fixed';
+  desc: string;
+}
+
+export const CAMERA_MODE_ORDER: CameraMode[] = [
+  'gta_medium',
+  'gta_far',
+  'gta_ultra_far',
+  'first_person',
+  'gta_very_close',
+  'gta_close',
+  'fixed_rear',
+  'fixed_iso',
+  'fixed_top',
+];
+
+export const CAMERA_MODE_META: Record<CameraMode, CameraModeMeta> = {
+  gta_very_close: {
+    id: 'gta_very_close',
+    label: 'GTA Bem Perto',
+    shortLabel: 'Bem Perto',
+    group: 'gta',
+    desc: 'Câmera bem colada no ombro estilo GTA para ação e mira direta.',
+  },
+  gta_close: {
+    id: 'gta_close',
+    label: 'GTA Perto',
+    shortLabel: 'Perto',
+    group: 'gta',
+    desc: 'Câmera próxima estilo GTA atrás do ombro com rotação 360°.',
+  },
+  gta_medium: {
+    id: 'gta_medium',
+    label: 'GTA Média',
+    shortLabel: 'Média',
+    group: 'gta',
+    desc: 'Câmera padrão equilibrada estilo GTA com rotação e zoom.',
+  },
+  gta_far: {
+    id: 'gta_far',
+    label: 'GTA Longe',
+    shortLabel: 'Longe',
+    group: 'gta',
+    desc: 'Câmera afastada estilo GTA para visão ampla da arena.',
+  },
+  gta_ultra_far: {
+    id: 'gta_ultra_far',
+    label: 'GTA Panorâmica',
+    shortLabel: 'Panorâmica',
+    group: 'gta',
+    desc: 'Câmera bem afastada estilo GTA para enxergar chefões e toda a arena.',
+  },
+  first_person: {
+    id: 'first_person',
+    label: '1ª Pessoa',
+    shortLabel: '1ª Pessoa',
+    group: 'fps',
+    desc: 'Visão em primeira pessoa com arma na mão e mira central.',
+  },
+  fixed_rear: {
+    id: 'fixed_rear',
+    label: 'Fixa Traseira',
+    shortLabel: 'Fixa Trás',
+    group: 'fixed',
+    desc: 'Câmera fixa atrás das costas que acompanha sua direção.',
+  },
+  fixed_iso: {
+    id: 'fixed_iso',
+    label: 'Fixa Isométrica',
+    shortLabel: 'Fixa Iso',
+    group: 'fixed',
+    desc: 'Ângulo tático diagonal fixo sem giro manual.',
+  },
+  fixed_top: {
+    id: 'fixed_top',
+    label: 'Fixa Aérea (GTA 1/2)',
+    shortLabel: 'Fixa Topo',
+    group: 'fixed',
+    desc: 'Visão fixa de cima para baixo estilo GTA clássico.',
+  },
+};
+
 export interface HudSnapshot {
   status: GameStatus;
   phase: GamePhase;
@@ -379,7 +476,8 @@ export interface HudSnapshot {
   invisibleLeft: number;
   unlimitedDash: boolean;
   weaponsPhase1: boolean;
-  cameraMode: 'free' | 'fly';
+  cameraMode: CameraMode;
+  pointerLocked: boolean;
   globalTheme: ActiveGlobalThemeState | null;
   multiplayer: MultiplayerHudState;
 }

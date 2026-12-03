@@ -957,6 +957,34 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, rooms: rooms.size });
   });
 
+  app.get('/api/version', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    const candidates = [
+      process.env.DIST_DIR ? path.resolve(process.env.DIST_DIR) : '',
+      path.resolve(__dirname, 'dist'),
+      path.resolve(__dirname, '..', 'dist'),
+    ].filter(Boolean);
+    const versionFile = candidates
+      .map((dir) => path.join(dir, 'version.json'))
+      .find((file) => fs.existsSync(file));
+    if (versionFile) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(versionFile, 'utf8')) as {
+          buildId?: string;
+          builtAt?: string;
+        };
+        res.json({
+          buildId: parsed.buildId || 'dev',
+          builtAt: parsed.builtAt || null,
+        });
+        return;
+      } catch {
+        // Fallback below
+      }
+    }
+    res.json({ buildId: 'dev', builtAt: null });
+  });
+
   app.get('/api/rooms', (_req, res) => {
     const list = Array.from(rooms.values())
       .filter((r) => r.visibility === 'public' && r.players.size > 0)
@@ -1483,6 +1511,7 @@ async function startServer(): Promise<void> {
           setHeaders: (res, filePath) => {
             if (
               filePath.endsWith('index.html') ||
+              filePath.endsWith('version.json') ||
               filePath.endsWith('sw.js') ||
               filePath.endsWith('registerSW.js') ||
               filePath.endsWith('manifest.webmanifest')
@@ -3151,6 +3180,7 @@ async function startServer(): Promise<void> {
           case 'adm_m_sky_emerald':
           case 'adm_m_sky_blood':
           case 'adm_m_cam_chase':
+          case 'adm_m_cam_fps':
           case 'adm_m_cam_tactical':
           case 'adm_m_fog_dense':
           case 'adm_m_fog_clear': {

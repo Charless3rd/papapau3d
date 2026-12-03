@@ -95,6 +95,9 @@ import {
   AdminMpAction,
   AdminRoomSettings,
   BossVisualKind,
+  CAMERA_MODE_META,
+  CAMERA_MODE_ORDER,
+  CameraMode,
   ChatBubbleLabel,
   FloatingLabel,
   GameMode,
@@ -466,11 +469,14 @@ export class PapaPau3DEngine {
   private labelIdSeq = 1;
   private bannerTimeout: number | null = null;
 
-  private cameraMode: 'free' | 'fly' = 'free';
+  private cameraMode: CameraMode = 'gta_medium';
   private camYaw = 0;
-  private camPitch = 0.62;
+  private camPitch = 0.58;
+  private fpPitch = 0;
+  private fpRecoil = 0;
+  private fixedRearYaw = 0;
   private camZoom = 1.0;
-  private flyCamPos = new THREE.Vector3(0, 22, 26);
+  private pointerLocked = false;
   private orbitDragActive = false;
   private orbitDragLastX = 0;
   private orbitDragLastY = 0;
@@ -479,6 +485,10 @@ export class PapaPau3DEngine {
   private pinchStartZoom = 1.0;
   private camPos = new THREE.Vector3(0, 18, 22);
   private camLook = new THREE.Vector3(0, 1.5, 0);
+  private fpWeaponAnchor!: THREE.Group;
+  private fpWeaponSpinGroup: THREE.Object3D | null = null;
+  private fpWeaponSyncedIdx = -1;
+  private fpWeaponSyncedAdmin = false;
 
   private adminUnlocked = false;
   private ownerUnlocked = false;
@@ -695,6 +705,10 @@ export class PapaPau3DEngine {
     const aspect = (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight);
     this.camera = new THREE.PerspectiveCamera(54, aspect, 0.5, 1200);
     this.camera.position.copy(this.camPos);
+    this.fpWeaponAnchor = new THREE.Group();
+    this.fpWeaponAnchor.visible = false;
+    this.camera.add(this.fpWeaponAnchor);
+    this.scene.add(this.camera);
 
     // Studio/IBL environment reflections on every device
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -3613,7 +3627,7 @@ export class PapaPau3DEngine {
       this.furyMultiplier = saved.furyMultiplier;
       this.inventory = saved.inventory;
       this.equippedRelic = saved.equippedRelic;
-      this.cameraMode = saved.cameraMode;
+      this.setCameraMode(saved.cameraMode, true);
       this.adminGodMode = saved.adminGodMode;
       this.adminSpeedBoost = saved.adminSpeedBoost;
       this.superDamage = saved.superDamage;
@@ -3719,13 +3733,14 @@ export class PapaPau3DEngine {
     this.netError = errorMsg ?? null;
 
     this.resetRunValues();
-    this.cameraMode = 'free';
+    this.setCameraMode('gta_medium', true);
     this.orbitDragActive = false;
     this.activeCanvasTouches.clear();
     this.status = 'MENU';
     this.playerRig.group.position.set(0, 0, 0);
     this.playerRig.group.visible = true;
     this.playerRig.weaponMount.visible = false;
+    this.fpWeaponAnchor.visible = false;
     this.aimReticleMesh.visible = false;
     this.syncPlayerScale();
     this.buildWorldMap(1);
@@ -5196,16 +5211,9 @@ export class PapaPau3DEngine {
     if (actionId === 'adm_m_sky_neon') { this.applySkyTheme('neon'); return; }
     if (actionId === 'adm_m_sky_emerald') { this.applySkyTheme('emerald'); return; }
     if (actionId === 'adm_m_sky_blood') { this.applySkyTheme('blood'); return; }
-    if (actionId === 'adm_m_cam_chase') { this.cameraMode = 'free'; this.emitHudSnapshot(); return; }
-    if (actionId === 'adm_m_cam_tactical') {
-      if (this.cameraMode !== 'fly') {
-        this.flyCamPos.copy(this.camPos);
-      }
-      this.cameraMode = 'fly';
-      this.pointerDown = false;
-      this.emitHudSnapshot();
-      return;
-    }
+    if (actionId === 'adm_m_cam_chase') { this.setCameraMode('gta_medium'); return; }
+    if (actionId === 'adm_m_cam_fps') { this.setCameraMode('first_person'); return; }
+    if (actionId === 'adm_m_cam_tactical') { this.setCameraMode('fixed_top'); return; }
     if (actionId === 'adm_m_fog_dense') { this.setFogMode('dense'); return; }
     if (actionId === 'adm_m_fog_clear') { this.setFogMode('clear'); return; }
 
@@ -7219,16 +7227,13 @@ export class PapaPau3DEngine {
       case 'adm_s_fog_dense': this.setFogMode('dense'); return;
       case 'adm_s_fog_clear': this.setFogMode('clear'); return;
       case 'adm_s_cam_chase':
-        this.cameraMode = 'free';
-        this.emitHudSnapshot();
+        this.setCameraMode('gta_medium');
+        return;
+      case 'adm_s_cam_fps':
+        this.setCameraMode('first_person');
         return;
       case 'adm_s_cam_tactical':
-        if (this.cameraMode !== 'fly') {
-          this.flyCamPos.copy(this.camPos);
-        }
-        this.cameraMode = 'fly';
-        this.pointerDown = false;
-        this.emitHudSnapshot();
+        this.setCameraMode('fixed_top');
         return;
       case 'adm_s_clear_particles':
         for (const pt of this.particles) this.fxGroup.remove(pt.mesh);
@@ -7817,22 +7822,128 @@ export class PapaPau3DEngine {
     return this.adminUsedThisRun || this.adminGodMode;
   }
 
-  public toggleCameraMode(): void {
-    if (this.cameraMode === 'free') {
-      this.flyCamPos.copy(this.camPos);
-      this.cameraMode = 'fly';
-      this.pointerDown = false;
+  private isFixedCameraMode(): boolean {
+    return (
+      this.cameraMode === 'fixed_rear' ||
+      this.cameraMode === 'fixed_iso' ||
+      this.cameraMode === 'fixed_top'
+    );
+  }
+
+  public exitPointerLock(): void {
+    try {
+      if (document.pointerLockElement === this.renderer.domElement) {
+        document.exitPointerLock?.();
+      }
+    } catch {
+      // Ignore pointer lock exit errors
+    }
+    this.pointerLocked = false;
+  }
+
+  private requestCanvasPointerLock(): void {
+    try {
+      const el = this.renderer.domElement as HTMLCanvasElement & {
+        requestPointerLock?: () => Promise<void> | void;
+      };
+      if (typeof el.requestPointerLock === 'function') {
+        const res = el.requestPointerLock();
+        if (res && typeof (res as Promise<void>).catch === 'function') {
+          (res as Promise<void>).catch(() => {});
+        }
+      }
+    } catch {
+      // Ignore pointer lock rejection inside restricted iframes
+    }
+  }
+
+  private syncFpWeaponVisual(): void {
+    const allowAdmin = this.canUseAdminWeapon();
+    const adminIdx = this.playerRig.weaponMeshes.length - 1;
+    const safeIdx =
+      WEAPONS[this.player.weaponIndex]?.adminOnly && !allowAdmin
+        ? HEAVY_FALLBACK_WEAPON_INDEX
+        : Math.max(0, Math.min(adminIdx, this.player.weaponIndex));
+    if (this.fpWeaponSyncedIdx === safeIdx && this.fpWeaponSyncedAdmin === allowAdmin) return;
+    this.fpWeaponSyncedIdx = safeIdx;
+    this.fpWeaponSyncedAdmin = allowAdmin;
+    this.fpWeaponSpinGroup = null;
+    while (this.fpWeaponAnchor.children.length > 0) {
+      this.fpWeaponAnchor.remove(this.fpWeaponAnchor.children[0]);
+    }
+    const src = this.playerRig.weaponMeshes[safeIdx];
+    if (!src) return;
+    const clone = src.clone();
+    clone.visible = true;
+    const w = WEAPONS[safeIdx];
+    const isLong =
+      w?.category === 'snipers' || w?.category === 'heavy' || w?.category === 'lmgs' || Boolean(w?.adminOnly);
+    const scale = isLong ? 0.42 : w?.category === 'assault_rifles' || w?.category === 'shotguns' ? 0.48 : 0.56;
+    clone.scale.setScalar(scale);
+    clone.rotation.set(0.03, Math.PI + 0.04, 0);
+    clone.position.set(0, 0, isLong ? 0.14 : 0);
+    this.fpWeaponAnchor.add(clone);
+    this.fpWeaponSpinGroup = clone.getObjectByName('spinBarrels') ?? null;
+  }
+
+  private syncCameraVisibility(): void {
+    const isPlaying = this.status === 'PLAYING';
+    const isFps = isPlaying && this.cameraMode === 'first_person';
+    const aliveInWorld = !isPlaying || this.gameMode !== 'multiplayer' || this.netAlive;
+    const armed = this.isWeaponsUnlocked();
+
+    this.playerRig.group.visible = isFps ? false : aliveInWorld;
+    if (isFps && armed && aliveInWorld) {
+      this.syncFpWeaponVisual();
+      this.fpWeaponAnchor.visible = true;
     } else {
-      this.cameraMode = 'free';
+      this.fpWeaponAnchor.visible = false;
+    }
+    this.aimReticleMesh.visible = isPlaying && !isFps && armed && aliveInWorld;
+  }
+
+  public setCameraMode(mode: CameraMode, silent = false): void {
+    const prev = this.cameraMode;
+    this.cameraMode = mode;
+    if (mode !== 'first_person') {
+      this.exitPointerLock();
+    } else if (prev !== 'first_person') {
+      this.fpPitch = 0;
+    }
+    if (mode === 'fixed_rear') {
+      const displayRot = this.isWeaponsUnlocked() ? this.player.aimAngle : this.player.facingAngle;
+      this.fixedRearYaw = displayRot + Math.PI;
+    }
+    const targetFov = mode === 'first_person' ? 68 : 54;
+    const targetNear = mode === 'first_person' ? 0.1 : 0.5;
+    if (this.camera.fov !== targetFov || this.camera.near !== targetNear) {
+      this.camera.fov = targetFov;
+      this.camera.near = targetNear;
+      this.camera.updateProjectionMatrix();
+    }
+    this.syncCameraVisibility();
+    if (!silent && this.status === 'PLAYING') {
+      const meta = CAMERA_MODE_META[mode];
+      this.addFloatingText(this.player.x, 7, this.player.z, `Câmera: ${meta.label}`, '#38bdf8');
     }
     this.emitHudSnapshot();
   }
 
+  public toggleCameraMode(): void {
+    const idx = CAMERA_MODE_ORDER.indexOf(this.cameraMode);
+    const next = CAMERA_MODE_ORDER[(idx + 1) % CAMERA_MODE_ORDER.length];
+    this.setCameraMode(next);
+  }
+
   public resetCamera(): void {
-    this.cameraMode = 'free';
     this.camYaw = 0;
-    this.camPitch = 0.62;
+    this.camPitch = 0.58;
+    this.fpPitch = 0;
     this.camZoom = 1.0;
+    if (this.cameraMode === 'fixed_rear') {
+      const displayRot = this.isWeaponsUnlocked() ? this.player.aimAngle : this.player.facingAngle;
+      this.fixedRearYaw = displayRot + Math.PI;
+    }
     this.emitHudSnapshot();
   }
 
@@ -7842,6 +7953,10 @@ export class PapaPau3DEngine {
 
   private updateWeaponVisual(): void {
     syncRigWeaponVisual(this.playerRig, this.player.weaponIndex, this.canUseAdminWeapon());
+    this.fpWeaponSyncedIdx = -1;
+    if (this.cameraMode === 'first_person') {
+      this.syncFpWeaponVisual();
+    }
   }
 
   public clearInputHeldState(): void {
@@ -8454,17 +8569,33 @@ export class PapaPau3DEngine {
     this.player.fireCooldown = w.cooldown * cooldownMult;
     this.sound.playSkill(`shoot_${w.id}`);
 
-    const muzzleDist = this.getPlayerRadius() * 1.15;
+    const isFpsAim = this.cameraMode === 'first_person' && !(this.gameMode === 'solo' && this.soloAutoAim);
+    const visualScale = this.getPlayerVisualScale();
+    const lowGrav =
+      (this.gameMode === 'multiplayer' && this.netLowGravity) ||
+      (this.gameMode === 'solo' && this.soloLowGravity);
+    const hoverY = lowGrav ? 0.65 + Math.abs(Math.sin(this.elapsed * 3.5)) * 1.15 : 0;
+
+    if (isFpsAim) {
+      this.fpRecoil = 1.0;
+      this.camera.getWorldDirection(_v3A);
+    }
+
+    const muzzleDist = isFpsAim ? Math.max(1.2, visualScale * 0.9) : this.getPlayerRadius() * 1.15;
     const baseAng = this.player.aimAngle;
     const relicMult = (this.equippedRelic === 'relic_crown' ? 1.35 : 1.0) * this.getSoloDamageMult();
-    const muzzleY = this.gameMode === 'solo' && this.phase >= 3 ? 5.2 : 2.6;
+    const muzzleY = isFpsAim
+      ? hoverY + visualScale * 2.85
+      : this.gameMode === 'solo' && this.phase >= 3
+        ? 5.2
+        : 2.6;
     const colorHex = new THREE.Color(w.color).getHex();
 
     this.muzzleFlashLight.color.setHex(colorHex);
     this.muzzleFlashLight.intensity = 6.5;
     this.muzzleFlashLight.position.set(
       this.player.x + Math.sin(baseAng) * muzzleDist,
-      muzzleY + 1,
+      muzzleY + (isFpsAim ? 0.1 : 1),
       this.player.z + Math.cos(baseAng) * muzzleDist,
     );
     this.muzzleFlashTimer = 0.055;
@@ -8474,18 +8605,43 @@ export class PapaPau3DEngine {
     const dmg = this.gameMode === 'solo' && this.soloOneHitKill ? 999999 : w.damage * relicMult;
 
     for (let i = 0; i < w.count; i++) {
-      const ang = baseAng + (Math.random() - 0.5) * w.spread;
-      const bx = this.player.x + Math.sin(ang) * muzzleDist;
-      const bz = this.player.z + Math.cos(ang) * muzzleDist;
-      const vx = Math.sin(ang) * w.speed;
-      const vz = Math.cos(ang) * w.speed;
+      let vx: number;
+      let vy: number;
+      let vz: number;
+      let bx: number;
+      let bz: number;
+      if (isFpsAim) {
+        const yawOff = (Math.random() - 0.5) * w.spread;
+        const pitchOff = (Math.random() - 0.5) * w.spread * 0.45;
+        const sinY = Math.sin(yawOff);
+        const cosY = Math.cos(yawOff);
+        let dx = _v3A.x * cosY + _v3A.z * sinY;
+        let dz = -_v3A.x * sinY + _v3A.z * cosY;
+        let dy = _v3A.y + pitchOff;
+        const dLen = Math.hypot(dx, dy, dz) || 1;
+        dx /= dLen;
+        dy /= dLen;
+        dz /= dLen;
+        bx = this.player.x + dx * muzzleDist;
+        bz = this.player.z + dz * muzzleDist;
+        vx = dx * w.speed;
+        vy = dy * w.speed;
+        vz = dz * w.speed;
+      } else {
+        const ang = baseAng + (Math.random() - 0.5) * w.spread;
+        bx = this.player.x + Math.sin(ang) * muzzleDist;
+        bz = this.player.z + Math.cos(ang) * muzzleDist;
+        vx = Math.sin(ang) * w.speed;
+        vy = 0;
+        vz = Math.cos(ang) * w.speed;
+      }
       this.spawnProjectile(
         this.playerBullets,
         bx,
         muzzleY,
         bz,
         vx,
-        0,
+        vy,
         vz,
         dmg,
         colorHex,
@@ -8507,7 +8663,7 @@ export class PapaPau3DEngine {
           y: muzzleY,
           z: bz,
           vx,
-          vy: 0,
+          vy,
           vz,
           damage: Math.round(dmg),
           colorHex,
@@ -8926,13 +9082,19 @@ export class PapaPau3DEngine {
     }
 
     const forceAutoAim = this.gameMode === 'solo' && this.soloAutoAim;
+    if (!forceAutoAim && this.cameraMode === 'first_person') {
+      this.player.aimAngle = Math.atan2(-Math.sin(this.camYaw), -Math.cos(this.camYaw));
+      return;
+    }
+
     if (
       !forceAutoAim &&
       this.touchMove.aimActive &&
       (Math.abs(this.touchMove.aimDx) > 0.08 || Math.abs(this.touchMove.aimDy) > 0.08)
     ) {
-      const cosY = Math.cos(this.camYaw);
-      const sinY = Math.sin(this.camYaw);
+      const moveYaw = this.getEffectiveMovementYaw();
+      const cosY = Math.cos(moveYaw);
+      const sinY = Math.sin(moveYaw);
       const aimWx = this.touchMove.aimDx * cosY + this.touchMove.aimDy * sinY;
       const aimWz = -this.touchMove.aimDx * sinY + this.touchMove.aimDy * cosY;
       this.player.aimAngle = Math.atan2(aimWx, aimWz);
@@ -9369,10 +9531,12 @@ export class PapaPau3DEngine {
               : Math.min(60, this.player.meters);
       const moveSpeed = (28 + effMeters * 0.72) * furyBoost * dashBoost * relicSpeed * adminSpeed * mpSpeedMult * gravSpeedMult;
 
-      if (this.cameraMode === 'fly') {
-        this.player.vx *= 0.8;
-        this.player.vz *= 0.8;
-      } else if (isSurging) {
+      if (this.cameraMode === 'first_person' && this.touchMove.aimActive) {
+        this.camYaw -= this.touchMove.aimDx * dt * 2.2;
+        this.fpPitch = Math.max(-0.85, Math.min(0.85, this.fpPitch - this.touchMove.aimDy * dt * 1.45));
+      }
+
+      if (isSurging) {
         const surgeSpd = moveSpeed * 2.8 + 42;
         this.player.vx = Math.sin(sk.surge.angle) * surgeSpd;
         this.player.vz = Math.cos(sk.surge.angle) * surgeSpd;
@@ -9392,8 +9556,9 @@ export class PapaPau3DEngine {
           mz = this.touchMove.dy;
         }
 
-        const cosY = Math.cos(this.camYaw);
-        const sinY = Math.sin(this.camYaw);
+        const moveYaw = this.getEffectiveMovementYaw();
+        const cosY = Math.cos(moveYaw);
+        const sinY = Math.sin(moveYaw);
         const rmx = mx * cosY + mz * sinY;
         const rmz = -mx * sinY + mz * cosY;
 
@@ -9412,7 +9577,7 @@ export class PapaPau3DEngine {
       }
 
       this.updateAimAngle();
-      if (this.cameraMode === 'free' && this.isWeaponsUnlocked() && (this.pointerDown || this.keys['Space'] || this.touchMove.firing)) {
+      if (this.isWeaponsUnlocked() && (this.pointerDown || this.keys['Space'] || this.touchMove.firing)) {
         this.firePlayerWeapon();
       }
 
@@ -9648,74 +9813,123 @@ export class PapaPau3DEngine {
       }
     }
 
-    // Update Camera (Full 360-degree Free Orbit + Pitch + Zoom, or Detached Free-Fly Camera)
+    // Update Camera (GTA Distances, First-Person View & Fixed Perspectives)
     const visualScale = this.getPlayerVisualScale();
     const shakeX = this.screenShake > 0 ? (Math.random() - 0.5) * this.screenShake : 0;
     const shakeZ = this.screenShake > 0 ? (Math.random() - 0.5) * this.screenShake : 0;
+    const lowGravCam =
+      (this.gameMode === 'multiplayer' && this.netLowGravity) ||
+      (this.gameMode === 'solo' && this.soloLowGravity);
+    const hoverCamY = lowGravCam ? 0.65 + Math.abs(Math.sin(this.elapsed * 3.5)) * 1.15 : 0;
 
-    if (this.cameraMode === 'fly') {
-      let fx = 0;
-      let fz = 0;
-      let fy = 0;
-      if (this.keys['KeyW'] || this.keys['ArrowUp']) fz -= 1;
-      if (this.keys['KeyS'] || this.keys['ArrowDown']) fz += 1;
-      if (this.keys['KeyA'] || this.keys['ArrowLeft']) fx -= 1;
-      if (this.keys['KeyD'] || this.keys['ArrowRight']) fx += 1;
-      if (this.touchMove.active) {
-        fx = this.touchMove.dx;
-        fz = this.touchMove.dy;
-      }
-      if (this.keys['Space']) fy += 1;
-      if (this.keys['ShiftLeft'] || this.keys['ShiftRight'] || this.keys['ControlLeft']) fy -= 1;
+    this.syncCameraVisibility();
 
-      const flySpeed = 72 * Math.max(0.6, Math.min(2.2, this.camZoom));
-      const cosY = Math.cos(this.camYaw);
-      const sinY = Math.sin(this.camYaw);
-      const moveHorizX = fx * cosY + fz * sinY * Math.cos(this.camPitch * 0.65);
-      const moveHorizZ = -fx * sinY + fz * cosY * Math.cos(this.camPitch * 0.65);
-      const moveVertY = -fz * Math.sin(this.camPitch * 0.65) + fy;
+    if (this.cameraMode === 'first_person') {
+      const eyeY = hoverCamY + visualScale * 3.15;
+      const forwardX = -Math.sin(this.camYaw);
+      const forwardZ = -Math.cos(this.camYaw);
+      const eyeX = this.player.x + forwardX * visualScale * 0.18 + shakeX * 0.25;
+      const eyeZ = this.player.z + forwardZ * visualScale * 0.18 + shakeZ * 0.25;
 
-      const fLen = Math.hypot(moveHorizX, moveVertY, moveHorizZ);
-      if (fLen > 0.05) {
-        const norm = Math.max(1, fLen);
-        this.flyCamPos.x += (moveHorizX / norm) * flySpeed * dt;
-        this.flyCamPos.y += (moveVertY / norm) * flySpeed * dt;
-        this.flyCamPos.z += (moveHorizZ / norm) * flySpeed * dt;
-      }
-      const flyBound = HALF_WORLD + 75;
-      this.flyCamPos.x = Math.max(-flyBound, Math.min(flyBound, this.flyCamPos.x));
-      this.flyCamPos.y = Math.max(3, Math.min(240, this.flyCamPos.y));
-      this.flyCamPos.z = Math.max(-flyBound, Math.min(flyBound, this.flyCamPos.z));
-
-      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, this.flyCamPos.x + shakeX, 12, dt);
-      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, this.flyCamPos.y, 12, dt);
-      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, this.flyCamPos.z + shakeZ, 12, dt);
-
-      const lookDist = 30;
-      const lx = this.camPos.x - Math.sin(this.camYaw) * Math.cos(this.camPitch) * lookDist;
-      const ly = this.camPos.y - Math.sin(this.camPitch) * lookDist;
-      const lz = this.camPos.z - Math.cos(this.camYaw) * Math.cos(this.camPitch) * lookDist;
-      this.camLook.set(lx, ly, lz);
+      this.camPos.set(eyeX, eyeY, eyeZ);
+      const lookDist = 40;
+      const cosP = Math.cos(this.fpPitch);
+      this.camLook.set(
+        eyeX + forwardX * cosP * lookDist,
+        eyeY + Math.sin(this.fpPitch) * lookDist,
+        eyeZ + forwardZ * cosP * lookDist,
+      );
 
       this.camera.position.copy(this.camPos);
       this.camera.lookAt(this.camLook);
 
-      this.keyLight.position.set(this.flyCamPos.x + 65, 130, this.flyCamPos.z + 45);
-      this.keyLight.target.position.set(this.flyCamPos.x, 0, this.flyCamPos.z);
+      // Animate first-person weapon viewmodel (walk bob + recoil + spinning barrels)
+      this.fpRecoil = THREE.MathUtils.damp(this.fpRecoil, 0, 14, dt);
+      if (this.fpWeaponAnchor.visible) {
+        const moveMag = Math.min(1, Math.hypot(this.player.vx, this.player.vz) / 14);
+        const bobX = Math.cos(this.player.walkCycle * 0.5) * 0.022 * moveMag;
+        const bobY = Math.abs(Math.sin(this.player.walkCycle)) * 0.024 * moveMag;
+        this.fpWeaponAnchor.position.set(
+          0.44 + bobX,
+          -0.34 - bobY + this.fpRecoil * 0.025,
+          -0.78 + this.fpRecoil * 0.11,
+        );
+        this.fpWeaponAnchor.rotation.set(this.fpRecoil * 0.12, 0, -bobX * 0.8);
+        if (this.fpWeaponSpinGroup) {
+          const firing = this.pointerDown || this.keys['Space'] || this.touchMove.firing;
+          const isAdminGun = Boolean(WEAPONS[this.player.weaponIndex]?.adminOnly);
+          this.fpWeaponSpinGroup.rotation.z += dt * (firing ? (isAdminGun ? 48 : 28) : isAdminGun ? 8 : 3.5);
+        }
+      }
+
+      this.keyLight.position.set(this.player.x + 65, 130, this.player.z + 45);
+      this.keyLight.target.position.set(this.player.x, 0, this.player.z);
     } else {
-      const baseDist = (25 + visualScale * 7.2) * this.camZoom;
-      const horizDist = Math.cos(this.camPitch) * baseDist;
-      const camHeight = Math.max(2.5, Math.sin(this.camPitch) * baseDist + visualScale * 1.5);
-      const offsetX = Math.sin(this.camYaw) * horizDist;
-      const offsetZ = Math.cos(this.camYaw) * horizDist;
+      let targetYaw = this.camYaw;
+      let targetPitch = this.camPitch;
+      let baseDist = (25 + visualScale * 7.2) * this.camZoom;
+      let shoulderRight = 0;
+      let lookAhead = 0;
+      let lookY = visualScale * 1.5;
 
-      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, this.player.x + offsetX + shakeX, 8.0, dt);
-      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, camHeight, 7.0, dt);
-      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, this.player.z + offsetZ + shakeZ, 8.0, dt);
+      if (this.cameraMode === 'gta_very_close') {
+        baseDist = (8.8 + visualScale * 3.1) * this.camZoom;
+        targetPitch = Math.max(0.1, Math.min(0.95, this.camPitch * 0.62));
+        shoulderRight = visualScale * 1.35;
+        lookAhead = visualScale * 2.8;
+        lookY = visualScale * 2.45;
+      } else if (this.cameraMode === 'gta_close') {
+        baseDist = (13.5 + visualScale * 4.4) * this.camZoom;
+        targetPitch = Math.max(0.14, Math.min(1.15, this.camPitch * 0.72));
+        shoulderRight = visualScale * 1.1;
+        lookAhead = visualScale * 2.2;
+        lookY = visualScale * 2.2;
+      } else if (this.cameraMode === 'gta_medium') {
+        baseDist = (24 + visualScale * 6.8) * this.camZoom;
+      } else if (this.cameraMode === 'gta_far') {
+        baseDist = (39 + visualScale * 10.5) * this.camZoom;
+        targetPitch = Math.max(0.28, Math.min(1.38, this.camPitch * 1.08));
+      } else if (this.cameraMode === 'gta_ultra_far') {
+        baseDist = (58 + visualScale * 14.5) * this.camZoom;
+        targetPitch = Math.max(0.36, Math.min(1.42, this.camPitch * 1.16));
+        lookY = visualScale * 1.2;
+      } else if (this.cameraMode === 'fixed_rear') {
+        const displayRot = this.isWeaponsUnlocked() ? this.player.aimAngle : this.player.facingAngle;
+        const desiredYaw = displayRot + Math.PI;
+        let diff = desiredYaw - this.fixedRearYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.fixedRearYaw += diff * Math.min(1, dt * 4.8);
+        targetYaw = this.fixedRearYaw;
+        targetPitch = 0.36;
+        baseDist = (19 + visualScale * 5.8) * this.camZoom;
+        lookAhead = visualScale * 1.8;
+        lookY = visualScale * 2.0;
+      } else if (this.cameraMode === 'fixed_iso') {
+        targetYaw = Math.PI * 0.25;
+        targetPitch = 0.78;
+        baseDist = (32 + visualScale * 8.5) * this.camZoom;
+      } else if (this.cameraMode === 'fixed_top') {
+        targetYaw = 0;
+        targetPitch = 1.44;
+        baseDist = (46 + visualScale * 11.5) * this.camZoom;
+      }
 
-      this.camLook.x = THREE.MathUtils.damp(this.camLook.x, this.player.x, 10.0, dt);
-      this.camLook.y = THREE.MathUtils.damp(this.camLook.y, visualScale * 1.5, 10.0, dt);
-      this.camLook.z = THREE.MathUtils.damp(this.camLook.z, this.player.z, 10.0, dt);
+      const horizDist = Math.cos(targetPitch) * baseDist;
+      const camHeight = Math.max(2.5, Math.sin(targetPitch) * baseDist + visualScale * 1.5);
+      const offsetX = Math.sin(targetYaw) * horizDist + Math.cos(targetYaw) * shoulderRight;
+      const offsetZ = Math.cos(targetYaw) * horizDist - Math.sin(targetYaw) * shoulderRight;
+      const lookX = this.player.x - Math.sin(targetYaw) * lookAhead + Math.cos(targetYaw) * (shoulderRight * 0.65);
+      const lookZ = this.player.z - Math.cos(targetYaw) * lookAhead - Math.sin(targetYaw) * (shoulderRight * 0.65);
+
+      const dampSpeed = this.isFixedCameraMode() ? 10.0 : 8.0;
+      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, this.player.x + offsetX + shakeX, dampSpeed, dt);
+      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, camHeight, dampSpeed, dt);
+      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, this.player.z + offsetZ + shakeZ, dampSpeed, dt);
+
+      this.camLook.x = THREE.MathUtils.damp(this.camLook.x, lookX, 11.0, dt);
+      this.camLook.y = THREE.MathUtils.damp(this.camLook.y, lookY, 11.0, dt);
+      this.camLook.z = THREE.MathUtils.damp(this.camLook.z, lookZ, 11.0, dt);
 
       this.camera.position.copy(this.camPos);
       this.camera.lookAt(this.camLook);
@@ -10307,6 +10521,27 @@ export class PapaPau3DEngine {
         continue;
       }
 
+      if (pb.y <= 0.18 && pb.vy < 0) {
+        this.createParticles(pb.x, 0.25, pb.z, pb.explosive ? 0xf97316 : 0xfacc15, pb.explosive ? 16 : 5, 16);
+        if (pb.explosive) {
+          this.screenShake = Math.max(this.screenShake, 0.9);
+          for (let k = this.hunters.length - 1; k >= 0; k--) {
+            const other = this.hunters[k];
+            if (Math.hypot(pb.x - other.x, pb.z - other.z) < 14) {
+              other.hp -= pb.damage * 0.75;
+              if (other.hp <= 0) this.registerPhase2Kill(other, k);
+            }
+          }
+          if (this.boss && Math.hypot(pb.x - this.boss.x, pb.z - this.boss.z) < this.boss.radius + 12) {
+            this.damageBoss(pb.damage * 0.75);
+          }
+        }
+        this.fxGroup.remove(pb.mesh);
+        (pb.mesh.material as THREE.Material).dispose();
+        this.playerBullets.splice(i, 1);
+        continue;
+      }
+
       const triggerSpecialImpact = (ix: number, iy: number, iz: number) => {
         if (pb.firework) {
           this.createParticles(ix, iy + 0.8, iz, 0xf472b6, 10, 26);
@@ -10344,6 +10579,7 @@ export class PapaPau3DEngine {
         const h = this.hunters[j];
         const hid = `h_${j}`;
         if (pb.pierce && pb.hitIds?.has(hid)) continue;
+        if (pb.y > 16 + pRadius && h.type !== 'drone') continue;
         if (Math.hypot(pb.x - h.x, pb.z - h.z) < h.radius + pb.radius) {
           if (pb.pierce) pb.hitIds?.add(hid);
           else hit = true;
@@ -10889,6 +11125,7 @@ export class PapaPau3DEngine {
       weaponsPhase1: this.soloWeaponsPhase1,
       panelToggles: { ...this.panelToggles },
       cameraMode: this.cameraMode,
+      pointerLocked: this.pointerLocked,
       globalTheme: this.globalTheme,
       multiplayer: {
         mode: this.gameMode,
@@ -10923,6 +11160,13 @@ export class PapaPau3DEngine {
     });
   }
 
+  private getEffectiveMovementYaw(): number {
+    if (this.cameraMode === 'fixed_top') return 0;
+    if (this.cameraMode === 'fixed_iso') return Math.PI * 0.25;
+    if (this.cameraMode === 'fixed_rear') return this.fixedRearYaw;
+    return this.camYaw;
+  }
+
   public setTouchInput(
     dx: number,
     dy: number,
@@ -10949,7 +11193,7 @@ export class PapaPau3DEngine {
     this.keys[e.code] = true;
     if (e.code === 'Space') {
       e.preventDefault();
-      if (this.status === 'PLAYING' && this.cameraMode === 'free' && !this.isWeaponsUnlocked()) {
+      if (this.status === 'PLAYING' && !this.isWeaponsUnlocked()) {
         this.triggerDash();
       }
     }
@@ -10980,6 +11224,7 @@ export class PapaPau3DEngine {
           }
           this.tabWheelOpened = true;
           this.clearInputHeldState();
+          this.exitPointerLock();
           this.callbacks.onSetWeaponWheelOpen?.(true);
         }, 160);
       }
@@ -10998,6 +11243,7 @@ export class PapaPau3DEngine {
       this.cycleWeapon(e.deltaY > 0 ? 1 : -1);
       return;
     }
+    if (this.cameraMode === 'first_person') return;
     const factor = e.deltaY > 0 ? 1.1 : 0.91;
     this.camZoom = Math.max(0.38, Math.min(3.2, this.camZoom * factor));
   };
@@ -11040,6 +11286,14 @@ export class PapaPau3DEngine {
     }
   };
 
+  private onPointerLockChange = (): void => {
+    const locked = document.pointerLockElement === this.renderer.domElement;
+    if (this.pointerLocked !== locked) {
+      this.pointerLocked = locked;
+      this.emitHudSnapshot();
+    }
+  };
+
   private onContextMenu = (e: MouseEvent): void => {
     if (this.status === 'PLAYING') {
       e.preventDefault();
@@ -11051,25 +11305,45 @@ export class PapaPau3DEngine {
     this.pointerClientX = e.clientX;
     this.pointerClientY = e.clientY;
     this.pointerActive = true;
-    if (this.orbitDragActive && this.status === 'PLAYING') {
+    if (this.status !== 'PLAYING') return;
+
+    if (this.cameraMode === 'first_person' && this.pointerLocked) {
+      const dx = e.movementX || 0;
+      const dy = e.movementY || 0;
+      this.camYaw -= dx * 0.0026;
+      this.fpPitch = Math.max(-0.85, Math.min(0.85, this.fpPitch - dy * 0.0024));
+      return;
+    }
+
+    if (this.orbitDragActive) {
       const dx = e.clientX - this.orbitDragLastX;
       const dy = e.clientY - this.orbitDragLastY;
       this.orbitDragLastX = e.clientX;
       this.orbitDragLastY = e.clientY;
-      this.camYaw -= dx * 0.0065;
-      this.camPitch = Math.max(0.14, Math.min(1.42, this.camPitch + dy * 0.0055));
+      if (this.cameraMode === 'first_person') {
+        this.camYaw -= dx * 0.0052;
+        this.fpPitch = Math.max(-0.85, Math.min(0.85, this.fpPitch - dy * 0.0046));
+      } else if (!this.isFixedCameraMode()) {
+        this.camYaw -= dx * 0.0065;
+        this.camPitch = Math.max(0.14, Math.min(1.42, this.camPitch + dy * 0.0055));
+      }
     }
   };
 
   private onPointerDown = (e: PointerEvent): void => {
     if (e.pointerType === 'touch' || this.status !== 'PLAYING') return;
     if (e.button === 2 || e.button === 1 || (e.button === 0 && e.altKey)) {
-      this.orbitDragActive = true;
-      this.orbitDragLastX = e.clientX;
-      this.orbitDragLastY = e.clientY;
+      if (!this.isFixedCameraMode()) {
+        this.orbitDragActive = true;
+        this.orbitDragLastX = e.clientX;
+        this.orbitDragLastY = e.clientY;
+      }
       return;
     }
-    if (e.button === 0 && this.cameraMode === 'free') {
+    if (e.button === 0) {
+      if (this.cameraMode === 'first_person' && !this.pointerLocked) {
+        this.requestCanvasPointerLock();
+      }
       this.pointerDown = true;
       this.pointerActive = true;
       this.pointerClientX = e.clientX;
@@ -11108,8 +11382,13 @@ export class PapaPau3DEngine {
           const dy = t.clientY - prev.y;
           prev.x = t.clientX;
           prev.y = t.clientY;
-          this.camYaw -= dx * 0.0075;
-          this.camPitch = Math.max(0.14, Math.min(1.42, this.camPitch + dy * 0.006));
+          if (this.cameraMode === 'first_person') {
+            this.camYaw -= dx * 0.0065;
+            this.fpPitch = Math.max(-0.85, Math.min(0.85, this.fpPitch - dy * 0.0055));
+          } else if (!this.isFixedCameraMode()) {
+            this.camYaw -= dx * 0.0075;
+            this.camPitch = Math.max(0.14, Math.min(1.42, this.camPitch + dy * 0.006));
+          }
         }
       }
     } else if (this.activeCanvasTouches.size >= 2) {
@@ -11120,10 +11399,12 @@ export class PapaPau3DEngine {
           entry.y = t.clientY;
         }
       }
-      const pts = Array.from(this.activeCanvasTouches.values());
-      if (pts.length >= 2 && this.pinchStartDist > 0) {
-        const curDist = Math.max(10, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
-        this.camZoom = Math.max(0.38, Math.min(3.2, this.pinchStartZoom * (this.pinchStartDist / curDist)));
+      if (this.cameraMode !== 'first_person') {
+        const pts = Array.from(this.activeCanvasTouches.values());
+        if (pts.length >= 2 && this.pinchStartDist > 0) {
+          const curDist = Math.max(10, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
+          this.camZoom = Math.max(0.38, Math.min(3.2, this.pinchStartZoom * (this.pinchStartDist / curDist)));
+        }
       }
     }
   };
@@ -11152,6 +11433,7 @@ export class PapaPau3DEngine {
     window.addEventListener('blur', this.onBlur);
     window.addEventListener('resize', this.onResize);
     window.addEventListener('pointermove', this.onPointerMove);
+    document.addEventListener('pointerlockchange', this.onPointerLockChange);
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
     this.renderer.domElement.addEventListener('contextmenu', this.onContextMenu);
     this.renderer.domElement.addEventListener('wheel', this.onWheel, { passive: true });
@@ -11316,11 +11598,13 @@ export class PapaPau3DEngine {
     window.clearTimeout(this.frameId);
     if (this.bannerTimeout !== null) window.clearTimeout(this.bannerTimeout);
 
+    this.exitPointerLock();
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('pointermove', this.onPointerMove);
+    document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
     this.renderer.domElement.removeEventListener('contextmenu', this.onContextMenu);
     this.renderer.domElement.removeEventListener('wheel', this.onWheel);

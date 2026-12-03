@@ -33,6 +33,27 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Sync live server URL into Capacitor & offline fallback
+        env:
+          SERVER_URL: ${{ github.event.inputs.server_url || 'https://papapau3d.onrender.com' }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const url = (process.env.SERVER_URL || 'https://papapau3d.onrender.com').trim().replace(/\/+$/, '');
+            for (const p of ['capacitor.config.json', 'android/app/src/main/assets/capacitor.config.json']) {
+              if (fs.existsSync(p)) {
+                const cfg = JSON.parse(fs.readFileSync(p, 'utf8'));
+                cfg.server = Object.assign(cfg.server || {}, { url, errorPath: 'offline.html', cleartext: true });
+                fs.writeFileSync(p, JSON.stringify(cfg, null, 2) + '\n');
+              }
+            }
+            if (fs.existsSync('public/offline.html')) {
+              let html = fs.readFileSync('public/offline.html', 'utf8');
+              html = html.replace(/https:\/\/papapau3d\.onrender\.com/g, url);
+              fs.writeFileSync('public/offline.html', html);
+            }
+          "
+
       - name: Build web bundle
         env:
           VITE_SERVER_URL: ${{ github.event.inputs.server_url || 'https://papapau3d.onrender.com' }}
@@ -71,6 +92,21 @@ jobs:
         run: |
           npm install
           npm install --no-save electron electron-builder
+
+      - name: Sync live server URL into Electron config
+        env:
+          SERVER_URL: ${{ github.event.inputs.server_url || 'https://papapau3d.onrender.com' }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const url = (process.env.SERVER_URL || 'https://papapau3d.onrender.com').trim().replace(/\/+$/, '');
+            fs.writeFileSync('electron/server-config.json', JSON.stringify({ url }, null, 2) + '\n');
+            if (fs.existsSync('public/offline.html')) {
+              let html = fs.readFileSync('public/offline.html', 'utf8');
+              html = html.replace(/https:\/\/papapau3d\.onrender\.com/g, url);
+              fs.writeFileSync('public/offline.html', html);
+            }
+          "
 
       - name: Build Windows EXE (Portable Leve)
         run: npx electron-builder --config electron-builder.json --win --publish never
