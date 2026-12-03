@@ -15,6 +15,7 @@
   "asarUnpack": [
     "dist/**/*"
   ],
+  "publish": null,
   "win": {
     "target": [
       {
