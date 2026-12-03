@@ -2070,16 +2070,11 @@ export function getCachedSkinSurfaceTexture(
     }
 
     case 'velvet': {
-      const vg = ctx.createLinearGradient(0, 0, size, size);
-      vg.addColorStop(0, darkTone);
-      vg.addColorStop(0.45, baseCss);
-      vg.addColorStop(0.75, lightTone);
-      vg.addColorStop(1, midShadow);
-      ctx.fillStyle = vg;
+      ctx.fillStyle = baseCss;
       ctx.fillRect(0, 0, size, size);
-      for (let i = 0; i < 950; i++) {
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.09)';
-        ctx.fillRect(rnd() * size, rnd() * size, 2, 4);
+      for (let i = 0; i < 1100; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.05)';
+        ctx.fillRect(rnd() * size, rnd() * size, 1.5, 3);
       }
       break;
     }
@@ -2362,15 +2357,11 @@ export function getCachedSkinSurfaceTexture(
     }
 
     case 'obsidian_glass': {
-      const og = ctx.createLinearGradient(0, 0, size, size);
-      og.addColorStop(0, '#09090b');
-      og.addColorStop(0.5, baseCss);
-      og.addColorStop(1, '#020617');
-      ctx.fillStyle = og;
+      ctx.fillStyle = hexMix(baseCss, '#09090b', 0.35);
       ctx.fillRect(0, 0, size, size);
       for (let i = 0; i < 24; i++) {
         ctx.strokeStyle = i % 2 === 0 ? accentCss : lightTone;
-        ctx.globalAlpha = 0.28;
+        ctx.globalAlpha = 0.22;
         ctx.lineWidth = 1.6;
         const x = rnd() * size;
         const y = rnd() * size;
@@ -2440,14 +2431,10 @@ export function getCachedSkinSurfaceTexture(
     }
 
     case 'woven_leather': {
-      const lg = ctx.createLinearGradient(0, 0, size, size);
-      lg.addColorStop(0, baseCss);
-      lg.addColorStop(0.5, midShadow);
-      lg.addColorStop(1, darkTone);
-      ctx.fillStyle = lg;
+      ctx.fillStyle = baseCss;
       ctx.fillRect(0, 0, size, size);
       for (let i = 0; i < 750; i++) {
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.16)';
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.12)';
         ctx.fillRect(rnd() * size, rnd() * size, 3 + rnd() * 5, 2 + rnd() * 4);
       }
       // Stitched leather panel seams & brass rivets

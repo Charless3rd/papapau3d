@@ -5,6 +5,7 @@ import type {
   AdminMpAction,
   AdminRoomSettings,
   AnnouncementAudience,
+  CustomSkinConfig,
   GamePhase,
   GlobalAnnouncementBanner,
   ItemId,
@@ -95,6 +96,7 @@ export class MultiplayerClient {
   private roomCode = 'ARENA1';
   private playerName = 'Papa-Pau';
   private skinId: SkinId = 'papa_pau';
+  private customSkin?: CustomSkinConfig;
   private visibility: RoomVisibility = 'public';
   private roomTier: RoomTier = 'normal';
   private roomTitle = '';
@@ -118,12 +120,14 @@ export class MultiplayerClient {
     visibility: RoomVisibility = 'public',
     roomTitle = '',
     roomTier: RoomTier = 'normal',
+    customSkin?: CustomSkinConfig,
   ): void {
     this.disconnect();
     this.active = true;
     this.roomCode = roomCode.trim().toUpperCase() || 'ARENA1';
     this.playerName = playerName.trim() || 'Papa-Pau';
     this.skinId = skinId;
+    this.customSkin = customSkin;
     this.visibility = visibility;
     this.roomTier = roomTier;
     this.roomTitle = roomTitle.trim();
@@ -175,6 +179,7 @@ export class MultiplayerClient {
         roomCode: this.roomCode,
         name: this.playerName,
         skinId: this.skinId,
+        ...(this.customSkin ? { customSkin: this.customSkin } : {}),
         visibility: this.visibility,
         roomTitle: this.roomTitle,
         roomTier: this.roomTier,
@@ -398,6 +403,7 @@ export class MultiplayerClient {
     furyActive: boolean;
     shieldActive: boolean;
     skinId?: SkinId;
+    customSkin?: CustomSkinConfig;
   }): void {
     this.send({ type: 'player:state', ...state });
   }

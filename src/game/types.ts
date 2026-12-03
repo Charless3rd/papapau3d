@@ -84,6 +84,8 @@ export interface BossHudSnapshot {
 export type GameMode = 'solo' | 'multiplayer';
 
 export * from './skins';
+export * from './customSkin';
+import type { CustomSkinConfig } from './customSkin';
 import type { SkinId } from './skins';
 
 export interface AuthUser {
@@ -106,6 +108,7 @@ export interface NetPlayerState {
   id: string;
   name: string;
   skinId?: SkinId;
+  customSkin?: CustomSkinConfig;
   isAdmin?: boolean;
   isOwner?: boolean;
   colorHex: number;

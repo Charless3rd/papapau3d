@@ -31,17 +31,21 @@ import {
   ActiveGlobalThemeState,
   AuthUser,
   ChatBubbleLabel,
+  CUSTOM_SKIN_ID,
+  type CustomSkinConfig,
   FloatingLabel,
   getGlobalThemeDef,
   GlobalAnnouncementBanner,
   GlobalThemeId,
   HudSnapshot,
+  loadCustomSkinConfig,
   PhaseBannerInfo,
   PublicRoomInfo,
   RankEntry,
   RemoteTagLabel,
   RoomTier,
   RoomVisibility,
+  saveCustomSkinConfig,
   SKIN_CATALOG,
   SkinId,
   WEAPONS,
@@ -197,15 +201,21 @@ export default function App() {
   const [weaponWheelOpen, setWeaponWheelOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const [customSkinConfig, setCustomSkinConfig] = useState<CustomSkinConfig>(() =>
+    loadCustomSkinConfig(),
+  );
   const [selectedSkin, setSelectedSkin] = useState<SkinId>(() => {
     try {
       const saved = localStorage.getItem(SKIN_STORAGE_KEY) as SkinId | null;
-      if (saved && SKIN_CATALOG.some((s) => s.id === saved)) return saved;
+      if (saved && (saved === CUSTOM_SKIN_ID || SKIN_CATALOG.some((s) => s.id === saved))) {
+        return saved;
+      }
     } catch {
       // Ignore storage error
     }
     return 'papa_pau';
   });
+  const initialSkinRef = useRef({ skinId: selectedSkin, customSkinConfig });
 
   const [authChecked, setAuthChecked] = useState(false);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
@@ -466,7 +476,8 @@ export default function App() {
     if (savedToken) {
       engine.setAuthToken(savedToken);
     }
-    engine.setSkin(selectedSkin);
+    engine.setCustomSkinConfig(initialSkinRef.current.customSkinConfig);
+    engine.setSkin(initialSkinRef.current.skinId);
     refreshAuth();
     fetchRanking();
     void fetchGlobalTheme();
@@ -491,6 +502,18 @@ export default function App() {
       // Ignore storage error
     }
   }, []);
+
+  const handleChangeCustomSkin = useCallback(
+    (next: CustomSkinConfig) => {
+      setCustomSkinConfig(next);
+      saveCustomSkinConfig(next);
+      engineRef.current?.setCustomSkinConfig(next);
+      if (selectedSkin !== CUSTOM_SKIN_ID) {
+        handleSelectSkin(CUSTOM_SKIN_ID);
+      }
+    },
+    [selectedSkin, handleSelectSkin],
+  );
 
   const handleUpdateGraphicsSettings = useCallback((next: GraphicsSettings) => {
     setGraphicsSettings(next);
@@ -1414,7 +1437,9 @@ export default function App() {
                       >
                         <Palette className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
                         <span className="font-bold text-amber-300 truncate text-[11px]">
-                          {SKIN_CATALOG.find((s) => s.id === selectedSkin)?.name ?? 'Papa-Pau'}
+                          {selectedSkin === CUSTOM_SKIN_ID
+                            ? 'Skin Personalizada'
+                            : (SKIN_CATALOG.find((s) => s.id === selectedSkin)?.name ?? 'Papa-Pau')}
                         </span>
                       </button>
                     </div>
@@ -1715,7 +1740,9 @@ export default function App() {
       {showSkins && (
         <SkinsModal
           currentSkinId={selectedSkin}
+          customSkinConfig={customSkinConfig}
           onSelectSkin={handleSelectSkin}
+          onChangeCustomSkin={handleChangeCustomSkin}
           onClose={() => setShowSkins(false)}
         />
       )}

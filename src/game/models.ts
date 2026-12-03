@@ -2,10 +2,14 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   BossVisualKind,
+  CUSTOM_SKIN_ID,
   HEAVY_FALLBACK_WEAPON_INDEX,
   SKIN_BY_ID,
   SKIN_CATALOG,
   WEAPONS,
+  buildCustomSkinDef,
+  loadCustomSkinConfig,
+  type CustomSkinConfig,
   type SkinId,
   type SkinMaterialFinish,
   type WeaponId,
@@ -408,6 +412,10 @@ export interface PapaPauSkinControls {
   glassesGroup: THREE.Group;
   fedoraGroup: THREE.Group;
   blondeHairGroup: THREE.Group;
+  customHairSweptGroup: THREE.Group;
+  customHairLongBackGroup: THREE.Group;
+  customHairAfroGroup: THREE.Group;
+  customHairMohawkGroup: THREE.Group;
   capeGroup: THREE.Group;
   crowGroup: THREE.Group;
   crowBodyGroup: THREE.Group;
@@ -1395,7 +1403,7 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
   glassesGroup.visible = false;
   head.add(glassesGroup);
 
-  // Sculpted Lathe Fedora Hat with pinched crown & curved brim
+  // Sculpted Lathe Fedora Hat with pinched crown & curved brim (level & seated cleanly)
   const fedoraGroup = new THREE.Group();
   const fedoraBrimPts = [
     new THREE.Vector2(0.42, 0.02),
@@ -1406,17 +1414,13 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
     new THREE.Vector2(0.42, 0.04),
   ];
   const hatBrim = new THREE.Mesh(new THREE.LatheGeometry(fedoraBrimPts, 24), hatMat);
-  hatBrim.position.set(0, 0.44, 0);
-  hatBrim.rotation.z = -0.05;
+  hatBrim.position.set(0, 0.29, 0);
   const hatCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.43, 0.52, 0.46, 18), hatMat);
-  hatCrown.position.set(0, 0.7, 0);
-  hatCrown.rotation.z = -0.05;
+  hatCrown.position.set(0, 0.55, 0);
   const hatPinch = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.72), hatMat);
-  hatPinch.position.set(0, 0.91, 0);
-  hatPinch.rotation.z = -0.05;
+  hatPinch.position.set(0, 0.76, 0);
   const hatBand = new THREE.Mesh(new THREE.CylinderGeometry(0.515, 0.535, 0.11, 18), hatBandMat);
-  hatBand.position.set(0, 0.52, 0);
-  hatBand.rotation.z = -0.05;
+  hatBand.position.set(0, 0.37, 0);
   fedoraGroup.add(hatBrim, hatCrown, hatPinch, hatBand);
   fedoraGroup.visible = false;
   head.add(fedoraGroup);
@@ -1431,6 +1435,46 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
   blondeHairGroup.add(hairTop, hairBack);
   blondeHairGroup.visible = false;
   head.add(blondeHairGroup);
+
+  // Customizer Hairstyles (shared blondeMat tinted by hairCss)
+  const customHairSweptGroup = new THREE.Group();
+  const cSweptCap = new THREE.Mesh(new THREE.SphereGeometry(0.51, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), blondeMat);
+  cSweptCap.scale.set(1.0, 0.78, 1.05);
+  cSweptCap.position.set(0, 0.25, -0.02);
+  const cSweptQuiff = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.26, 5, 8), blondeMat);
+  cSweptQuiff.rotation.z = Math.PI / 2;
+  cSweptQuiff.position.set(0, 0.44, 0.24);
+  customHairSweptGroup.add(cSweptCap, cSweptQuiff);
+  customHairSweptGroup.visible = false;
+  head.add(customHairSweptGroup);
+
+  const customHairLongBackGroup = new THREE.Group();
+  const cLongTop = new THREE.Mesh(new THREE.SphereGeometry(0.51, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), blondeMat);
+  cLongTop.scale.set(1.02, 0.76, 1.06);
+  cLongTop.position.set(0, 0.26, -0.02);
+  const cLongCurtain = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.56, 0.78, 12, 1, false, Math.PI * 0.55, Math.PI * 0.9), blondeMat);
+  cLongCurtain.position.set(0, -0.02, -0.08);
+  customHairLongBackGroup.add(cLongTop, cLongCurtain);
+  customHairLongBackGroup.visible = false;
+  head.add(customHairLongBackGroup);
+
+  const customHairAfroGroup = new THREE.Group();
+  const cAfroDome = new THREE.Mesh(new THREE.SphereGeometry(0.68, 16, 14), blondeMat);
+  cAfroDome.scale.set(1.05, 0.96, 1.04);
+  cAfroDome.position.set(0, 0.34, -0.06);
+  customHairAfroGroup.add(cAfroDome);
+  customHairAfroGroup.visible = false;
+  head.add(customHairAfroGroup);
+
+  const customHairMohawkGroup = new THREE.Group();
+  for (let m = 0; m < 5; m++) {
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.34, 0.18), blondeMat);
+    fin.position.set(0, 0.54 - m * 0.04, 0.22 - m * 0.16);
+    fin.rotation.x = -0.22 + m * 0.14;
+    customHairMohawkGroup.add(fin);
+  }
+  customHairMohawkGroup.visible = false;
+  head.add(customHairMohawkGroup);
 
   // Pleated Mystic Cape with collar clasp
   const capeGroup = new THREE.Group();
@@ -1831,13 +1875,13 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
 
   // Royal / Olympian Crown with Jewel Tip
   const crownGroup = new THREE.Group();
-  const crownBase = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.44, 0.18, 16), accentMat);
-  crownBase.position.y = 0.5;
+  const crownBase = new THREE.Mesh(new THREE.CylinderGeometry(0.49, 0.46, 0.19, 16), accentMat);
+  crownBase.position.y = 0.39;
   crownGroup.add(crownBase);
   for (let i = 0; i < 6; i++) {
     const ang = (Math.PI * 2 * i) / 6;
     const spike = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.28, 5), accentMat);
-    spike.position.set(Math.cos(ang) * 0.41, 0.7, Math.sin(ang) * 0.41);
+    spike.position.set(Math.cos(ang) * 0.43, 0.59, Math.sin(ang) * 0.43);
     crownGroup.add(spike);
   }
   crownGroup.visible = false;
@@ -1847,7 +1891,7 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
   const haloGroup = new THREE.Group();
   const haloRing = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.055, 10, 26), accentMat);
   haloRing.rotation.x = Math.PI / 2;
-  haloRing.position.y = 0.88;
+  haloRing.position.y = 0.8;
   haloGroup.add(haloRing);
   haloGroup.visible = false;
   head.add(haloGroup);
@@ -1855,14 +1899,14 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
   // Military General Peaked Cap with curved visor & insignia
   const militaryCapGroup = new THREE.Group();
   const capCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.48, 0.28, 18), hatMat);
-  capCrown.position.set(0, 0.54, 0);
+  capCrown.position.set(0, 0.43, 0);
   const capBand = new THREE.Mesh(new THREE.CylinderGeometry(0.49, 0.49, 0.12, 18), hatBandMat);
-  capBand.position.set(0, 0.44, 0);
+  capBand.position.set(0, 0.33, 0);
   const capVisor = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.52, 0.05, 14, 1, false, -Math.PI * 0.42, Math.PI * 0.84), shoeMat);
-  capVisor.position.set(0, 0.39, 0.24);
+  capVisor.position.set(0, 0.28, 0.24);
   capVisor.rotation.x = 0.22;
   const capStar = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), goldTrimMat);
-  capStar.position.set(0, 0.56, 0.52);
+  capStar.position.set(0, 0.45, 0.52);
   militaryCapGroup.add(capCrown, capBand, capVisor, capStar);
   militaryCapGroup.visible = false;
   head.add(militaryCapGroup);
@@ -1898,22 +1942,22 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
   });
   const panamaGroup = new THREE.Group();
   const panBrim = new THREE.Mesh(new THREE.LatheGeometry(fedoraBrimPts, 24), panamaMat);
-  panBrim.position.set(0, 0.45, 0);
-  const panCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.52, 0.42, 18), panamaMat);
-  panCrown.position.set(0, 0.67, 0);
+  panBrim.position.set(0, 0.29, 0);
+  const panCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.52, 0.45, 18), panamaMat);
+  panCrown.position.set(0, 0.53, 0);
   const panBand = new THREE.Mesh(new THREE.CylinderGeometry(0.51, 0.53, 0.1, 18), hatBandMat);
-  panBand.position.set(0, 0.52, 0);
+  panBand.position.set(0, 0.37, 0);
   panamaGroup.add(panBrim, panCrown, panBand);
   panamaGroup.visible = false;
   head.add(panamaGroup);
 
   const topHatGroup = new THREE.Group();
   const thBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.82, 0.055, 22), hatMat);
-  thBrim.position.set(0, 0.47, 0);
+  thBrim.position.set(0, 0.3, 0);
   const thCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.44, 0.78, 18), hatMat);
-  thCrown.position.set(0, 0.86, 0);
+  thCrown.position.set(0, 0.69, 0);
   const thBand = new THREE.Mesh(new THREE.CylinderGeometry(0.455, 0.455, 0.12, 18), hatBandMat);
-  thBand.position.set(0, 0.56, 0);
+  thBand.position.set(0, 0.39, 0);
   topHatGroup.add(thBrim, thCrown, thBand);
   topHatGroup.visible = false;
   head.add(topHatGroup);
@@ -1926,28 +1970,25 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
   });
   const strawHatGroup = new THREE.Group();
   const shBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.88, 0.92, 0.05, 22), strawMat);
-  shBrim.position.set(0, 0.48, 0);
-  shBrim.rotation.z = 0.07;
-  const shCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.5, 0.26, 18), strawMat);
-  shCrown.position.set(0, 0.61, 0);
-  shCrown.rotation.z = 0.07;
-  const shBand = new THREE.Mesh(new THREE.CylinderGeometry(0.51, 0.51, 0.09, 18), hatBandMat);
-  shBand.position.set(0, 0.54, 0);
-  shBand.rotation.z = 0.07;
+  shBrim.position.set(0, 0.29, 0);
+  const shCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.52, 0.34, 18), strawMat);
+  shCrown.position.set(0, 0.47, 0);
+  const shBand = new THREE.Mesh(new THREE.CylinderGeometry(0.515, 0.525, 0.09, 18), hatBandMat);
+  shBand.position.set(0, 0.36, 0);
   strawHatGroup.add(shBrim, shCrown, shBand);
   strawHatGroup.visible = false;
   head.add(strawHatGroup);
 
   const wizardHatGroup = new THREE.Group();
   const whBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.96, 0.96, 0.05, 22), hatMat);
-  whBrim.position.set(0, 0.46, 0);
+  whBrim.position.set(0, 0.3, 0);
   const whBase = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.48, 0.58, 16), hatMat);
-  whBase.position.set(0, 0.74, 0);
+  whBase.position.set(0, 0.58, 0);
   const whTip = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.65, 14), hatMat);
-  whTip.position.set(0, 1.24, -0.14);
+  whTip.position.set(0, 1.08, -0.14);
   whTip.rotation.x = -0.34;
   const whBand = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.49, 0.1, 16), accentMat);
-  whBand.position.set(0, 0.53, 0);
+  whBand.position.set(0, 0.37, 0);
   wizardHatGroup.add(whBrim, whBase, whTip, whBand);
   wizardHatGroup.visible = false;
   head.add(wizardHatGroup);
@@ -1963,11 +2004,11 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
   ];
   const cbBrim = new THREE.Mesh(new THREE.LatheGeometry(cbBrimPts, 24), hatMat);
   cbBrim.scale.set(1.06, 1.0, 0.9);
-  cbBrim.position.set(0, 0.45, 0.02);
+  cbBrim.position.set(0, 0.29, 0.02);
   const cbCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.48, 0.44, 16), hatMat);
-  cbCrown.position.set(0, 0.68, 0);
+  cbCrown.position.set(0, 0.52, 0);
   const cbBand = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.49, 0.09, 16), hatBandMat);
-  cbBand.position.set(0, 0.53, 0);
+  cbBand.position.set(0, 0.37, 0);
   cowboyHatGroup.add(cbBrim, cbCrown, cbBand);
   cowboyHatGroup.visible = false;
   head.add(cowboyHatGroup);
@@ -2018,12 +2059,12 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
 
   const capGroup = new THREE.Group();
   const cpDome = new THREE.Mesh(
-    new THREE.SphereGeometry(0.49, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
+    new THREE.SphereGeometry(0.51, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
     hatMat,
   );
-  cpDome.position.set(0, 0.28, 0);
+  cpDome.position.set(0, 0.27, 0);
   const cpVisor = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.48, 0.05, 14, 1, false, -Math.PI * 0.4, Math.PI * 0.8), hatBandMat);
-  cpVisor.position.set(0, 0.34, 0.26);
+  cpVisor.position.set(0, 0.27, 0.26);
   cpVisor.rotation.x = 0.16;
   capGroup.add(cpDome, cpVisor);
   capGroup.visible = false;
@@ -2031,10 +2072,10 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
 
   const beretGroup = new THREE.Group();
   const brDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.5, 0.18, 18), hatBandMat);
-  brDisc.position.set(0.12, 0.5, 0);
-  brDisc.rotation.z = -0.22;
+  brDisc.position.set(0.06, 0.38, -0.02);
+  brDisc.rotation.z = -0.1;
   const brBadge = new THREE.Mesh(new THREE.OctahedronGeometry(0.08, 0), goldTrimMat);
-  brBadge.position.set(0.02, 0.52, 0.48);
+  brBadge.position.set(0.0, 0.4, 0.48);
   beretGroup.add(brDisc, brBadge);
   beretGroup.visible = false;
   head.add(beretGroup);
@@ -2042,22 +2083,22 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
   // Pirate Tricorn Hat (3-cornered upturned brim + gold trim + emblem)
   const pirateTricornGroup = new THREE.Group();
   const trCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.49, 0.36, 16), hatMat);
-  trCrown.position.set(0, 0.56, 0);
+  trCrown.position.set(0, 0.41, 0);
   pirateTricornGroup.add(trCrown);
   for (let side = 0; side < 3; side++) {
     const a = (Math.PI * 2 * side) / 3 + Math.PI / 6;
     const flap = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.34, 0.06), hatMat);
-    flap.position.set(Math.sin(a) * 0.48, 0.52, Math.cos(a) * 0.48);
+    flap.position.set(Math.sin(a) * 0.48, 0.37, Math.cos(a) * 0.48);
     flap.rotation.y = a;
     flap.rotation.x = 0.24;
     const trim = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.055, 0.07), goldTrimMat);
-    trim.position.set(Math.sin(a) * 0.49, 0.69, Math.cos(a) * 0.49);
+    trim.position.set(Math.sin(a) * 0.49, 0.54, Math.cos(a) * 0.49);
     trim.rotation.y = a;
     trim.rotation.x = 0.24;
     pirateTricornGroup.add(flap, trim);
   }
   const trSkull = new THREE.Mesh(new THREE.OctahedronGeometry(0.1, 0), goldTrimMat);
-  trSkull.position.set(0, 0.62, 0.54);
+  trSkull.position.set(0, 0.47, 0.54);
   pirateTricornGroup.add(trSkull);
   pirateTricornGroup.visible = false;
   head.add(pirateTricornGroup);
@@ -2065,17 +2106,17 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
   // Fur Winter Ushanka
   const ushankaGroup = new THREE.Group();
   const ushTop = new THREE.Mesh(new THREE.CylinderGeometry(0.51, 0.53, 0.36, 16), hatMat);
-  ushTop.position.set(0, 0.45, 0);
+  ushTop.position.set(0, 0.33, 0);
   const ushVisor = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.28, 0.22), beardMat);
-  ushVisor.position.set(0, 0.44, 0.44);
+  ushVisor.position.set(0, 0.32, 0.44);
   [-0.53, 0.53].forEach((ex) => {
     const earFlap = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.52, 0.36), hatMat);
-    earFlap.position.set(ex, 0.14, 0);
+    earFlap.position.set(ex, 0.02, 0);
     earFlap.rotation.z = ex < 0 ? 0.16 : -0.16;
     ushankaGroup.add(earFlap);
   });
   const ushBadge = new THREE.Mesh(new THREE.OctahedronGeometry(0.08, 0), goldTrimMat);
-  ushBadge.position.set(0, 0.48, 0.56);
+  ushBadge.position.set(0, 0.36, 0.56);
   ushankaGroup.add(ushTop, ushVisor, ushBadge);
   ushankaGroup.visible = false;
   head.add(ushankaGroup);
@@ -2084,14 +2125,14 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
   const turbanGroup = new THREE.Group();
   const turbWrap1 = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.17, 12, 22), hatMat);
   turbWrap1.rotation.x = Math.PI / 2;
-  turbWrap1.position.set(0, 0.44, 0);
+  turbWrap1.position.set(0, 0.32, 0);
   const turbWrap2 = new THREE.Mesh(new THREE.SphereGeometry(0.5, 16, 12), hatMat);
   turbWrap2.scale.set(1.06, 0.78, 1.06);
-  turbWrap2.position.set(0, 0.56, 0);
+  turbWrap2.position.set(0, 0.44, 0);
   const turbGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), accentMat);
-  turbGem.position.set(0, 0.54, 0.58);
+  turbGem.position.set(0, 0.42, 0.58);
   const turbFeather = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.42, 6), goldTrimMat);
-  turbFeather.position.set(0, 0.84, 0.48);
+  turbFeather.position.set(0, 0.72, 0.48);
   turbFeather.rotation.x = -0.22;
   turbanGroup.add(turbWrap1, turbWrap2, turbGem, turbFeather);
   turbanGroup.visible = false;
@@ -2100,15 +2141,15 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
   // 3-Pointed Jester Cap with Bells
   const jesterCapGroup = new THREE.Group();
   const jstBase = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.52, 0.22, 16), hatMat);
-  jstBase.position.set(0, 0.36, 0);
+  jstBase.position.set(0, 0.3, 0);
   jesterCapGroup.add(jstBase);
   [-1, 0, 1].forEach((dir) => {
     const horn = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.68, 8), dir === 0 ? accentMat : hatBandMat);
-    horn.position.set(dir * 0.38, 0.64, dir === 0 ? -0.14 : 0.04);
+    horn.position.set(dir * 0.38, 0.56, dir === 0 ? -0.14 : 0.04);
     horn.rotation.z = -dir * 0.68;
     horn.rotation.x = dir === 0 ? -0.45 : 0;
     const bell = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), goldTrimMat);
-    bell.position.set(dir * 0.6, 0.84 - Math.abs(dir) * 0.08, dir === 0 ? -0.28 : 0.04);
+    bell.position.set(dir * 0.6, 0.76 - Math.abs(dir) * 0.08, dir === 0 ? -0.28 : 0.04);
     jesterCapGroup.add(horn, bell);
   });
   jesterCapGroup.visible = false;
@@ -2168,12 +2209,12 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
   const laurelArc = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.05, 8, 22, Math.PI * 1.4), accentMat);
   laurelArc.rotation.x = Math.PI / 2;
   laurelArc.rotation.z = -Math.PI * 0.2;
-  laurelArc.position.set(0, 0.38, 0.04);
+  laurelArc.position.set(0, 0.31, 0.04);
   laurelGroup.add(laurelArc);
   for (let i = 0; i < 6; i++) {
     const a = -Math.PI * 0.2 + (Math.PI * 1.4 * i) / 5;
     const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.16, 4), accentMat);
-    leaf.position.set(Math.cos(a) * 0.5, 0.43, Math.sin(a) * 0.5 + 0.04);
+    leaf.position.set(Math.cos(a) * 0.5, 0.36, Math.sin(a) * 0.5 + 0.04);
     leaf.rotation.z = -a * 0.2;
     laurelGroup.add(leaf);
   }
@@ -2923,6 +2964,10 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
       glassesGroup,
       fedoraGroup,
       blondeHairGroup,
+      customHairSweptGroup,
+      customHairLongBackGroup,
+      customHairAfroGroup,
+      customHairMohawkGroup,
       capeGroup,
       crowGroup,
       crowBodyGroup,
@@ -3047,10 +3092,10 @@ function applyMaterialFinish(mat: THREE.MeshPhysicalMaterial, finish: SkinMateri
       break;
     case 'velvet':
       mat.metalness = 0.02;
-      mat.roughness = 0.88;
-      mat.sheen = 0.95;
-      mat.sheenRoughness = 0.45;
-      mat.sheenColor.setHex(accentHex);
+      mat.roughness = 0.8;
+      mat.sheen = 0.14;
+      mat.sheenRoughness = 0.65;
+      mat.sheenColor.setHex(0x27272a);
       break;
     case 'satin':
       mat.metalness = 0.08;
@@ -3075,7 +3120,36 @@ function applyMaterialFinish(mat: THREE.MeshPhysicalMaterial, finish: SkinMateri
   }
 }
 
-export function applySkinToPapaPauRig(rig: PapaPauRig, skinId: SkinId): void {
+export const BOSS_KIND_TO_SKIN_ID: Record<BossVisualKind, SkinId> = {
+  forest_alpha: 'rei_floresta',
+  general: 'general_guerra',
+  kaiju: 'kaiju_rei',
+  el_rubio: 'el_rubio',
+  magma_titan: 'titan_magma_rei',
+  cosmic_emperor: 'omega_alfa',
+  leviathan: 'papa_leviata_azul',
+  sphinx: 'papa_esfinge_pedra',
+  glacial: 'golem_gelo_eterno',
+  cyber_samurai: 'kaiju_mecha',
+  toxic_mutant: 'kaiju_esmeralda',
+  crystal_golem: 'cristal_quartzo',
+  lunar_sentinel: 'astronauta_lunar',
+  mars_warlord: 'marte_ferrugem',
+  asteroid_destroyer: 'meteorito_ferro',
+  pulsar_avatar: 'avatar_pulsar',
+  portal_guardian: 'vazio_etereo',
+  solar_titan: 'helio_sol',
+  exu_omega: 'exu_sete_catacumbas',
+  zeus: 'zeus_olimpo',
+  lakers_crow: 'corvo_67',
+  exu_bolinha: 'exu_bolinha',
+};
+
+export function applySkinToPapaPauRig(
+  rig: PapaPauRig,
+  skinId: SkinId,
+  customSkinOverride?: CustomSkinConfig | null,
+): void {
   const c = rig.skinControls;
   c.hairSpikesGroup.visible = false;
   c.ribGroup.visible = false;
@@ -3086,6 +3160,10 @@ export function applySkinToPapaPauRig(rig: PapaPauRig, skinId: SkinId): void {
   c.glassesGroup.visible = false;
   c.fedoraGroup.visible = false;
   c.blondeHairGroup.visible = false;
+  c.customHairSweptGroup.visible = false;
+  c.customHairLongBackGroup.visible = false;
+  c.customHairAfroGroup.visible = false;
+  c.customHairMohawkGroup.visible = false;
   c.capeGroup.visible = false;
   c.crowGroup.visible = false;
   c.crowBodyGroup.visible = false;
@@ -3215,7 +3293,10 @@ export function applySkinToPapaPauRig(rig: PapaPauRig, skinId: SkinId): void {
     c.eyeMat.emissive.setHex(eyeEmissiveHex);
   };
 
-  const def = SKIN_BY_ID[skinId] ?? SKIN_CATALOG[0];
+  const def =
+    skinId === CUSTOM_SKIN_ID
+      ? buildCustomSkinDef(customSkinOverride ?? loadCustomSkinConfig())
+      : (SKIN_BY_ID[skinId] ?? SKIN_CATALOG[0]);
   const primary = cssToHex(def.primaryCss, 0x8e9093);
   const secondary = cssToHex(def.secondaryCss, 0x18181b);
   const accent = cssToHex(def.accentCss, 0xa3e635);
@@ -3255,7 +3336,24 @@ export function applySkinToPapaPauRig(rig: PapaPauRig, skinId: SkinId): void {
                       ? 'suit'
                       : 'papa');
 
-  switch (def.archetype) {
+  if (bodyVariant === 'clean') {
+    setPapaProportions(false);
+    setColors(primary, eye, def.humanFace === false ? eye : 0x000000);
+    c.clothMat.color.setHex(secondary);
+    c.clawMat.color.setHex(accent);
+    c.mawMat.color.setHex(secondary);
+    c.shoeMat.color.setHex(0x09090b);
+    if (def.humanFace === false) {
+      c.monsterEyesGroup.visible = true;
+      c.monsterMawGroup.visible = true;
+      c.pointedEarsGroup.visible = true;
+      c.roundEarsGroup.visible = false;
+    } else {
+      c.humanEyesGroup.visible = true;
+      c.humanFaceGroup.visible = true;
+    }
+    setMonsterLimbs(false, false);
+  } else switch (def.archetype) {
     case 'suit':
       setPapaProportions(false);
       setColors(primary, eye, 0x000000);
@@ -3547,6 +3645,41 @@ export function applySkinToPapaPauRig(rig: PapaPauRig, skinId: SkinId): void {
     c.blondeMat.color.setHex(hHex);
   }
 
+  if (def.id === CUSTOM_SKIN_ID) {
+    c.humanEyesGroup.visible = hasHumanFace;
+    c.humanFaceGroup.visible = hasHumanFace;
+    c.monsterEyesGroup.visible = !hasHumanFace;
+    c.monsterMawGroup.visible = !hasHumanFace;
+    c.pointedEarsGroup.visible = !hasHumanFace;
+    c.roundEarsGroup.visible = hasHumanFace;
+  }
+
+  if (def.hairStyle !== undefined) {
+    c.hairSpikesGroup.visible = false;
+    c.blondeHairGroup.visible = false;
+    c.customHairSweptGroup.visible = false;
+    c.customHairLongBackGroup.visible = false;
+    c.customHairAfroGroup.visible = false;
+    c.customHairMohawkGroup.visible = false;
+    switch (def.hairStyle) {
+      case 'spiky':
+        c.hairSpikesGroup.visible = true;
+        break;
+      case 'swept':
+        c.customHairSweptGroup.visible = true;
+        break;
+      case 'long_back':
+        c.customHairLongBackGroup.visible = true;
+        break;
+      case 'afro':
+        c.customHairAfroGroup.visible = true;
+        break;
+      case 'mohawk':
+        c.customHairMohawkGroup.visible = true;
+        break;
+    }
+  }
+
   const outfitTex = getCachedSkinSurfaceTexture(
     def.surfaceStyle,
     def.secondaryCss,
@@ -3651,6 +3784,9 @@ export function applySkinToPapaPauRig(rig: PapaPauRig, skinId: SkinId): void {
       case 'helmet_tactical':
         c.helmetTacticalGroup.visible = true;
         break;
+      case 'military_cap':
+        c.militaryCapGroup.visible = true;
+        break;
     }
   }
 
@@ -3733,6 +3869,10 @@ export function applySkinToPapaPauRig(rig: PapaPauRig, skinId: SkinId): void {
         c.laurelGroup.visible = true;
         break;
     }
+  }
+
+  if (def.hasHalo) {
+    c.haloGroup.visible = true;
   }
 
   if (def.facialHair !== undefined) {
@@ -4315,6 +4455,19 @@ function getCachedDroneGeos(): DroneCachedGeos {
   gimbal.translate(0, 2.88, 0.55);
   trimParts.push({ geo: gimbal, hex: 0x09090b });
 
+  // Twin under-slung plasma barrels so drones visibly match their ranged shots
+  [-0.28, 0.28].forEach((bx) => {
+    const gunHousing = new THREE.BoxGeometry(0.14, 0.14, 0.34);
+    gunHousing.translate(bx, 2.88, 0.42);
+    const barrel = new THREE.CylinderGeometry(0.045, 0.055, 0.42, 8);
+    barrel.rotateX(Math.PI / 2);
+    barrel.translate(bx, 2.86, 0.62);
+    trimParts.push(
+      { geo: gunHousing, hex: 0x09090b },
+      { geo: barrel, hex: 0x64748b },
+    );
+  });
+
   const antenna = new THREE.CylinderGeometry(0.02, 0.03, 0.55, 5);
   antenna.translate(-0.22, 3.62, -0.35);
   trimParts.push({ geo: antenna, hex: 0x475569 });
@@ -4347,9 +4500,19 @@ function getCachedDroneGeos(): DroneCachedGeos {
     bladeParts.push(b1, b2);
   });
 
-  const lens = new THREE.CylinderGeometry(0.14, 0.16, 0.14, 10);
-  lens.rotateX(Math.PI / 2);
-  lens.translate(0, 2.88, 0.74);
+  const eyeLens = new THREE.CylinderGeometry(0.14, 0.16, 0.14, 10);
+  eyeLens.rotateX(Math.PI / 2);
+  eyeLens.translate(0, 2.88, 0.74);
+  const muzzleL = new THREE.CylinderGeometry(0.055, 0.055, 0.08, 8);
+  muzzleL.rotateX(Math.PI / 2);
+  muzzleL.translate(-0.28, 2.86, 0.83);
+  const muzzleR = new THREE.CylinderGeometry(0.055, 0.055, 0.08, 8);
+  muzzleR.rotateX(Math.PI / 2);
+  muzzleR.translate(0.28, 2.86, 0.83);
+  const lens = safeMerge([eyeLens, muzzleL, muzzleR], true);
+  eyeLens.dispose();
+  muzzleL.dispose();
+  muzzleR.dispose();
 
   cachedDroneGeos = {
     shadow,
@@ -4907,7 +5070,7 @@ const SHIRT_COLOR_PALETTE = [
 const ENEMY_WEAPON_POOLS: Record<HunterType, WeaponId[]> = {
   police: ['pistola_combate', 'pistola_mk2', 'escopeta_pump_mk2', 'smg_mk2', 'carabina_mk2', 'pdw_combate'],
   executive: ['pistola_pesada', 'pistola_ap', 'micro_smg', 'smg_assalto', 'carabina_especial_mk2', 'pistola_vintage'],
-  lumberjack: ['escopeta_cano_serrado', 'escopeta_cano_duplo', 'escopeta_pump_mk2', 'mosquete', 'escopeta_pesada', 'rifle_compacto'],
+  lumberjack: ['pistola_mk2'],
   soldier: ['carabina_mk2', 'rifle_assalto_mk2', 'rifle_bullpup_mk2', 'metralhadora_combate_mk2', 'rifle_militar', 'lanca_granadas'],
   heavy_gunner: ['minigun', 'metralhadora_combate_mk2', 'metralhadora', 'arauto_infernal', 'escopeta_tambor', 'lanca_foguetes'],
   sniper: ['rifle_precisao', 'rifle_precisao_pesado_mk2', 'rifle_elite_mk2', 'fuzil_precisao', 'carabina_especial_mk2'],
@@ -4916,6 +5079,31 @@ const ENEMY_WEAPON_POOLS: Record<HunterType, WeaponId[]> = {
   drone: ['pistola_mk2'],
   ranger_dog: ['pistola_mk2'],
 };
+
+let cachedLumberjackAxeGeos: { handle: THREE.BufferGeometry; blade: THREE.BufferGeometry } | null = null;
+function createLumberjackAxeModel(): THREE.Group {
+  if (!cachedLumberjackAxeGeos) {
+    const shaft = new THREE.CylinderGeometry(0.036, 0.042, 1.15, 8);
+    shaft.rotateX(Math.PI / 4);
+    shaft.translate(0, 0.14, 0.2);
+    const blade1 = new THREE.BoxGeometry(0.08, 0.34, 0.38);
+    blade1.rotateX(Math.PI / 4);
+    blade1.translate(0, 0.48, 0.56);
+    const blade2 = new THREE.BoxGeometry(0.06, 0.42, 0.2);
+    blade2.rotateX(Math.PI / 4);
+    blade2.translate(0, 0.54, 0.62);
+    cachedLumberjackAxeGeos = {
+      handle: shaft,
+      blade: safeMerge([blade1, blade2], true),
+    };
+  }
+  const axe = new THREE.Group();
+  axe.add(
+    new THREE.Mesh(cachedLumberjackAxeGeos.handle, getSharedMat(0x7c3a13, 0.72, 0.06)),
+    new THREE.Mesh(cachedLumberjackAxeGeos.blade, getSharedMat(0x94a3b8, 0.25, 0.85)),
+  );
+  return axe;
+}
 
 function pickRand<T>(arr: readonly T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
@@ -5153,13 +5341,19 @@ export function createHunterRig(
     group.add(shieldMesh, visorMesh);
   }
 
-  // 6. Real Procedural GTA V Weapon mounted on right hand
-  const weaponPool = ENEMY_WEAPON_POOLS[type] ?? ENEMY_WEAPON_POOLS.soldier;
-  const chosenWeaponId = pickRand(weaponPool);
-  const weaponModel = getCachedEnemyWeaponModel(chosenWeaponId);
-  weaponModel.position.set(build.handPos[0] + 0.04, build.handPos[1] + 0.04, build.handPos[2] + 0.04);
-  weaponModel.scale.setScalar(0.84);
-  group.add(weaponModel);
+  // 6. Melee Axe for Lumberjack vs Real Procedural GTA V Weapon for Armed Hunters
+  if (type === 'lumberjack') {
+    const axeModel = createLumberjackAxeModel();
+    axeModel.position.set(build.handPos[0] + 0.04, build.handPos[1] + 0.04, build.handPos[2] + 0.04);
+    group.add(axeModel);
+  } else {
+    const weaponPool = ENEMY_WEAPON_POOLS[type] ?? ENEMY_WEAPON_POOLS.soldier;
+    const chosenWeaponId = pickRand(weaponPool);
+    const weaponModel = getCachedEnemyWeaponModel(chosenWeaponId);
+    weaponModel.position.set(build.handPos[0] + 0.04, build.handPos[1] + 0.04, build.handPos[2] + 0.04);
+    weaponModel.scale.setScalar(0.84);
+    group.add(weaponModel);
+  }
 
   // Final overall scale (with heavy_gunner slightly larger)
   const finalScale = type === 'heavy_gunner' ? Math.max(1.16, buildSpec.scale * 1.1) : buildSpec.scale;

@@ -32,7 +32,8 @@ export type SkinHatStyle =
   | 'ushanka'
   | 'turban'
   | 'jester_cap'
-  | 'helmet_tactical';
+  | 'helmet_tactical'
+  | 'military_cap';
 
 export type SkinEyewear = 'none' | 'shades' | 'gold_shades' | 'neon_visor' | 'monocle';
 
@@ -46,7 +47,10 @@ export type SkinPattern = 'solid' | 'striped' | 'neon_trim' | 'camo';
 
 export type SkinFacialHair = 'none' | 'mustache' | 'goatee' | 'full_beard';
 
+export type SkinHairStyle = 'none' | 'spiky' | 'swept' | 'long_back' | 'afro' | 'mohawk';
+
 export type SkinBodyVariant =
+  | 'clean'
   | 'papa'
   | 'suit'
   | 'tuxedo_open'
@@ -154,8 +158,10 @@ export interface SkinDef {
   backAccessory?: SkinBackAccessory;
   wingStyle?: SkinWingStyle;
   headgearExtra?: SkinHeadgearExtra;
+  hasHalo?: boolean;
   pattern?: SkinPattern;
   facialHair?: SkinFacialHair;
+  hairStyle?: SkinHairStyle;
   bodyVariant?: SkinBodyVariant;
   surfaceStyle: SkinSurfaceStyle;
   materialFinish: SkinMaterialFinish;

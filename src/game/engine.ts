@@ -29,6 +29,7 @@ import {
   createVolcanicTextures,
 } from './textures';
 import {
+  BOSS_KIND_TO_SKIN_ID,
   BiomeLandmarkStyle,
   createAlienMonolithGroup,
   createAttackHeliRig,
@@ -47,22 +48,14 @@ import {
   createCayoSmugglerPlaneGroup,
   createCayoWeedShedGroup,
   createCommercialPlazaGroup,
-  createCosmicEmperorRig,
-  createElRubioBossRig,
-  createExuBolinhaRig,
-  createForestAlphaBossRig,
   createForestFallenLogGroup,
   createForestWolfRig,
   createFuelDepotGroup,
-  createGeneralBossRig,
   createGuardTowerGroup,
   createHunterRig,
   createJetRig,
-  createKaijuBossRig,
-  createLakersCrowRig,
   createLavaCrystalClusterGroup,
   createLootCrateGroup,
-  createMagmaTitanRig,
   createMechaWalkerRig,
   createMilitaryBarracksGroup,
   createMilitaryCommandHQ,
@@ -76,7 +69,6 @@ import {
   createPalmTreeGeometries,
   createPapaPauRig,
   createPerimeterTreeGeometries,
-  createPhaseBossRig,
   createPineTreeGroup,
   createSculptedRockGeometry,
   createSkyscraperGroup,
@@ -87,7 +79,6 @@ import {
   createTwinBridgeTowersGroup,
   createUrbanTreeGeometries,
   createVolcanoSpireGroup,
-  createZeusBossRig,
   applySkinToPapaPauRig,
   syncRigWeaponVisual,
   HunterType,
@@ -118,6 +109,8 @@ import {
   CAMERA_MODE_ORDER,
   CameraMode,
   ChatBubbleLabel,
+  CUSTOM_SKIN_ID,
+  CustomSkinConfig,
   FloatingLabel,
   GameMode,
   GamePhase,
@@ -132,6 +125,7 @@ import {
   ITEM_CATALOG,
   InventorySlot,
   ItemId,
+  loadCustomSkinConfig,
   NetBossState,
   NetChatMessage,
   NetKillFeedEntry,
@@ -323,6 +317,7 @@ interface BossEntity {
   animPhase: number;
   hitFlash: number;
   mesh: THREE.Group;
+  rig?: PapaPauRig;
   wingLeft?: THREE.Group;
   wingRight?: THREE.Group;
   basketball?: THREE.Mesh;
@@ -392,6 +387,7 @@ interface RemotePlayerActor {
   state: NetPlayerState;
   rig: PapaPauRig;
   skinId: SkinId;
+  customSkinSig?: string;
   ring: THREE.Mesh;
   x: number;
   z: number;
@@ -520,6 +516,7 @@ export class PapaPau3DEngine {
   private soloMenuPaused = false;
   private phase: GamePhase = 1;
   private currentSkinId: SkinId = 'papa_pau';
+  private customSkinConfig: CustomSkinConfig = loadCustomSkinConfig();
   private unlockedNextPhase: GamePhase | null = null;
   private phasePromptOpen = false;
   private frameId = 0;
@@ -990,7 +987,7 @@ export class PapaPau3DEngine {
       metalBump: this.brushedMetalBumpTex,
       jerseyTex: this.jerseyTex,
     });
-    applySkinToPapaPauRig(this.playerRig, this.currentSkinId);
+    applySkinToPapaPauRig(this.playerRig, this.currentSkinId, this.customSkinConfig);
     this.actorsGroup.add(this.playerRig.group);
 
     this.vortexRingMesh = new THREE.Mesh(
@@ -3614,6 +3611,8 @@ export class PapaPau3DEngine {
       seen.add(p.id);
       let rp = this.remotePlayers.get(p.id);
       const nextSkin: SkinId = p.skinId || 'papa_pau';
+      const nextCustomSig =
+        nextSkin === CUSTOM_SKIN_ID && p.customSkin ? JSON.stringify(p.customSkin) : '';
       if (!rp) {
         const rig = createPapaPauRig(this.shadowTex, {
           skinBump: this.skinBumpTex,
@@ -3621,7 +3620,7 @@ export class PapaPau3DEngine {
           metalBump: this.brushedMetalBumpTex,
           jerseyTex: this.jerseyTex,
         });
-        applySkinToPapaPauRig(rig, nextSkin);
+        applySkinToPapaPauRig(rig, nextSkin, p.customSkin);
 
         const ring = new THREE.Mesh(
           new THREE.RingGeometry(1.45, 1.85, 24),
@@ -3644,6 +3643,7 @@ export class PapaPau3DEngine {
           state: p,
           rig,
           skinId: nextSkin,
+          customSkinSig: nextCustomSig,
           ring,
           x: p.x,
           z: p.z,
@@ -3654,9 +3654,10 @@ export class PapaPau3DEngine {
         this.remotePlayers.set(p.id, rp);
       } else {
         rp.state = p;
-        if (rp.skinId !== nextSkin) {
+        if (rp.skinId !== nextSkin || rp.customSkinSig !== nextCustomSig) {
           rp.skinId = nextSkin;
-          applySkinToPapaPauRig(rp.rig, nextSkin);
+          rp.customSkinSig = nextCustomSig;
+          applySkinToPapaPauRig(rp.rig, nextSkin, p.customSkin);
         }
       }
       rp.rig.group.visible = p.alive;
@@ -3999,14 +4000,30 @@ export class PapaPau3DEngine {
     this.netEliminatedBy = null;
     this.adminGodMode = false;
     this.callbacks.onPhaseBanner(null);
-    this.net.connect(this.netRoomCode, playerName, this.currentSkinId, visibility, roomTitle, roomTier);
+    this.net.connect(
+      this.netRoomCode,
+      playerName,
+      this.currentSkinId,
+      visibility,
+      roomTitle,
+      roomTier,
+      this.currentSkinId === CUSTOM_SKIN_ID ? this.customSkinConfig : undefined,
+    );
     this.emitHudSnapshot();
   }
 
   public setSkin(skinId: SkinId): void {
     this.currentSkinId = skinId;
-    applySkinToPapaPauRig(this.playerRig, skinId);
+    applySkinToPapaPauRig(this.playerRig, skinId, this.customSkinConfig);
     this.emitHudSnapshot();
+  }
+
+  public setCustomSkinConfig(cfg: CustomSkinConfig): void {
+    this.customSkinConfig = cfg;
+    if (this.currentSkinId === CUSTOM_SKIN_ID) {
+      applySkinToPapaPauRig(this.playerRig, this.currentSkinId, this.customSkinConfig);
+      this.emitHudSnapshot();
+    }
   }
 
   public leaveToMenu(errorMsg?: string): void {
@@ -4437,315 +4454,69 @@ export class PapaPau3DEngine {
         : Math.max(-HALF_WORLD + 20, Math.min(HALF_WORLD - 20, this.player.x + 44));
     const bz = typeof customConfig?.initialZ === 'number' ? customConfig.initialZ : this.player.z;
 
-    if (kind === 'exu_bolinha') {
-      const rig = createExuBolinhaRig(this.shadowTex);
-      rig.group.position.set(bx, 0, bz);
-      rig.group.scale.setScalar(2.0);
-      this.actorsGroup.add(rig.group);
-      this.boss = {
-        x: bx,
-        z: bz,
-        vx: 0,
-        vz: 0,
-        tier: cfg.tier,
-        bossKind: kind,
-        isExuBolinha: true,
-        isLakersCrow: false,
-        name: cfg.name,
-        radius: cfg.radius,
-        hp: cfg.hp,
-        maxHp: cfg.hp,
-        speed: cfg.speed,
-        rewardMeters: cfg.rewardMeters ?? 0,
-        attackTimer: 1.7,
-        chargeTimer: 0,
-        animPhase: 0,
-        hitFlash: 0,
-        mesh: rig.group,
-        caneGroup: rig.caneGroup,
-        auraRing: rig.auraRing,
-        flashMat: rig.suitMat,
-        baseColorHex: 0x0c0c0e,
-      };
-    } else if (kind === 'forest_alpha') {
-      const rig = createForestAlphaBossRig(this.shadowTex);
-      rig.group.position.set(bx, 0, bz);
-      rig.group.scale.setScalar(Math.max(1.85, cfg.radius / 4.2));
-      this.actorsGroup.add(rig.group);
-      this.boss = {
-        x: bx,
-        z: bz,
-        vx: 0,
-        vz: 0,
-        tier: cfg.tier,
-        bossKind: kind,
-        isExuBolinha: false,
-        isLakersCrow: false,
-        name: cfg.name,
-        radius: cfg.radius,
-        hp: cfg.hp,
-        maxHp: cfg.hp,
-        speed: cfg.speed,
-        rewardMeters: cfg.rewardMeters ?? 0,
-        attackTimer: 1.85,
-        chargeTimer: 0,
-        animPhase: 0,
-        hitFlash: 0,
-        mesh: rig.group,
-        auraRing: rig.auraRing,
-        flashMat: rig.bodyMat,
-        baseColorHex: 0x18181b,
-      };
-    } else if (kind === 'general') {
-      const rig = createGeneralBossRig(this.shadowTex);
-      rig.group.position.set(bx, 0, bz);
-      rig.group.scale.setScalar(Math.max(2.05, cfg.radius / 4.2));
-      this.actorsGroup.add(rig.group);
-      this.boss = {
-        x: bx,
-        z: bz,
-        vx: 0,
-        vz: 0,
-        tier: cfg.tier,
-        bossKind: kind,
-        isExuBolinha: false,
-        isLakersCrow: false,
-        name: cfg.name,
-        radius: cfg.radius,
-        hp: cfg.hp,
-        maxHp: cfg.hp,
-        speed: cfg.speed,
-        rewardMeters: cfg.rewardMeters ?? 0,
-        attackTimer: 1.6,
-        chargeTimer: 0,
-        animPhase: 0,
-        hitFlash: 0,
-        mesh: rig.group,
-        auraRing: rig.auraRing,
-        flashMat: rig.bodyMat,
-        baseColorHex: 0x365314,
-      };
-    } else if (kind === 'kaiju') {
-      const rig = createKaijuBossRig(this.shadowTex);
-      rig.group.position.set(bx, 0, bz);
-      rig.group.scale.setScalar(Math.max(2.35, cfg.radius / 4.2));
-      this.actorsGroup.add(rig.group);
-      this.boss = {
-        x: bx,
-        z: bz,
-        vx: 0,
-        vz: 0,
-        tier: cfg.tier,
-        bossKind: kind,
-        isExuBolinha: false,
-        isLakersCrow: false,
-        name: cfg.name,
-        radius: cfg.radius,
-        hp: cfg.hp,
-        maxHp: cfg.hp,
-        speed: cfg.speed,
-        rewardMeters: cfg.rewardMeters ?? 0,
-        attackTimer: 1.5,
-        chargeTimer: 0,
-        animPhase: 0,
-        hitFlash: 0,
-        mesh: rig.group,
-        auraRing: rig.auraRing,
-        flashMat: rig.bodyMat,
-        baseColorHex: 0x1e293b,
-      };
-    } else if (kind === 'el_rubio') {
-      const rig = createElRubioBossRig(this.shadowTex);
-      rig.group.position.set(bx, 0, bz);
-      rig.group.scale.setScalar(Math.max(2.2, cfg.radius / 4.2));
-      this.actorsGroup.add(rig.group);
-      this.boss = {
-        x: bx,
-        z: bz,
-        vx: 0,
-        vz: 0,
-        tier: cfg.tier,
-        bossKind: kind,
-        isExuBolinha: false,
-        isLakersCrow: false,
-        name: cfg.name,
-        radius: cfg.radius,
-        hp: cfg.hp,
-        maxHp: cfg.hp,
-        speed: cfg.speed,
-        rewardMeters: cfg.rewardMeters ?? 0,
-        attackTimer: 1.45,
-        chargeTimer: 0,
-        animPhase: 0,
-        hitFlash: 0,
-        mesh: rig.group,
-        auraRing: rig.auraRing,
-        flashMat: rig.bodyMat,
-        baseColorHex: 0xf8fafc,
-      };
-    } else if (kind === 'magma_titan') {
-      const rig = createMagmaTitanRig(this.shadowTex);
-      rig.group.position.set(bx, 0, bz);
-      rig.group.scale.setScalar(2.55);
-      this.actorsGroup.add(rig.group);
-      this.boss = {
-        x: bx,
-        z: bz,
-        vx: 0,
-        vz: 0,
-        tier: cfg.tier,
-        bossKind: kind,
-        isExuBolinha: false,
-        isLakersCrow: false,
-        name: cfg.name,
-        radius: cfg.radius,
-        hp: cfg.hp,
-        maxHp: cfg.hp,
-        speed: cfg.speed,
-        rewardMeters: cfg.rewardMeters ?? 0,
-        attackTimer: 1.4,
-        chargeTimer: 0,
-        animPhase: 0,
-        hitFlash: 0,
-        mesh: rig.group,
-        auraRing: rig.auraRing,
-        coreMesh: rig.coreMesh,
-        flashMat: rig.bodyMat,
-        baseColorHex: 0x2c1410,
-      };
-    } else if (kind === 'cosmic_emperor') {
-      const rig = createCosmicEmperorRig(this.shadowTex);
-      rig.group.position.set(bx, 0, bz);
-      rig.group.scale.setScalar(2.75);
-      this.actorsGroup.add(rig.group);
-      this.boss = {
-        x: bx,
-        z: bz,
-        vx: 0,
-        vz: 0,
-        tier: cfg.tier,
-        bossKind: kind,
-        isExuBolinha: false,
-        isLakersCrow: false,
-        name: cfg.name,
-        radius: cfg.radius,
-        hp: cfg.hp,
-        maxHp: cfg.hp,
-        speed: cfg.speed,
-        rewardMeters: cfg.rewardMeters ?? 0,
-        attackTimer: 1.25,
-        chargeTimer: 0,
-        animPhase: 0,
-        hitFlash: 0,
-        mesh: rig.group,
-        auraRing: rig.auraRing,
-        haloGroup: rig.haloGroup,
-        flashMat: rig.bodyMat,
-        baseColorHex: 0x1e1b4b,
-      };
-    } else if (kind === 'zeus') {
-      const rig = createZeusBossRig(this.shadowTex);
-      rig.group.position.set(bx, 0, bz);
-      rig.group.scale.setScalar(3.15);
-      this.actorsGroup.add(rig.group);
-      this.boss = {
-        x: bx,
-        z: bz,
-        vx: 0,
-        vz: 0,
-        tier: cfg.tier,
-        bossKind: kind,
-        isExuBolinha: false,
-        isLakersCrow: false,
-        name: cfg.name,
-        radius: cfg.radius,
-        hp: cfg.hp,
-        maxHp: cfg.hp,
-        speed: cfg.speed,
-        rewardMeters: cfg.rewardMeters ?? 0,
-        attackTimer: 1.05,
-        chargeTimer: 0,
-        animPhase: 0,
-        hitFlash: 0,
-        mesh: rig.group,
-        auraRing: rig.auraRing,
-        haloGroup: rig.haloGroup,
-        flashMat: rig.bodyMat,
-        baseColorHex: 0xf8fafc,
-      };
-    } else if (kind === 'lakers_crow') {
-      const rig = createLakersCrowRig(this.jerseyTex, this.shadowTex);
-      rig.group.position.set(bx, 0, bz);
-      rig.group.scale.setScalar(cfg.radius / 4.2);
-      this.actorsGroup.add(rig.group);
-      this.boss = {
-        x: bx,
-        z: bz,
-        vx: 0,
-        vz: 0,
-        tier: cfg.tier,
-        bossKind: kind,
-        isExuBolinha: false,
-        isLakersCrow: true,
-        name: cfg.name,
-        radius: cfg.radius,
-        hp: cfg.hp,
-        maxHp: cfg.hp,
-        speed: cfg.speed,
-        rewardMeters: cfg.rewardMeters ?? 0,
-        attackTimer: 1.9,
-        chargeTimer: 0,
-        animPhase: 0,
-        hitFlash: 0,
-        mesh: rig.group,
-        wingLeft: rig.wingLeft,
-        wingRight: rig.wingRight,
-        basketball: rig.basketball,
-        flashMat: rig.bodyMat,
-        baseColorHex: 0x111116,
-      };
-    } else {
-      const accentHex = cfg.phaseAccentHex ?? cfg.colorHex;
-      const rig = createPhaseBossRig(accentHex, this.shadowTex, kind);
-      rig.group.position.set(bx, 0, bz);
-      rig.group.scale.setScalar(Math.max(2.3, cfg.radius / 4.2));
-      this.actorsGroup.add(rig.group);
-      const baseColorHex =
-        kind === 'glacial'
-          ? 0x0e7490
-          : kind === 'toxic_mutant'
-            ? 0x365314
-            : kind === 'lunar_sentinel'
-              ? 0xe2e8f0
-              : kind === 'exu_omega'
-                ? 0x09090b
-                : 0x18181b;
-      this.boss = {
-        x: bx,
-        z: bz,
-        vx: 0,
-        vz: 0,
-        tier: cfg.tier,
-        bossKind: kind,
-        isExuBolinha: false,
-        isLakersCrow: false,
-        name: cfg.name,
-        radius: cfg.radius,
-        hp: cfg.hp,
-        maxHp: cfg.hp,
-        speed: cfg.speed,
-        rewardMeters: cfg.rewardMeters ?? 0,
-        attackTimer: 1.15,
-        chargeTimer: 0,
-        animPhase: 0,
-        hitFlash: 0,
-        mesh: rig.group,
-        auraRing: rig.auraRing,
-        haloGroup: rig.haloGroup,
-        flashMat: rig.bodyMat,
-        baseColorHex,
-      };
-    }
+    const skinId = BOSS_KIND_TO_SKIN_ID[kind] ?? 'papa_pau';
+    const rig = createPapaPauRig(this.shadowTex, {
+      skinBump: this.skinBumpTex,
+      fabricBump: this.fabricBumpTex,
+      metalBump: this.brushedMetalBumpTex,
+      jerseyTex: this.jerseyTex,
+    });
+    applySkinToPapaPauRig(rig, skinId);
+    rig.weaponMount.visible = false;
+
+    const bossScale = Math.max(2.35, cfg.radius / 2.9);
+    rig.group.position.set(bx, 0, bz);
+    rig.group.scale.setScalar(bossScale);
+
+    const auraColor = cfg.phaseAccentHex ?? cfg.colorHex;
+    const auraRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.65, 2.25, 36),
+      new THREE.MeshBasicMaterial({
+        color: auraColor,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.58,
+        depthWrite: false,
+      }),
+    );
+    auraRing.rotation.x = -Math.PI / 2;
+    auraRing.position.y = 0.06;
+    rig.group.add(auraRing);
+    this.actorsGroup.add(rig.group);
+
+    this.boss = {
+      x: bx,
+      z: bz,
+      vx: 0,
+      vz: 0,
+      tier: cfg.tier,
+      bossKind: kind,
+      isExuBolinha: kind === 'exu_bolinha',
+      isLakersCrow: kind === 'lakers_crow',
+      name: cfg.name,
+      radius: cfg.radius,
+      hp: cfg.hp,
+      maxHp: cfg.hp,
+      speed: cfg.speed,
+      rewardMeters: cfg.rewardMeters ?? 0,
+      attackTimer:
+        kind === 'cosmic_emperor'
+          ? 1.25
+          : kind === 'zeus'
+            ? 1.05
+            : kind === 'lakers_crow'
+              ? 1.9
+              : 1.5,
+      chargeTimer: 0,
+      animPhase: 0,
+      hitFlash: 0,
+      mesh: rig.group,
+      rig,
+      auraRing,
+      haloGroup: rig.stormHaloGroup,
+      flashMat: rig.skinControls.skinMat,
+      baseColorHex: rig.skinControls.baseSkinHex,
+    };
 
     const activeKey = this.getActiveEnemyVisualKey();
     if (activeKey && this.boss) {
@@ -6231,18 +6002,7 @@ export class PapaPau3DEngine {
   }
 
   private applyEventVisualToBoss(b: BossEntity, eventKey: string | null, style: EnemyEventStyle | null): void {
-    const anchor =
-      b.bossKind === 'exu_bolinha'
-        ? { y: 7.75, z: 0, scale: 1.9 }
-        : b.bossKind === 'general'
-          ? { y: 7.45, z: 0, scale: 1.85 }
-          : b.bossKind === 'el_rubio'
-            ? { y: 7.0, z: 0, scale: 1.85 }
-            : b.bossKind === 'zeus' || b.bossKind === 'cosmic_emperor'
-              ? { y: 7.15, z: 0, scale: 1.9 }
-              : b.bossKind === 'lakers_crow'
-                ? { y: 6.25, z: 0.15, scale: 1.85 }
-                : { y: 6.45, z: 0, scale: 1.85 };
+    const anchor = { y: 3.65, z: 0, scale: 1.45 };
     this.applyEventStyleToGroup(
       b.mesh,
       eventKey,
@@ -10539,9 +10299,35 @@ export class PapaPau3DEngine {
       const b = this.boss;
       if (b.hitFlash > 0) {
         b.hitFlash -= enemyDt;
-        b.flashMat.color.setHex(b.hitFlash > 0 ? 0xffffff : b.baseColorHex);
+        const flashing = b.hitFlash > 0;
+        if (b.rig) {
+          const c = b.rig.skinControls;
+          const flashHex = flashing ? 0xef4444 : 0x000000;
+          const flashInt = flashing ? 0.55 : 0;
+          for (const mat of [c.skinMat, c.suitMat, c.armorMat, c.hatMat]) {
+            mat.emissive.setHex(flashHex);
+            mat.emissiveIntensity = flashInt;
+          }
+        } else {
+          b.flashMat.color.setHex(flashing ? 0xffffff : b.baseColorHex);
+        }
       }
       b.animPhase += enemyDt * 5;
+      if (b.rig) {
+        b.rig.leftLeg.rotation.x = Math.sin(b.animPhase) * 0.55;
+        b.rig.rightLeg.rotation.x = -Math.sin(b.animPhase) * 0.55;
+        b.rig.leftArm.rotation.x = -Math.sin(b.animPhase) * 0.4;
+        b.rig.rightArm.rotation.x = Math.sin(b.animPhase) * 0.4;
+        b.rig.jaw.rotation.x = b.rig.skinControls.monsterMawGroup.visible
+          ? 0.14 + Math.sin(b.animPhase * 1.4) * 0.14
+          : 0;
+        if (b.rig.skinControls.propSeraphRingsGroup.visible) {
+          b.rig.skinControls.propSeraphRingsGroup.rotation.y += enemyDt * 1.1;
+        }
+        if (b.rig.skinControls.wingsGroup.visible) {
+          b.rig.skinControls.wingsGroup.rotation.x = Math.sin(b.animPhase * 1.5) * 0.12;
+        }
+      }
       if (b.wingLeft && b.wingRight) {
         const flap = Math.sin(b.animPhase * 1.6) * 0.45;
         b.wingLeft.rotation.z = flap;
@@ -10559,7 +10345,7 @@ export class PapaPau3DEngine {
       if (b.coreMesh) {
         b.coreMesh.rotation.y = this.elapsed * 3.2;
       }
-      if (b.haloGroup) {
+      if (b.haloGroup && b.haloGroup.visible) {
         b.haloGroup.rotation.z = -this.elapsed * 1.9;
       }
 
@@ -10748,7 +10534,7 @@ export class PapaPau3DEngine {
         if (dist > 0.1) h.mesh.rotation.y = Math.atan2(dx, dz);
 
         const maxShotRange = h.type === 'sniper' ? 72 : 52;
-        if (!playerInvisible && !canBeEaten && h.type !== 'ranger_dog' && h.type !== 'lumberjack' && h.stunTimer <= 0 && dist < maxShotRange && dist > 0.1) {
+        if (!playerInvisible && h.type !== 'ranger_dog' && h.type !== 'lumberjack' && h.stunTimer <= 0 && dist < maxShotRange && dist > 0.1) {
           h.shootTimer -= enemyDt;
           if (h.shootTimer <= 0) {
             const baseAng = Math.atan2(dx, dz);
@@ -11468,6 +11254,7 @@ export class PapaPau3DEngine {
           furyActive: furyOn,
           shieldActive: sk.energyShield.active > 0,
           skinId: this.currentSkinId,
+          ...(this.currentSkinId === CUSTOM_SKIN_ID ? { customSkin: this.customSkinConfig } : {}),
         });
       }
     }

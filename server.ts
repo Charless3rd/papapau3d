@@ -19,6 +19,11 @@ import {
   type AnnouncementAudience,
   type RoomTier,
 } from './src/game/panelActions.ts';
+import {
+  CUSTOM_SKIN_ID,
+  sanitizeCustomSkinConfig,
+  type CustomSkinConfig,
+} from './src/game/customSkin.ts';
 import { SKIN_CATALOG } from './src/game/skins.ts';
 import type { BossVisualKind, NetBossState } from './src/game/types.ts';
 import { ADMIN_WEAPON_INDEX, REGULAR_WEAPON_MAX_INDEX, WEAPONS } from './src/game/weapons.ts';
@@ -128,6 +133,7 @@ interface ServerPlayer {
   id: string;
   name: string;
   skinId: string;
+  customSkin?: CustomSkinConfig;
   isAdmin: boolean;
   isOwner: boolean;
   colorHex: number;
@@ -847,7 +853,7 @@ function getOrCreateRoom(
 const VALID_SKIN_IDS = new Set(SKIN_CATALOG.map((skin) => skin.id));
 
 function sanitizeSkinId(raw: unknown): string {
-  if (typeof raw === 'string' && VALID_SKIN_IDS.has(raw)) return raw;
+  if (typeof raw === 'string' && (raw === CUSTOM_SKIN_ID || VALID_SKIN_IDS.has(raw))) return raw;
   return 'papa_pau';
 }
 
@@ -857,6 +863,7 @@ function serializePlayer(p: ServerPlayer, room?: RoomState) {
     id: p.id,
     name: p.name,
     skinId: p.skinId,
+    ...(p.customSkin ? { customSkin: p.customSkin } : {}),
     isAdmin: p.isAdmin || p.isOwner || freeAdminActive,
     isOwner: p.isOwner,
     colorHex: p.colorHex,
@@ -1872,10 +1879,15 @@ async function startServer(): Promise<void> {
         const angle = Math.random() * Math.PI * 2;
         const spawnDist = 14 + Math.random() * 24;
 
+        const joinSkinId = sanitizeSkinId(msg.skinId);
         const player: ServerPlayer = {
           id: playerId,
           name: displayName,
-          skinId: sanitizeSkinId(msg.skinId),
+          skinId: joinSkinId,
+          customSkin:
+            joinSkinId === CUSTOM_SKIN_ID && msg.customSkin
+              ? sanitizeCustomSkinConfig(msg.customSkin)
+              : undefined,
           isAdmin: adminFlag,
           isOwner: ownerFlag,
           colorHex: palette.hex,
@@ -2000,6 +2012,13 @@ async function startServer(): Promise<void> {
         actor.shieldActive = Boolean(msg.shieldActive);
         if (typeof msg.skinId === 'string') {
           actor.skinId = sanitizeSkinId(msg.skinId);
+        }
+        if (actor.skinId === CUSTOM_SKIN_ID) {
+          if (msg.customSkin && typeof msg.customSkin === 'object') {
+            actor.customSkin = sanitizeCustomSkinConfig(msg.customSkin);
+          }
+        } else {
+          actor.customSkin = undefined;
         }
 
         const nextMeters = clamp(Number(msg.meters), 1.0, 500000.0);

@@ -79,9 +79,13 @@ import {
   AbuseEventCategory,
   ADMIN_ABUSE_CATEGORIES,
   ADMIN_ABUSE_EVENTS,
+  buildCustomSkinDef,
   CAMERA_MODE_META,
   CAMERA_MODE_ORDER,
   CameraMode,
+  CUSTOM_SKIN_ID,
+  type CustomSkinConfig,
+  DEFAULT_CUSTOM_SKIN_CONFIG,
   GamePhase,
   GLOBAL_THEME_EVENTS,
   GlobalThemeId,
@@ -91,9 +95,21 @@ import {
   PublicRoomInfo,
   RankEntry,
   SKIN_CATALOG,
+  SkinBackAccessory,
+  SkinBodyVariant,
   SkinCategory,
   SkinDef,
+  SkinEyewear,
+  SkinFacialHair,
+  SkinHairStyle,
+  SkinHatStyle,
+  SkinHeadgearExtra,
   SkinId,
+  SkinMaterialFinish,
+  SkinPattern,
+  SkinSurfaceStyle,
+  SkinUniqueProp,
+  SkinWingStyle,
 } from '../game/types';
 
 interface InventoryModalProps {
@@ -1617,19 +1633,24 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
-const Skin3DPreviewCanvas: React.FC<{ skinId: SkinId }> = ({ skinId }) => {
+const Skin3DPreviewCanvas: React.FC<{
+  skinId: SkinId;
+  customSkinConfig?: CustomSkinConfig;
+}> = ({ skinId, customSkinConfig }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rigRef = useRef<PapaPauRig | null>(null);
   const skinIdRef = useRef<SkinId>(skinId);
+  const customSkinRef = useRef<CustomSkinConfig | undefined>(customSkinConfig);
   const yawRef = useRef<number>(0.35);
   const dragRef = useRef<{ active: boolean; lastX: number }>({ active: false, lastX: 0 });
 
   useEffect(() => {
     skinIdRef.current = skinId;
+    customSkinRef.current = customSkinConfig;
     if (rigRef.current) {
-      applySkinToPapaPauRig(rigRef.current, skinId);
+      applySkinToPapaPauRig(rigRef.current, skinId, customSkinConfig);
     }
-  }, [skinId]);
+  }, [skinId, customSkinConfig]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -1691,7 +1712,7 @@ const Skin3DPreviewCanvas: React.FC<{ skinId: SkinId }> = ({ skinId }) => {
     const rig = createPapaPauRig(shadowTex, { skinBump, fabricBump, metalBump, jerseyTex });
     rig.weaponMount.visible = false;
     rig.group.position.set(0, 0, 0);
-    applySkinToPapaPauRig(rig, skinIdRef.current);
+    applySkinToPapaPauRig(rig, skinIdRef.current, customSkinRef.current);
     scene.add(rig.group);
     rigRef.current = rig;
 
@@ -1813,7 +1834,9 @@ const Skin3DPreviewCanvas: React.FC<{ skinId: SkinId }> = ({ skinId }) => {
 
 interface SkinsModalProps {
   currentSkinId: SkinId;
+  customSkinConfig: CustomSkinConfig;
   onSelectSkin: (skinId: SkinId) => void;
+  onChangeCustomSkin: (next: CustomSkinConfig) => void;
   onClose: () => void;
 }
 
@@ -2590,12 +2613,139 @@ const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
 
 const SKINS_PER_PAGE = 24;
 
+const CUSTOM_BODY_VARIANTS: Array<{ id: SkinBodyVariant; label: string }> = [
+  { id: 'clean', label: 'Branca / Sem Roupa' },
+  { id: 'papa', label: 'Papa-Pau Clássico' },
+  { id: 'suit', label: 'Terno Social' },
+  { id: 'tuxedo_open', label: 'Smoking & Corrente' },
+  { id: 'general_pods', label: 'Farda General' },
+  { id: 'olympian_robe', label: 'Manto Olímpico' },
+  { id: 'astral_robe', label: 'Manto Astral' },
+  { id: 'royal_armor', label: 'Armadura Real' },
+  { id: 'cyber_armor', label: 'Armadura Cyber' },
+  { id: 'demon_armor', label: 'Armadura Demoníaca' },
+  { id: 'titan_core', label: 'Núcleo Titã' },
+  { id: 'cosmic_emperor', label: 'Imperador Cósmico' },
+  { id: 'beast_alpha', label: 'Fera Alfa' },
+  { id: 'kaiju', label: 'Kaiju Blindado' },
+  { id: 'crow_lakers', label: 'Regata #67' },
+];
+
+const CUSTOM_HAIR_STYLES: Array<{ id: SkinHairStyle; label: string }> = [
+  { id: 'none', label: 'Sem Cabelo' },
+  { id: 'swept', label: 'Penteado' },
+  { id: 'spiky', label: 'Espetado' },
+  { id: 'long_back', label: 'Longo Atrás' },
+  { id: 'afro', label: 'Black Power' },
+  { id: 'mohawk', label: 'Moicano' },
+];
+
+const CUSTOM_FACIAL_HAIRS: Array<{ id: SkinFacialHair; label: string }> = [
+  { id: 'none', label: 'Sem Barba' },
+  { id: 'mustache', label: 'Bigode' },
+  { id: 'goatee', label: 'Cavanhaque' },
+  { id: 'full_beard', label: 'Barba Cheia' },
+];
+
+const CUSTOM_HAT_STYLES: Array<{ id: SkinHatStyle; label: string }> = [
+  { id: 'none', label: 'Sem Chapéu' },
+  { id: 'fedora', label: 'Fedora' },
+  { id: 'panama', label: 'Chapéu Panamá' },
+  { id: 'top_hat', label: 'Cartola' },
+  { id: 'straw_hat', label: 'Chapéu de Palha' },
+  { id: 'cowboy_hat', label: 'Cowboy' },
+  { id: 'cap', label: 'Boné' },
+  { id: 'military_cap', label: 'Quepe Militar' },
+  { id: 'beret', label: 'Boina' },
+  { id: 'wizard_hat', label: 'Chapéu Mago' },
+  { id: 'pirate_tricorn', label: 'Tricórnio Pirata' },
+  { id: 'viking_helm', label: 'Elmo Viking' },
+  { id: 'samurai_helm', label: 'Elmo Samurai' },
+  { id: 'helmet_tactical', label: 'Capacete Tático' },
+  { id: 'ushanka', label: 'Ushanka' },
+  { id: 'turban', label: 'Turbante' },
+  { id: 'jester_cap', label: 'Chapéu Bobo' },
+];
+
+const CUSTOM_EYEWEAR: Array<{ id: SkinEyewear; label: string }> = [
+  { id: 'none', label: 'Nenhum' },
+  { id: 'shades', label: 'Óculos Escuros' },
+  { id: 'gold_shades', label: 'Óculos Dourado' },
+  { id: 'neon_visor', label: 'Visor Neon' },
+  { id: 'monocle', label: 'Monóculo' },
+];
+
+const CUSTOM_BACK_ACCESSORIES: Array<{ id: SkinBackAccessory; label: string }> = [
+  { id: 'none', label: 'Nenhum' },
+  { id: 'cape', label: 'Capa' },
+  { id: 'wings', label: 'Asas' },
+  { id: 'jetpack', label: 'Jetpack' },
+  { id: 'scarf', label: 'Cachecol' },
+  { id: 'spikes_back', label: 'Espinhos' },
+];
+
+const CUSTOM_WING_STYLES: Array<{ id: SkinWingStyle; label: string }> = [
+  { id: 'feathered', label: 'Penas' },
+  { id: 'bat', label: 'Morcego' },
+  { id: 'mecha', label: 'Mecha' },
+  { id: 'seraph', label: 'Serafim' },
+];
+
+const CUSTOM_HEADGEAR_EXTRAS: Array<{ id: SkinHeadgearExtra; label: string }> = [
+  { id: 'none', label: 'Nenhum' },
+  { id: 'crown', label: 'Coroa' },
+  { id: 'horns', label: 'Chifres' },
+  { id: 'laurel', label: 'Louros' },
+  { id: 'antenna', label: 'Antena' },
+];
+
+const CUSTOM_PATTERNS: Array<{ id: SkinPattern; label: string }> = [
+  { id: 'solid', label: 'Sólido' },
+  { id: 'striped', label: 'Listras' },
+  { id: 'neon_trim', label: 'Neon Trim' },
+  { id: 'camo', label: 'Camuflado' },
+];
+
+const CUSTOM_SKIN_TONE_SWATCHES = [
+  '#f8fafc',
+  '#f5d0b5',
+  '#e0ac84',
+  '#b6784e',
+  '#6b422a',
+  '#3f2618',
+  '#8e9093',
+  '#18181b',
+  '#22c55e',
+  '#38bdf8',
+  '#ef4444',
+  '#a855f7',
+];
+
+const CUSTOM_OUTFIT_SWATCHES = [
+  '#f8fafc',
+  '#0c0c0e',
+  '#1e293b',
+  '#7f1d1d',
+  '#b91c1c',
+  '#14532d',
+  '#1e3a8a',
+  '#581c87',
+  '#ca8a04',
+  '#facc15',
+  '#22d3ee',
+  '#f97316',
+];
+
 export const SkinsModal: React.FC<SkinsModalProps> = ({
   currentSkinId,
+  customSkinConfig,
   onSelectSkin,
+  onChangeCustomSkin,
   onClose,
 }) => {
-  const [filter, setFilter] = useState<'all' | SkinCategory>('all');
+  const [filter, setFilter] = useState<'all' | 'custom' | SkinCategory>(() =>
+    currentSkinId === CUSTOM_SKIN_ID ? 'custom' : 'all',
+  );
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const gridScrollRef = useRef<HTMLDivElement | null>(null);
@@ -2617,7 +2767,7 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
   const query = search.trim().toLowerCase();
   const items = useMemo(() => {
     return SKIN_CATALOG.filter((s) => {
-      if (filter !== 'all' && s.category !== filter) return false;
+      if (filter !== 'all' && filter !== 'custom' && s.category !== filter) return false;
       if (!query) return true;
       return s.name.toLowerCase().includes(query) || s.desc.toLowerCase().includes(query);
     });
@@ -2634,7 +2784,7 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
     if (gridScrollRef.current) {
       gridScrollRef.current.scrollTop = 0;
     }
-  }, [safePage]);
+  }, [safePage, filter]);
 
   const pageItems = useMemo(() => {
     const start = (safePage - 1) * SKINS_PER_PAGE;
@@ -2642,6 +2792,10 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
   }, [items, safePage]);
 
   const jumpToEquipped = () => {
+    if (currentSkinId === CUSTOM_SKIN_ID) {
+      setFilter('custom');
+      return;
+    }
     setFilter('all');
     setSearch('');
     const idx = SKIN_CATALOG.findIndex((s) => s.id === currentSkinId);
@@ -2652,18 +2806,31 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
     }
   };
 
-  const equippedSkin = useMemo(
-    () => SKIN_CATALOG.find((s) => s.id === currentSkinId) ?? SKIN_CATALOG[0],
-    [currentSkinId],
-  );
+  const equippedSkin = useMemo(() => {
+    if (currentSkinId === CUSTOM_SKIN_ID) {
+      return buildCustomSkinDef(customSkinConfig);
+    }
+    return SKIN_CATALOG.find((s) => s.id === currentSkinId) ?? SKIN_CATALOG[0];
+  }, [currentSkinId, customSkinConfig]);
 
-  const tabs: Array<{ id: 'all' | SkinCategory; label: string }> = [
+  const updateCustom = <K extends keyof CustomSkinConfig>(
+    key: K,
+    value: CustomSkinConfig[K],
+  ) => {
+    onChangeCustomSkin({
+      ...customSkinConfig,
+      [key]: value,
+    });
+  };
+
+  const tabs: Array<{ id: 'all' | 'custom' | SkinCategory; label: string }> = [
     { id: 'all', label: `Todas (${SKIN_CATALOG.length})` },
     { id: 'papa', label: `Papa-Pau (${categoryCounts.papa})` },
     { id: 'terno', label: `Terno & Exus (${categoryCounts.terno})` },
     { id: 'chefes', label: `Chefes & Deuses (${categoryCounts.chefes})` },
     { id: 'militar', label: `Militar & Cyber (${categoryCounts.militar})` },
     { id: 'cosmico', label: `Cósmico (${categoryCounts.cosmico})` },
+    { id: 'custom', label: 'Customizar' },
   ];
 
   const propLabel =
@@ -2707,25 +2874,34 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
           </div>
         </div>
 
-        <div className="relative mb-2 shrink-0">
-          <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={`Buscar entre as ${SKIN_CATALOG.length} skins (ex: Zé Pilintra, Tigre, Poseidon, Anúbis, Samurai...)`}
-            className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl pl-9 pr-3 py-2 text-xs sm:text-sm text-white outline-none"
-          />
-        </div>
+        {filter !== 'custom' && (
+          <div className="relative mb-2 shrink-0">
+            <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={`Buscar entre as ${SKIN_CATALOG.length} skins (ex: Zé Pilintra, Tigre, Poseidon, Anúbis, Samurai...)`}
+              className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl pl-9 pr-3 py-2 text-xs sm:text-sm text-white outline-none"
+            />
+          </div>
+        )}
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 mb-2.5 shrink-0">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 mb-2.5 shrink-0">
           {tabs.map((tabItem) => (
             <button
               key={tabItem.id}
-              onClick={() => setFilter(tabItem.id)}
+              onClick={() => {
+                setFilter(tabItem.id);
+                if (tabItem.id === 'custom' && currentSkinId !== CUSTOM_SKIN_ID) {
+                  onSelectSkin(CUSTOM_SKIN_ID);
+                }
+              }}
               className={`py-1.5 px-2 rounded-xl font-game text-xs transition cursor-pointer ${
                 filter === tabItem.id
-                  ? 'bg-amber-400 text-zinc-950 font-bold'
+                  ? tabItem.id === 'custom'
+                    ? 'bg-emerald-400 text-zinc-950 font-bold'
+                    : 'bg-amber-400 text-zinc-950 font-bold'
                   : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
               }`}
             >
@@ -2737,7 +2913,7 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[270px_1fr] gap-3">
           {/* Live Interactive 3D Studio Preview */}
           <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 flex flex-col gap-2 shrink-0">
-            <Skin3DPreviewCanvas skinId={equippedSkin.id} />
+            <Skin3DPreviewCanvas skinId={equippedSkin.id} customSkinConfig={customSkinConfig} />
             <div className="min-w-0">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="font-game text-sm sm:text-base text-amber-300 truncate">{equippedSkin.name}</h3>
@@ -2760,97 +2936,565 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
             </div>
           </div>
 
-          {/* Skin Selection Cards Grid */}
-          <div
-            ref={gridScrollRef}
-            className="min-h-0 overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 gap-2.5 content-start"
-          >
-            {pageItems.length === 0 ? (
-              <div className="col-span-full text-center text-zinc-500 text-sm py-10">
-                Nenhuma skin encontrada para &ldquo;{search}&rdquo;.
+          {filter === 'custom' ? (
+            <div ref={gridScrollRef} className="min-h-0 overflow-y-auto pr-1 space-y-3">
+              <div className="bg-zinc-950 border border-emerald-500/40 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-game text-sm text-emerald-300">
+                    Editor de Personagem 3D (Equipada Automaticamente)
+                  </div>
+                  <div className="text-[11px] text-zinc-400">
+                    Comece da base branca sem nada e monte sua skin exclusiva.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onChangeCustomSkin({ ...DEFAULT_CUSTOM_SKIN_CONFIG })}
+                  className="bg-zinc-900 hover:bg-zinc-800 border border-zinc-600 rounded-xl px-3 py-1.5 text-xs font-game text-zinc-100 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 text-amber-300" />
+                  <span>Resetar Branca (Sem Nada)</span>
+                </button>
               </div>
-            ) : (
-              pageItems.map((skin) => {
-                const equipped = skin.id === currentSkinId;
-                return (
+
+              {/* Pele & Rosto */}
+              <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 space-y-2.5">
+                <div className="font-game text-xs text-amber-300">Pele, Rosto & Olhos</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <div className="text-[11px] text-zinc-400 mb-1 flex items-center justify-between">
+                      <span>Cor da Pele</span>
+                      <input
+                        type="color"
+                        value={customSkinConfig.primaryCss}
+                        onChange={(e) => updateCustom('primaryCss', e.target.value)}
+                        aria-label="Cor da Pele"
+                        className="w-7 h-5 bg-transparent border-0 cursor-pointer"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {CUSTOM_SKIN_TONE_SWATCHES.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => updateCustom('primaryCss', hex)}
+                          className={`w-6 h-6 rounded-lg border-2 cursor-pointer ${
+                            customSkinConfig.primaryCss.toLowerCase() === hex
+                              ? 'border-amber-400 scale-110'
+                              : 'border-zinc-700'
+                          }`}
+                          style={{ backgroundColor: hex }}
+                          aria-label={`Cor de pele ${hex}`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <div className="text-[11px] text-zinc-400">Tipo de Rosto</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => updateCustom('humanFace', true)}
+                        className={`py-1.5 rounded-xl border text-xs font-game cursor-pointer ${
+                          customSkinConfig.humanFace
+                            ? 'bg-emerald-500 text-zinc-950 font-bold border-emerald-400'
+                            : 'bg-zinc-900 border-zinc-700 text-zinc-300'
+                        }`}
+                      >
+                        Humano
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateCustom('humanFace', false)}
+                        className={`py-1.5 rounded-xl border text-xs font-game cursor-pointer ${
+                          !customSkinConfig.humanFace
+                            ? 'bg-rose-500 text-white font-bold border-rose-400'
+                            : 'bg-zinc-900 border-zinc-700 text-zinc-300'
+                        }`}
+                      >
+                        Monstro
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <span className="text-[11px] text-zinc-400">Cor dos Olhos</span>
+                      <input
+                        type="color"
+                        value={customSkinConfig.eyeCss}
+                        onChange={(e) => updateCustom('eyeCss', e.target.value)}
+                        aria-label="Cor dos Olhos"
+                        className="w-10 h-6 bg-transparent border-0 cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Corpo, Roupas & Armaduras */}
+              <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 space-y-2.5">
+                <div className="font-game text-xs text-amber-300">Roupas, Corpo & Armaduras</div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                  {CUSTOM_BODY_VARIANTS.map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => updateCustom('bodyVariant', v.id)}
+                      className={`px-2 py-1.5 rounded-xl border text-[11px] font-game text-left truncate cursor-pointer ${
+                        customSkinConfig.bodyVariant === v.id
+                          ? 'bg-amber-400 text-zinc-950 font-bold border-amber-300'
+                          : 'bg-zinc-900 border-zinc-800 text-zinc-200 hover:border-zinc-600'
+                      }`}
+                    >
+                      {v.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                  <div>
+                    <div className="text-[11px] text-zinc-400 mb-1 flex items-center justify-between">
+                      <span>Cor Roupa / Armadura</span>
+                      <input
+                        type="color"
+                        value={customSkinConfig.secondaryCss}
+                        onChange={(e) => updateCustom('secondaryCss', e.target.value)}
+                        aria-label="Cor da Roupa ou Armadura"
+                        className="w-7 h-5 bg-transparent border-0 cursor-pointer"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {CUSTOM_OUTFIT_SWATCHES.slice(0, 6).map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => updateCustom('secondaryCss', hex)}
+                          className={`w-5 h-5 rounded-md border cursor-pointer ${
+                            customSkinConfig.secondaryCss.toLowerCase() === hex
+                              ? 'border-amber-400 scale-110'
+                              : 'border-zinc-700'
+                          }`}
+                          style={{ backgroundColor: hex }}
+                          aria-label={`Cor secundária ${hex}`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-zinc-400 mb-1 flex items-center justify-between">
+                      <span>Cor da Camisa</span>
+                      <input
+                        type="color"
+                        value={customSkinConfig.shirtCss}
+                        onChange={(e) => updateCustom('shirtCss', e.target.value)}
+                        aria-label="Cor da Camisa"
+                        className="w-7 h-5 bg-transparent border-0 cursor-pointer"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {['#f8fafc', '#18181b', '#ef4444', '#38bdf8', '#facc15', '#a855f7'].map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => updateCustom('shirtCss', hex)}
+                          className={`w-5 h-5 rounded-md border cursor-pointer ${
+                            customSkinConfig.shirtCss.toLowerCase() === hex
+                              ? 'border-amber-400 scale-110'
+                              : 'border-zinc-700'
+                          }`}
+                          style={{ backgroundColor: hex }}
+                          aria-label={`Cor da camisa ${hex}`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-zinc-400 mb-1 flex items-center justify-between">
+                      <span>Cor de Destaque</span>
+                      <input
+                        type="color"
+                        value={customSkinConfig.accentCss}
+                        onChange={(e) => updateCustom('accentCss', e.target.value)}
+                        aria-label="Cor de Destaque"
+                        className="w-7 h-5 bg-transparent border-0 cursor-pointer"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {CUSTOM_OUTFIT_SWATCHES.slice(6).map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => updateCustom('accentCss', hex)}
+                          className={`w-5 h-5 rounded-md border cursor-pointer ${
+                            customSkinConfig.accentCss.toLowerCase() === hex
+                              ? 'border-amber-400 scale-110'
+                              : 'border-zinc-700'
+                          }`}
+                          style={{ backgroundColor: hex }}
+                          aria-label={`Cor de destaque ${hex}`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Cabelo & Barba */}
+              <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-game text-xs text-amber-300">Cabelo & Barba</span>
+                  <label className="flex items-center gap-1.5 text-[11px] text-zinc-300">
+                    <span>Cor do Cabelo/Barba</span>
+                    <input
+                      type="color"
+                      value={customSkinConfig.hairCss}
+                      onChange={(e) => updateCustom('hairCss', e.target.value)}
+                      className="w-7 h-5 bg-transparent border-0 cursor-pointer"
+                    />
+                  </label>
+                </div>
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                  {CUSTOM_HAIR_STYLES.map((h) => (
+                    <button
+                      key={h.id}
+                      type="button"
+                      onClick={() => updateCustom('hairStyle', h.id)}
+                      className={`px-2 py-1.5 rounded-xl border text-[11px] font-game truncate cursor-pointer ${
+                        customSkinConfig.hairStyle === h.id
+                          ? 'bg-emerald-500 text-zinc-950 font-bold border-emerald-400'
+                          : 'bg-zinc-900 border-zinc-800 text-zinc-200 hover:border-zinc-600'
+                      }`}
+                    >
+                      {h.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {CUSTOM_FACIAL_HAIRS.map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => updateCustom('facialHair', f.id)}
+                      className={`px-2 py-1.5 rounded-xl border text-[11px] font-game truncate cursor-pointer ${
+                        customSkinConfig.facialHair === f.id
+                          ? 'bg-emerald-500 text-zinc-950 font-bold border-emerald-400'
+                          : 'bg-zinc-900 border-zinc-800 text-zinc-200 hover:border-zinc-600'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Auréola, Chapéus & Cabeça */}
+              <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-game text-xs text-amber-300">Auréola, Chapéus & Cabeça</span>
                   <button
-                    key={skin.id}
-                    onClick={() => onSelectSkin(skin.id)}
-                    className={`text-left rounded-2xl border-2 p-2.5 flex items-center gap-2.5 transition cursor-pointer ${
-                      equipped
-                        ? 'bg-amber-950/50 border-amber-400 shadow-lg'
-                        : 'bg-zinc-950 border-zinc-800 hover:border-zinc-500'
+                    type="button"
+                    onClick={() => updateCustom('hasHalo', !customSkinConfig.hasHalo)}
+                    className={`px-3 py-1 rounded-xl border text-xs font-game cursor-pointer ${
+                      customSkinConfig.hasHalo
+                        ? 'bg-amber-400 text-zinc-950 font-bold border-amber-300'
+                        : 'bg-zinc-900 border-zinc-700 text-zinc-200 hover:border-zinc-500'
                     }`}
                   >
-                    <SkinAvatarPreview skin={skin} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="font-game text-xs sm:text-sm text-white truncate">
-                          {skin.name}
-                        </span>
-                        {equipped && (
-                          <span className="bg-emerald-500 text-zinc-950 text-[9px] font-bold px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0">
-                            <Check className="w-2.5 h-2.5" />
-                            <span>USO</span>
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-zinc-400 mt-0.5 line-clamp-2">{skin.desc}</p>
-                    </div>
+                    {customSkinConfig.hasHalo ? 'Auréola: ATIVADA' : 'Auréola: Desativada'}
                   </button>
-                );
-              })
-            )}
-          </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {CUSTOM_HAT_STYLES.map((hat) => (
+                    <button
+                      key={hat.id}
+                      type="button"
+                      onClick={() => updateCustom('hatStyle', hat.id)}
+                      className={`px-2 py-1.5 rounded-xl border text-[11px] font-game text-left truncate cursor-pointer ${
+                        customSkinConfig.hatStyle === hat.id
+                          ? 'bg-amber-400 text-zinc-950 font-bold border-amber-300'
+                          : 'bg-zinc-900 border-zinc-800 text-zinc-200 hover:border-zinc-600'
+                      }`}
+                    >
+                      {hat.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+                  {CUSTOM_HEADGEAR_EXTRAS.map((hg) => (
+                    <button
+                      key={hg.id}
+                      type="button"
+                      onClick={() => updateCustom('headgearExtra', hg.id)}
+                      className={`px-2 py-1.5 rounded-xl border text-[11px] font-game truncate cursor-pointer ${
+                        customSkinConfig.headgearExtra === hg.id
+                          ? 'bg-emerald-500 text-zinc-950 font-bold border-emerald-400'
+                          : 'bg-zinc-900 border-zinc-800 text-zinc-200 hover:border-zinc-600'
+                      }`}
+                    >
+                      {hg.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Óculos, Costas & Asas */}
+              <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 space-y-2.5">
+                <div className="font-game text-xs text-amber-300">Óculos, Costas & Asas</div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                  {CUSTOM_EYEWEAR.map((ew) => (
+                    <button
+                      key={ew.id}
+                      type="button"
+                      onClick={() => updateCustom('eyewear', ew.id)}
+                      className={`px-2 py-1.5 rounded-xl border text-[11px] font-game truncate cursor-pointer ${
+                        customSkinConfig.eyewear === ew.id
+                          ? 'bg-amber-400 text-zinc-950 font-bold border-amber-300'
+                          : 'bg-zinc-900 border-zinc-800 text-zinc-200 hover:border-zinc-600'
+                      }`}
+                    >
+                      {ew.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                  {CUSTOM_BACK_ACCESSORIES.map((bk) => (
+                    <button
+                      key={bk.id}
+                      type="button"
+                      onClick={() => updateCustom('backAccessory', bk.id)}
+                      className={`px-2 py-1.5 rounded-xl border text-[11px] font-game truncate cursor-pointer ${
+                        customSkinConfig.backAccessory === bk.id
+                          ? 'bg-emerald-500 text-zinc-950 font-bold border-emerald-400'
+                          : 'bg-zinc-900 border-zinc-800 text-zinc-200 hover:border-zinc-600'
+                      }`}
+                    >
+                      {bk.label}
+                    </button>
+                  ))}
+                </div>
+                {customSkinConfig.backAccessory === 'wings' && (
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {CUSTOM_WING_STYLES.map((ws) => (
+                      <button
+                        key={ws.id}
+                        type="button"
+                        onClick={() => updateCustom('wingStyle', ws.id)}
+                        className={`px-2 py-1.5 rounded-xl border text-[11px] font-game truncate cursor-pointer ${
+                          customSkinConfig.wingStyle === ws.id
+                            ? 'bg-amber-400 text-zinc-950 font-bold border-amber-300'
+                            : 'bg-zinc-900 border-zinc-800 text-zinc-200 hover:border-zinc-600'
+                        }`}
+                      >
+                        Asa: {ws.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Acessórios Especiais, Textura & Acabamento */}
+              <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-game text-xs text-amber-300">
+                    Acessórios Especiais, Textura & Material
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => updateCustom('hasCane', !customSkinConfig.hasCane)}
+                    className={`px-3 py-1 rounded-xl border text-xs font-game cursor-pointer ${
+                      customSkinConfig.hasCane
+                        ? 'bg-amber-400 text-zinc-950 font-bold border-amber-300'
+                        : 'bg-zinc-900 border-zinc-700 text-zinc-200 hover:border-zinc-500'
+                    }`}
+                  >
+                    {customSkinConfig.hasCane ? 'Bengala Dourada: SIM' : 'Bengala Dourada: NÃO'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <label className="text-[11px] text-zinc-400 space-y-1">
+                    <span>Acessório / Prop Único</span>
+                    <select
+                      value={customSkinConfig.uniqueProp}
+                      onChange={(e) =>
+                        updateCustom('uniqueProp', e.target.value as SkinUniqueProp)
+                      }
+                      className="w-full bg-zinc-900 border border-zinc-700 rounded-xl px-2.5 py-2 text-xs text-white outline-none focus:border-amber-400"
+                    >
+                      <option value="none">Nenhum Acessório Especial</option>
+                      {(Object.keys(UNIQUE_PROP_LABELS) as Array<keyof typeof UNIQUE_PROP_LABELS>).map(
+                        (k) => (
+                          <option key={k} value={k}>
+                            {UNIQUE_PROP_LABELS[k]}
+                          </option>
+                        ),
+                      )}
+                    </select>
+                  </label>
+                  <label className="text-[11px] text-zinc-400 space-y-1">
+                    <span>Textura da Superfície</span>
+                    <select
+                      value={customSkinConfig.surfaceStyle}
+                      onChange={(e) =>
+                        updateCustom('surfaceStyle', e.target.value as SkinSurfaceStyle)
+                      }
+                      className="w-full bg-zinc-900 border border-zinc-700 rounded-xl px-2.5 py-2 text-xs text-white outline-none focus:border-amber-400"
+                    >
+                      {(Object.keys(SURFACE_STYLE_LABELS) as SkinSurfaceStyle[]).map((k) => (
+                        <option key={k} value={k}>
+                          {SURFACE_STYLE_LABELS[k]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <label className="text-[11px] text-zinc-400 space-y-1">
+                    <span>Acabamento PBR</span>
+                    <select
+                      value={customSkinConfig.materialFinish}
+                      onChange={(e) =>
+                        updateCustom('materialFinish', e.target.value as SkinMaterialFinish)
+                      }
+                      className="w-full bg-zinc-900 border border-zinc-700 rounded-xl px-2.5 py-2 text-xs text-white outline-none focus:border-amber-400"
+                    >
+                      {(Object.keys(MATERIAL_FINISH_LABELS) as SkinMaterialFinish[]).map((k) => (
+                        <option key={k} value={k}>
+                          {MATERIAL_FINISH_LABELS[k]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="space-y-1">
+                    <div className="text-[11px] text-zinc-400">Estampa Extra</div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {CUSTOM_PATTERNS.map((pat) => (
+                        <button
+                          key={pat.id}
+                          type="button"
+                          onClick={() => updateCustom('pattern', pat.id)}
+                          className={`px-1.5 py-1.5 rounded-xl border text-[11px] font-game truncate cursor-pointer ${
+                            customSkinConfig.pattern === pat.id
+                              ? 'bg-emerald-500 text-zinc-950 font-bold border-emerald-400'
+                              : 'bg-zinc-900 border-zinc-800 text-zinc-200 hover:border-zinc-600'
+                          }`}
+                        >
+                          {pat.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            /* Skin Selection Cards Grid */
+            <div
+              ref={gridScrollRef}
+              className="min-h-0 overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 gap-2.5 content-start"
+            >
+              {pageItems.length === 0 ? (
+                <div className="col-span-full text-center text-zinc-500 text-sm py-10">
+                  Nenhuma skin encontrada para &ldquo;{search}&rdquo;.
+                </div>
+              ) : (
+                pageItems.map((skin) => {
+                  const equipped = skin.id === currentSkinId;
+                  return (
+                    <button
+                      key={skin.id}
+                      onClick={() => onSelectSkin(skin.id)}
+                      className={`text-left rounded-2xl border-2 p-2.5 flex items-center gap-2.5 transition cursor-pointer ${
+                        equipped
+                          ? 'bg-amber-950/50 border-amber-400 shadow-lg'
+                          : 'bg-zinc-950 border-zinc-800 hover:border-zinc-500'
+                      }`}
+                    >
+                      <SkinAvatarPreview skin={skin} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="font-game text-xs sm:text-sm text-white truncate">
+                            {skin.name}
+                          </span>
+                          {equipped && (
+                            <span className="bg-emerald-500 text-zinc-950 text-[9px] font-bold px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0">
+                              <Check className="w-2.5 h-2.5" />
+                              <span>USO</span>
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-zinc-400 mt-0.5 line-clamp-2">{skin.desc}</p>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Pagination Footer */}
+        {/* Pagination / Footer */}
         <div className="mt-2.5 pt-2.5 border-t border-zinc-800 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
-          <span className="text-zinc-400 font-num">
-            {items.length} skin{items.length !== 1 ? 's' : ''} · Página {safePage} de {totalPages}
-          </span>
-          <div className="flex items-center gap-1.5">
-            {totalPages > 2 && (
+          {filter === 'custom' ? (
+            <>
+              <span className="text-emerald-300 font-semibold">
+                Skin Personalizada salva automaticamente no seu dispositivo e sincronizada no Multiplayer.
+              </span>
               <button
                 type="button"
-                disabled={safePage <= 1}
-                onClick={() => setPage(1)}
-                className="hidden sm:inline-flex bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 border border-zinc-700 rounded-xl px-2 py-1.5 text-zinc-300 font-num cursor-pointer disabled:cursor-default"
-                title="Primeira página"
+                onClick={onClose}
+                className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-game font-bold px-4 py-1.5 rounded-xl cursor-pointer"
               >
-                1
+                Usar Skin Personalizada
               </button>
-            )}
-            <button
-              type="button"
-              disabled={safePage <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 border border-zinc-600 rounded-xl px-2.5 py-1.5 text-zinc-200 font-game flex items-center gap-1 cursor-pointer disabled:cursor-default"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" />
-              <span>Anterior</span>
-            </button>
-            <button
-              type="button"
-              disabled={safePage >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 border border-zinc-600 rounded-xl px-2.5 py-1.5 text-zinc-200 font-game flex items-center gap-1 cursor-pointer disabled:cursor-default"
-            >
-              <span>Próxima</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-            {totalPages > 2 && (
-              <button
-                type="button"
-                disabled={safePage >= totalPages}
-                onClick={() => setPage(totalPages)}
-                className="hidden sm:inline-flex bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 border border-zinc-700 rounded-xl px-2 py-1.5 text-zinc-300 font-num cursor-pointer disabled:cursor-default"
-                title="Última página"
-              >
-                {totalPages}
-              </button>
-            )}
-          </div>
+            </>
+          ) : (
+            <>
+              <span className="text-zinc-400 font-num">
+                {items.length} skin{items.length !== 1 ? 's' : ''} · Página {safePage} de {totalPages}
+              </span>
+              <div className="flex items-center gap-1.5">
+                {totalPages > 2 && (
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setPage(1)}
+                    className="hidden sm:inline-flex bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 border border-zinc-700 rounded-xl px-2 py-1.5 text-zinc-300 font-num cursor-pointer disabled:cursor-default"
+                    title="Primeira página"
+                  >
+                    1
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 border border-zinc-600 rounded-xl px-2.5 py-1.5 text-zinc-200 font-game flex items-center gap-1 cursor-pointer disabled:cursor-default"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Anterior</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 border border-zinc-600 rounded-xl px-2.5 py-1.5 text-zinc-200 font-game flex items-center gap-1 cursor-pointer disabled:cursor-default"
+                >
+                  <span>Próxima</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+                {totalPages > 2 && (
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setPage(totalPages)}
+                    className="hidden sm:inline-flex bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 border border-zinc-700 rounded-xl px-2 py-1.5 text-zinc-300 font-num cursor-pointer disabled:cursor-default"
+                    title="Última página"
+                  >
+                    {totalPages}
+                  </button>
+                )}
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>
