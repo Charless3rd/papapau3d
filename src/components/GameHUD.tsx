@@ -98,34 +98,46 @@ function formatMeters(m: number): string {
 }
 
 function useViewportInfo() {
-  const getInfo = () => {
+  const [hadRealTouch, setHadRealTouch] = useState(false);
+
+  const getInfo = (realTouch: boolean) => {
     const w = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const h = typeof window !== 'undefined' ? window.innerHeight : 720;
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
     const isLandscape = w > h;
     const isCompact = w < 1024 || h < 580;
     const isShortLandscape = isLandscape && h < 520;
-    const hasTouch =
+    const hasTouchApi =
       typeof window !== 'undefined' &&
       ('ontouchstart' in window ||
         navigator.maxTouchPoints > 0 ||
         Boolean(window.matchMedia?.('(pointer: coarse)')?.matches) ||
-        Boolean(window.matchMedia?.('(any-pointer: coarse)')?.matches));
-    const isTouchDevice = hasTouch || w < 1024;
+        Boolean(window.matchMedia?.('(any-pointer: coarse)')?.matches) ||
+        Boolean(window.matchMedia?.('(hover: none)')?.matches) ||
+        Boolean(window.matchMedia?.('(any-hover: none)')?.matches));
+    const isTabletUA = /iPad|Android|Tablet|Silk|Kindle|PlayBook/i.test(ua);
+    const isTouchDevice = realTouch || hasTouchApi || isTabletUA || w <= 1180;
     const isTablet = isTouchDevice && w >= 768;
     return { w, h, isLandscape, isCompact, isShortLandscape, isTouchDevice, isTablet };
   };
 
-  const [vp, setVp] = useState(getInfo);
+  const [vp, setVp] = useState(() => getInfo(false));
 
   useEffect(() => {
-    const onResize = () => setVp(getInfo());
+    const onResize = () => setVp(getInfo(hadRealTouch));
+    const onFirstTouch = () => setHadRealTouch(true);
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', onResize);
+    if (!hadRealTouch) {
+      window.addEventListener('touchstart', onFirstTouch, { passive: true, once: true });
+    }
+    setVp(getInfo(hadRealTouch));
     return () => {
       window.removeEventListener('resize', onResize);
       window.removeEventListener('orientationchange', onResize);
+      window.removeEventListener('touchstart', onFirstTouch);
     };
-  }, []);
+  }, [hadRealTouch]);
 
   return vp;
 }
@@ -380,6 +392,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         ? 1.28
         : 1.0;
 
+  const showTouchControls =
+    graphicsSettings.touchControlsMode === 'always' ||
+    (graphicsSettings.touchControlsMode !== 'off' && (vp.isTouchDevice || vp.isCompact));
+
   return (
     <>
       {/* Top Perimeter Bar */}
@@ -387,10 +403,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         style={{ opacity: graphicsSettings.hudOpacity }}
         className={`fixed top-0 left-0 w-full ${
           vp.isShortLandscape ? 'p-1.5 px-2.5' : 'p-2.5 sm:p-4'
-        } flex justify-between items-start gap-2 pointer-events-none z-20`}
+        } flex justify-between items-start gap-2 pointer-events-none ${
+          cameraMenuOpen ? 'z-40' : 'z-20'
+        }`}
       >
         {/* Top-Left: Size / Kills + Room Badge + Mobile Chat Toggle */}
-        <div className="flex flex-col gap-1 min-w-0 max-w-[50vw] sm:max-w-none">
+        <div className="flex flex-col gap-1 min-w-0 max-w-[52vw] md:max-w-none shrink-0">
           <div
             className={`theme-surface backdrop-blur-md border rounded-2xl ${
               vp.isShortLandscape ? 'px-2 py-1 gap-1.5' : 'px-2.5 py-1.5 sm:px-3.5 sm:py-2 gap-2 sm:gap-3'
@@ -662,173 +680,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   )}
                   <span>Menu</span>
                 </button>
-
-                {mobileMenuOpen && (
-                  <div className="absolute right-0 top-10 w-48 theme-surface backdrop-blur-md border-2 rounded-2xl p-2 shadow-2xl z-40 flex flex-col gap-1.5">
-                    <button
-                      onClick={() => {
-                        onToggleCamera();
-                      }}
-                      className={`w-full bg-zinc-900 hover:bg-zinc-800 border rounded-xl px-2.5 py-1.5 font-game text-xs flex items-center justify-between gap-2 ${
-                        hud.cameraMode === 'first_person'
-                          ? 'border-emerald-400 text-emerald-200'
-                          : 'border-sky-400/50 text-sky-200'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2 truncate">
-                        <Camera className="w-4 h-4 shrink-0" />
-                        <span className="truncate">{camMeta.label}</span>
-                      </span>
-                      <span className="text-[9px] text-zinc-400 font-num">V</span>
-                    </button>
-                    <div className="grid grid-cols-2 gap-1 px-0.5">
-                      {CAMERA_MODE_ORDER.map((mode) => {
-                        const m = CAMERA_MODE_META[mode];
-                        const active = hud.cameraMode === mode;
-                        return (
-                          <button
-                            key={mode}
-                            type="button"
-                            onClick={() => {
-                              onSelectCameraMode(mode);
-                              setMobileMenuOpen(false);
-                            }}
-                            className={`rounded-lg px-1.5 py-1 text-[10px] font-game border transition truncate ${
-                              active
-                                ? 'bg-sky-500/25 border-sky-400 text-sky-100 font-bold'
-                                : 'bg-zinc-950 border-zinc-700/80 text-zinc-300 hover:bg-zinc-800'
-                            }`}
-                          >
-                            {m.shortLabel}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <button
-                      onClick={() => {
-                        onResetCamera();
-                        setMobileMenuOpen(false);
-                      }}
-                      className="w-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-600 rounded-xl px-2.5 py-1.5 text-zinc-200 font-game text-xs flex items-center gap-2"
-                    >
-                      <RotateCcw className="w-4 h-4 shrink-0 text-sky-300" />
-                      <span>Centralizar Câmera</span>
-                    </button>
-                    <button
-                      onClick={() => {
-                        onOpenInventory();
-                        setMobileMenuOpen(false);
-                      }}
-                      className="w-full bg-zinc-900 hover:bg-zinc-800 border border-amber-400/60 rounded-xl px-2.5 py-1.5 text-amber-200 font-game text-xs flex items-center justify-between"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Backpack className="w-4 h-4 text-amber-300" />
-                        <span>Mochila</span>
-                      </span>
-                      <span className="font-num font-bold">{totalInv}</span>
-                    </button>
-                    <button
-                      onClick={() => {
-                        onOpenSkins();
-                        setMobileMenuOpen(false);
-                      }}
-                      className="w-full bg-zinc-900 hover:bg-zinc-800 border border-emerald-400/60 rounded-xl px-2.5 py-1.5 text-emerald-200 font-game text-xs flex items-center gap-2"
-                    >
-                      <Palette className="w-4 h-4 text-emerald-300" />
-                      <span>600 Skins 3D</span>
-                    </button>
-                    <button
-                      onClick={() => {
-                        onOpenSettings();
-                        setMobileMenuOpen(false);
-                      }}
-                      className={`w-full bg-zinc-900 hover:bg-zinc-800 border rounded-xl px-2.5 py-1.5 font-game text-xs flex items-center justify-between gap-2 ${
-                        potatoMode
-                          ? 'border-emerald-400 text-emerald-200'
-                          : 'border-zinc-600 text-zinc-200'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2">
-                        <Settings className="w-4 h-4 text-emerald-300" />
-                        <span>Configurações</span>
-                      </span>
-                      {potatoMode && (
-                        <span className="bg-emerald-500 text-zinc-950 text-[9px] font-bold px-1.5 py-0.5 rounded">
-                          BATATA
-                        </span>
-                      )}
-                    </button>
-                    <button
-                      onClick={() => {
-                        onOpenAdmin();
-                        setMobileMenuOpen(false);
-                      }}
-                      className="w-full bg-zinc-900 hover:bg-zinc-800 border border-rose-400/60 rounded-xl px-2.5 py-1.5 text-rose-200 font-game text-xs flex items-center justify-between gap-2"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Crown className="w-4 h-4 text-rose-400" />
-                        <span>Painel Admin</span>
-                      </span>
-                      {freeAdminActive && !hud.adminUnlocked && !hud.ownerUnlocked && (
-                        <span className="bg-rose-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded animate-pulse">
-                          FREE!
-                        </span>
-                      )}
-                    </button>
-                    <button
-                      onClick={() => {
-                        onOpenOwner();
-                        setMobileMenuOpen(false);
-                      }}
-                      className="w-full bg-zinc-900 hover:bg-zinc-800 border border-amber-400/75 rounded-xl px-2.5 py-1.5 text-amber-200 font-game text-xs flex items-center gap-2"
-                    >
-                      <Crown className="w-4 h-4 text-amber-400" />
-                      <span>Painel Owner</span>
-                    </button>
-                    {hud.ownerUnlocked && onOpenAdminAbuse && (
-                      <button
-                        onClick={() => {
-                          onOpenAdminAbuse();
-                          setMobileMenuOpen(false);
-                        }}
-                        className="w-full bg-orange-950/75 hover:bg-orange-900 border border-orange-400/80 rounded-xl px-2.5 py-1.5 text-orange-200 font-game text-xs flex items-center gap-2"
-                      >
-                        <Flame className="w-4 h-4 text-orange-400" />
-                        <span>Admin Abuse</span>
-                      </button>
-                    )}
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        onClick={onToggleMusic}
-                        className={`border rounded-xl py-1.5 text-xs font-game flex items-center justify-center gap-1 ${
-                          musicOn ? 'bg-emerald-950/60 border-emerald-400/60 text-emerald-300' : 'bg-zinc-900 border-zinc-700 text-zinc-400'
-                        }`}
-                      >
-                        <Music className="w-3.5 h-3.5" />
-                        <span>Música</span>
-                      </button>
-                      <button
-                        onClick={onToggleMute}
-                        className="bg-zinc-900 border border-zinc-700 rounded-xl py-1.5 text-xs font-game text-zinc-200 flex items-center justify-center gap-1"
-                      >
-                        {muted ? <VolumeX className="w-3.5 h-3.5 text-red-400" /> : <Volume2 className="w-3.5 h-3.5" />}
-                        <span>Som</span>
-                      </button>
-                    </div>
-                    {onLeaveRoom && (
-                      <button
-                        onClick={() => {
-                          setMobileMenuOpen(false);
-                          onLeaveRoom();
-                        }}
-                        className="w-full bg-red-950/70 hover:bg-red-900 border border-red-500/60 rounded-xl px-2.5 py-1.5 text-red-200 font-game text-xs flex items-center justify-center gap-1.5"
-                      >
-                        <LogOut className="w-3.5 h-3.5" />
-                        <span>{isMp ? 'Sair da Sala' : 'Voltar ao Menu'}</span>
-                      </button>
-                    )}
-                  </div>
-                )}
               </div>
             ) : (
               <>
@@ -869,7 +720,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   </button>
 
                   {cameraMenuOpen && (
-                    <div className="absolute right-0 top-11 w-60 theme-surface backdrop-blur-md border-2 border-sky-400/60 rounded-2xl p-2 shadow-2xl z-50 flex flex-col gap-1">
+                    <div className="absolute right-0 top-11 w-60 max-h-[calc(100dvh-5rem)] overflow-y-auto overscroll-contain theme-surface backdrop-blur-md border-2 border-sky-400/60 rounded-2xl p-2 shadow-2xl z-50 flex flex-col gap-1">
                       <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 px-2 pt-0.5">
                         Distâncias GTA &amp; 1ª Pessoa
                       </div>
@@ -926,7 +777,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
                 <button
                   onClick={onOpenInventory}
-                  className="theme-surface hover:brightness-110 border rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="theme-surface hover:brightness-110 border rounded-xl px-2 py-1.5 xl:px-3 xl:py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer"
                   style={themeUi ? { borderColor: themeUi.accentHex } : { borderColor: 'rgba(251, 191, 36, 0.7)' }}
                   title="Mochila (I)"
                 >
@@ -937,7 +788,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
                 <button
                   onClick={onOpenSkins}
-                  className="theme-surface hover:brightness-110 border rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="theme-surface hover:brightness-110 border rounded-xl px-2 py-1.5 xl:px-3 xl:py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer"
                   style={themeUi ? { borderColor: themeUi.secondaryHex } : { borderColor: 'rgba(52, 211, 153, 0.7)' }}
                   title="Trocar Skin 3D"
                 >
@@ -947,7 +798,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
                 <button
                   onClick={onOpenAdmin}
-                  className={`theme-surface hover:brightness-110 border rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`theme-surface hover:brightness-110 border rounded-xl px-2 py-1.5 xl:px-3 xl:py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
                     hud.adminUnlocked || freeAdminActive
                       ? 'border-rose-400 shadow-[0_0_10px_rgba(244,63,94,0.35)]'
                       : 'border-rose-500/75'
@@ -965,7 +816,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
                 <button
                   onClick={onOpenOwner}
-                  className={`theme-surface hover:brightness-110 border rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`theme-surface hover:brightness-110 border rounded-xl px-2 py-1.5 xl:px-3 xl:py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
                     hud.ownerUnlocked ? 'border-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.4)]' : 'border-amber-500/75'
                   }`}
                   title="Painel Owner (Donos)"
@@ -977,7 +828,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 {hud.ownerUnlocked && onOpenAdminAbuse && (
                   <button
                     onClick={onOpenAdminAbuse}
-                    className="bg-orange-950/85 hover:bg-orange-900 border border-orange-400 rounded-xl px-3 py-2 text-orange-200 flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 shadow-[0_0_12px_rgba(249,115,22,0.4)] cursor-pointer"
+                    className="bg-orange-950/85 hover:bg-orange-900 border border-orange-400 rounded-xl px-2 py-1.5 xl:px-3 xl:py-2 text-orange-200 flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 shadow-[0_0_12px_rgba(249,115,22,0.4)] cursor-pointer"
                     title="Admin Abuse · Temas Globais, Eventos & Anúncio Global (Exclusivo Owner)"
                   >
                     <Flame className="w-4 h-4 text-orange-400" />
@@ -988,7 +839,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 {onLeaveRoom && (
                   <button
                     onClick={onLeaveRoom}
-                    className="theme-surface hover:bg-red-950/90 border border-red-500/70 rounded-xl px-2.5 py-2 text-red-300 font-game text-xs flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer"
+                    className="theme-surface hover:bg-red-950/90 border border-red-500/70 rounded-xl px-2 py-1.5 xl:px-2.5 xl:py-2 text-red-300 font-game text-xs flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer"
                     title={isMp ? 'Sair da Sala' : 'Voltar ao Menu'}
                   >
                     <LogOut className="w-4 h-4" />
@@ -998,7 +849,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
                 <button
                   onClick={onOpenSettings}
-                  className={`theme-surface hover:brightness-110 border rounded-xl p-2 transition active:scale-95 cursor-pointer flex items-center gap-1 ${
+                  className={`theme-surface hover:brightness-110 border rounded-xl p-1.5 xl:p-2 transition active:scale-95 cursor-pointer flex items-center gap-1 ${
                     potatoMode ? 'border-emerald-400 text-emerald-300' : 'text-zinc-200'
                   }`}
                   title="Configurações & Modo Batata"
@@ -1508,14 +1359,243 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       </div>
 
-      {/* Touch Controls (Visible on ALL touch devices including tablets >= 1024px, or compact viewports) */}
-      {(vp.isTouchDevice || vp.isCompact) && (
+      {/* Adaptive Responsive Mobile Menu Overlay (Never clips off-screen or overlaps touch buttons) */}
+      {vp.isCompact && mobileMenuOpen && (
+        <div
+          onClick={() => setMobileMenuOpen(false)}
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 pointer-events-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`${
+              vp.isLandscape ? 'w-[min(95vw,580px)]' : 'w-[min(92vw,370px)]'
+            } max-h-[calc(100dvh-16px)] overflow-y-auto overscroll-contain theme-surface backdrop-blur-md border-2 rounded-2xl p-2.5 sm:p-3.5 shadow-2xl flex flex-col gap-2`}
+          >
+            <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-zinc-800/90">
+              <div className="flex items-center gap-2 min-w-0">
+                <Menu className="w-4 h-4 text-amber-300 shrink-0" />
+                <span className="font-game text-sm text-white truncate">Menu do Jogo</span>
+                <span className="text-[10px] font-num text-sky-300 truncate">{camMeta.shortLabel}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 rounded-xl px-2.5 py-1 text-zinc-200 font-game text-xs flex items-center gap-1 shrink-0 active:scale-95"
+              >
+                <X className="w-3.5 h-3.5 text-red-400" />
+                <span>Fechar</span>
+              </button>
+            </div>
+
+            <div className={`grid ${vp.isLandscape ? 'grid-cols-2 gap-2.5 items-start' : 'grid-cols-1 gap-2'}`}>
+              {/* Column 1: Camera Presets */}
+              <div className="bg-zinc-950/65 border border-zinc-800/80 rounded-xl p-2 space-y-1.5">
+                <div className="flex items-center justify-between gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onToggleCamera()}
+                    className={`flex-1 bg-zinc-900 hover:bg-zinc-800 border rounded-xl px-2 py-1.5 font-game text-[11px] flex items-center justify-between gap-1.5 ${
+                      hud.cameraMode === 'first_person'
+                        ? 'border-emerald-400 text-emerald-200'
+                        : 'border-sky-400/50 text-sky-200'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5 truncate">
+                      <Camera className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{camMeta.label}</span>
+                    </span>
+                    <span className="text-[9px] text-zinc-400 font-num shrink-0">V</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onResetCamera();
+                      setMobileMenuOpen(false);
+                    }}
+                    className="bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 rounded-xl px-2 py-1.5 text-sky-300 font-game text-[11px] flex items-center gap-1 shrink-0"
+                    title="Centralizar Câmera"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Centrar</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1">
+                  {CAMERA_MODE_ORDER.map((mode) => {
+                    const m = CAMERA_MODE_META[mode];
+                    const active = hud.cameraMode === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => {
+                          onSelectCameraMode(mode);
+                          setMobileMenuOpen(false);
+                        }}
+                        className={`rounded-lg px-1.5 py-1.5 text-[10px] font-game border transition truncate ${
+                          active
+                            ? 'bg-sky-500/25 border-sky-400 text-sky-100 font-bold'
+                            : 'bg-zinc-900/90 border-zinc-700/80 text-zinc-300 hover:bg-zinc-800'
+                        }`}
+                      >
+                        {m.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Column 2: Actions, Panels & Audio */}
+              <div className="flex flex-col gap-1.5">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenInventory();
+                      setMobileMenuOpen(false);
+                    }}
+                    className="bg-zinc-900 hover:bg-zinc-800 border border-amber-400/60 rounded-xl px-2.5 py-2 text-amber-200 font-game text-xs flex items-center justify-between gap-1"
+                  >
+                    <span className="flex items-center gap-1.5 truncate">
+                      <Backpack className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      <span className="truncate">Mochila</span>
+                    </span>
+                    <span className="font-num font-bold shrink-0">{totalInv}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenSkins();
+                      setMobileMenuOpen(false);
+                    }}
+                    className="bg-zinc-900 hover:bg-zinc-800 border border-emerald-400/60 rounded-xl px-2.5 py-2 text-emerald-200 font-game text-xs flex items-center gap-1.5 truncate"
+                  >
+                    <Palette className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                    <span className="truncate">600 Skins</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenSettings();
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`bg-zinc-900 hover:bg-zinc-800 border rounded-xl px-2.5 py-2 font-game text-xs flex items-center justify-between gap-1 ${
+                      potatoMode
+                        ? 'border-emerald-400 text-emerald-200'
+                        : 'border-zinc-600 text-zinc-200'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5 truncate">
+                      <Settings className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                      <span className="truncate">Configurações</span>
+                    </span>
+                    {potatoMode && (
+                      <span className="bg-emerald-500 text-zinc-950 text-[8px] font-bold px-1 rounded shrink-0">
+                        BATATA
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenAdmin();
+                      setMobileMenuOpen(false);
+                    }}
+                    className="bg-zinc-900 hover:bg-zinc-800 border border-rose-400/60 rounded-xl px-2.5 py-2 text-rose-200 font-game text-xs flex items-center justify-between gap-1"
+                  >
+                    <span className="flex items-center gap-1.5 truncate">
+                      <Crown className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                      <span className="truncate">Admin</span>
+                    </span>
+                    {freeAdminActive && !hud.adminUnlocked && !hud.ownerUnlocked && (
+                      <span className="bg-rose-500 text-white text-[8px] font-bold px-1 rounded shrink-0">
+                        FREE!
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenOwner();
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`bg-zinc-900 hover:bg-zinc-800 border border-amber-400/75 rounded-xl px-2.5 py-2 text-amber-200 font-game text-xs flex items-center gap-1.5 truncate ${
+                      !(hud.ownerUnlocked && onOpenAdminAbuse) ? 'col-span-2' : ''
+                    }`}
+                  >
+                    <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span className="truncate">Painel Owner</span>
+                  </button>
+
+                  {hud.ownerUnlocked && onOpenAdminAbuse && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenAdminAbuse();
+                        setMobileMenuOpen(false);
+                      }}
+                      className="bg-orange-950/75 hover:bg-orange-900 border border-orange-400/80 rounded-xl px-2.5 py-2 text-orange-200 font-game text-xs flex items-center gap-1.5 truncate"
+                    >
+                      <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                      <span className="truncate">Admin Abuse</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={onToggleMusic}
+                    className={`border rounded-xl py-1.5 text-xs font-game flex items-center justify-center gap-1 ${
+                      musicOn
+                        ? 'bg-emerald-950/60 border-emerald-400/60 text-emerald-300'
+                        : 'bg-zinc-900 border-zinc-700 text-zinc-400'
+                    }`}
+                  >
+                    <Music className="w-3.5 h-3.5" />
+                    <span>Música</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onToggleMute}
+                    className="bg-zinc-900 border border-zinc-700 rounded-xl py-1.5 text-xs font-game text-zinc-200 flex items-center justify-center gap-1"
+                  >
+                    {muted ? <VolumeX className="w-3.5 h-3.5 text-red-400" /> : <Volume2 className="w-3.5 h-3.5" />}
+                    <span>Som</span>
+                  </button>
+                </div>
+
+                {onLeaveRoom && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onLeaveRoom();
+                    }}
+                    className="w-full bg-red-950/70 hover:bg-red-900 border border-red-500/60 rounded-xl px-2.5 py-2 text-red-200 font-game text-xs flex items-center justify-center gap-1.5"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>{isMp ? 'Sair da Sala' : 'Voltar ao Menu'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Touch Controls (Visible on phones, tablets, touchscreens, or when forced in Settings) */}
+      {showTouchControls && !mobileMenuOpen && (
         <div
           style={{ opacity: graphicsSettings.hudOpacity }}
           className={`fixed ${
             vp.isShortLandscape
               ? 'bottom-1.5 px-2'
-              : vp.isTablet && vp.isLandscape
+              : vp.isTablet && vp.isLandscape && vp.w >= 860
                 ? hud.boss.active
                   ? 'bottom-6 px-5'
                   : 'bottom-4 px-5'

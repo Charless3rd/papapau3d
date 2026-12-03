@@ -49,6 +49,7 @@ import {
   ParticleDensityPreset,
   QualityScale,
   RenderDistancePreset,
+  TouchControlsMode,
 } from '../game/settings';
 import { getServerBase, isDesktopElectronApp, isNativeCapacitorApp } from '../game/serverConfig';
 import {
@@ -3601,6 +3602,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="theme-card border rounded-2xl p-3.5 space-y-3">
               <div className="text-[11px] font-game uppercase tracking-wider text-zinc-400">
                 Controles Touch, Combate &amp; Progressão
+              </div>
+
+              <div>
+                <div className="text-xs font-bold text-white mb-1.5">
+                  Botões Touch na Tela (Celular / Tablet)
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'auto', label: 'Automático' },
+                      { id: 'always', label: 'Sempre Ligados' },
+                      { id: 'off', label: 'Ocultar' },
+                    ] as Array<{ id: TouchControlsMode; label: string }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onUpdateSettings({ ...settings, touchControlsMode: opt.id })}
+                      className={`py-1.5 px-2 rounded-xl text-[11px] font-game border cursor-pointer transition ${
+                        settings.touchControlsMode === opt.id
+                          ? 'bg-emerald-400 border-emerald-300 text-zinc-950 font-bold'
+                          : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:bg-zinc-800'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="text-[10px] text-zinc-400 mt-1">
+                  No modo Automático os controles aparecem no celular, tablet ou ao tocar na tela.
+                </div>
               </div>
 
               <div>

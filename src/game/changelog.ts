@@ -18,6 +18,14 @@ export const CHANGELOG_CATEGORIES: ChangelogCategory[] = [
 
 export const GAME_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.10.1',
+    date: '03/12',
+    area: 'Sistema',
+    title: 'Menu Mobile Responsivo & Touch no Tablet',
+    details:
+      'Menu rápido no celular adaptado para caber inteiro na tela (inclusive em modo paisagem) sem corte e sem sobreposição do botão Bote/Mirar. Botões touch agora aparecem automaticamente também em tablets e contam com seletor manual (Auto / Sempre / Ocultar) em Configurações.',
+  },
+  {
     version: '2.10.0',
     date: '03/12',
     area: 'Sistema',

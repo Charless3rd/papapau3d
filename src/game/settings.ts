@@ -11,6 +11,7 @@ export type CrosshairColorMode =
   | '#ef4444'
   | '#38bdf8'
   | '#ffffff';
+export type TouchControlsMode = 'auto' | 'always' | 'off';
 
 export interface GraphicsSettings {
   // Gráficos & Desempenho
@@ -36,6 +37,7 @@ export interface GraphicsSettings {
   showCrosshairThirdPerson: boolean;
 
   // Controles & Combate
+  touchControlsMode: TouchControlsMode;
   touchSensitivity: number;
   touchControlScale: number;
   vibrationEnabled: boolean;
@@ -77,6 +79,7 @@ export const DEFAULT_GRAPHICS_SETTINGS: GraphicsSettings = {
   crosshairColor: 'weapon',
   showCrosshairThirdPerson: false,
 
+  touchControlsMode: 'auto',
   touchSensitivity: 1,
   touchControlScale: 1,
   vibrationEnabled: true,
@@ -96,8 +99,11 @@ export const DEFAULT_GRAPHICS_SETTINGS: GraphicsSettings = {
 export function isMobileHardware(): boolean {
   if (typeof window === 'undefined') return false;
   const ua = navigator.userAgent || '';
-  const hasTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (hasTouch && window.innerWidth < 1024);
+  const hasTouch =
+    'ontouchstart' in window ||
+    navigator.maxTouchPoints > 0 ||
+    Boolean(window.matchMedia?.('(any-pointer: coarse)')?.matches);
+  return /Android|iPhone|iPad|iPod|Mobile|Tablet|Silk|Kindle|PlayBook/i.test(ua) || (hasTouch && window.innerWidth <= 1366);
 }
 
 function clampNum(val: unknown, fallback: number, min: number, max: number): number {
@@ -166,6 +172,13 @@ export function loadGraphicsSettings(): GraphicsSettings {
         ? parsed.crosshairColor
         : DEFAULT_GRAPHICS_SETTINGS.crosshairColor;
 
+    const touchControlsMode: TouchControlsMode =
+      parsed.touchControlsMode === 'auto' ||
+      parsed.touchControlsMode === 'always' ||
+      parsed.touchControlsMode === 'off'
+        ? parsed.touchControlsMode
+        : DEFAULT_GRAPHICS_SETTINGS.touchControlsMode;
+
     return {
       potatoMode: Boolean(parsed.potatoMode),
       cap30Fps: fpsLimit === '30',
@@ -210,6 +223,7 @@ export function loadGraphicsSettings(): GraphicsSettings {
       crosshairColor,
       showCrosshairThirdPerson: Boolean(parsed.showCrosshairThirdPerson),
 
+      touchControlsMode,
       touchSensitivity: clampNum(
         parsed.touchSensitivity,
         DEFAULT_GRAPHICS_SETTINGS.touchSensitivity,
