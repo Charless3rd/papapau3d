@@ -21,7 +21,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - uses: actions/setup-java@v4
         with:
@@ -29,7 +28,7 @@ jobs:
           java-version: 21
 
       - name: Install dependencies
-        run: npm ci
+        run: npm install
 
       - name: Build web bundle
         env:
@@ -62,11 +61,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Install dependencies & Electron packager
         run: |
-          npm ci
+          npm install
           npm install --no-save electron electron-builder
 
       - name: Build Windows EXE (Installer + Portable)
