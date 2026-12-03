@@ -18,6 +18,14 @@ export const CHANGELOG_CATEGORIES: ChangelogCategory[] = [
 
 export const GAME_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.10.3',
+    date: '03/12',
+    area: 'Combate',
+    title: 'Câmera Roblox, Mira Sniper com Zoom & Ações Simultâneas',
+    details:
+      'Em qualquer distância de 3ª pessoa GTA, segurar o botão direito do mouse congela o cursor onde foi clicado enquanto gira a câmera (e agora é possível atirar/dar bote com o botão esquerdo ao mesmo tempo!). Na 1ª pessoa, o botão direito ativa a Mira Avançada com zoom e luneta tática completa com telêmetro e zoom 2x–8.5x no Scroll para snipers. No celular/tablet, todas as habilidades, ZOOM e troca de arma funcionam em multi-toque junto aos analógicos.',
+  },
+  {
     version: '2.10.2',
     date: '03/12',
     area: 'Sistema',

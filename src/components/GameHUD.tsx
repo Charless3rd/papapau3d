@@ -67,6 +67,7 @@ interface GameHUDProps {
   onToggleCamera: () => void;
   onSelectCameraMode: (mode: CameraMode) => void;
   onResetCamera: () => void;
+  onToggleAds?: () => void;
   onCycleWeapon: () => void;
   onSelectWeapon: (index: number) => void;
   onOpenInventory: () => void;
@@ -160,6 +161,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onToggleCamera,
   onSelectCameraMode,
   onResetCamera,
+  onToggleAds,
   onCycleWeapon,
   onSelectWeapon,
   onOpenInventory,
@@ -193,6 +195,33 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const aimVecRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
 
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const lastInstantTouchRef = useRef(0);
+  const lastInstantMouseRef = useRef(0);
+
+  const instantActionProps = (fn: () => void) => ({
+    onTouchStart: (e: React.TouchEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      lastInstantTouchRef.current = performance.now();
+      fn();
+    },
+    onMouseDown: (e: React.MouseEvent) => {
+      if (e.button !== 0) return;
+      if (performance.now() - lastInstantTouchRef.current < 500) return;
+      e.stopPropagation();
+      lastInstantMouseRef.current = performance.now();
+      fn();
+    },
+    onClick: (e: React.MouseEvent) => {
+      if (
+        performance.now() - lastInstantTouchRef.current < 500 ||
+        performance.now() - lastInstantMouseRef.current < 350
+      ) {
+        return;
+      }
+      if (e.detail === 0) fn();
+    },
+  });
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [cameraMenuOpen, setCameraMenuOpen] = useState(false);
@@ -412,6 +441,94 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   return (
     <>
+      {/* Roblox-Style Frozen Cursor Indicator when holding RMB in 3rd-person */}
+      {hud.frozenCursor?.active && (
+        <div
+          style={{
+            transform: `translate(${hud.frozenCursor.x}px, ${hud.frozenCursor.y}px) translate(-3px, -2px)`,
+          }}
+          className="fixed top-0 left-0 pointer-events-none z-[70]"
+        >
+          <svg
+            width="22"
+            height="24"
+            viewBox="0 0 22 24"
+            fill="none"
+            className="drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]"
+          >
+            <path
+              d="M3 2L3 19.5L7.8 14.8L11.2 21.5L13.9 20.2L10.5 13.6L17.5 13.6L3 2Z"
+              fill="#ffffff"
+              stroke="#09090b"
+              strokeWidth="1.8"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </div>
+      )}
+
+      {/* 1st-Person Optical Sniper Scope Overlay */}
+      {hud.isSniperScoped && (
+        <div className="fixed inset-0 pointer-events-none z-10 flex items-center justify-center overflow-hidden">
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(circle at 50% 50%, rgba(16,185,129,0.03) 0%, rgba(16,185,129,0.06) calc(min(38vw, 38vh) - 3px), rgba(5,10,9,0.96) calc(min(38vw, 38vh) + 2px), rgba(2,5,7,0.99) 100%)',
+            }}
+          />
+          <div
+            className="relative rounded-full border-2 border-zinc-800/95 shadow-[inset_0_0_40px_rgba(0,0,0,0.85)] flex items-center justify-center"
+            style={{
+              width: 'min(76vw, 76vh)',
+              height: 'min(76vw, 76vh)',
+            }}
+          >
+            <svg viewBox="0 0 200 200" className="w-full h-full">
+              <circle cx="100" cy="100" r="98" fill="none" stroke="rgba(16,185,129,0.28)" strokeWidth="0.6" />
+              {/* Main Crosshair Stadia Lines */}
+              <line x1="2" y1="100" x2="72" y2="100" stroke="#09090b" strokeWidth="1.2" />
+              <line x1="128" y1="100" x2="198" y2="100" stroke="#09090b" strokeWidth="1.2" />
+              <line x1="100" y1="2" x2="100" y2="72" stroke="#09090b" strokeWidth="1.2" />
+              <line x1="100" y1="128" x2="100" y2="198" stroke="#09090b" strokeWidth="1.2" />
+              {/* Fine Inner Hairlines */}
+              <line x1="72" y1="100" x2="128" y2="100" stroke="rgba(167,243,208,0.65)" strokeWidth="0.4" />
+              <line x1="100" y1="72" x2="100" y2="128" stroke="rgba(167,243,208,0.65)" strokeWidth="0.4" />
+              {/* Mil-Dots */}
+              {[80, 88, 112, 120].map((pos) => (
+                <React.Fragment key={pos}>
+                  <circle cx={pos} cy="100" r="0.85" fill="#6ee7b7" />
+                  <circle cx="100" cy={pos} r="0.85" fill="#6ee7b7" />
+                </React.Fragment>
+              ))}
+              <circle cx="100" cy="100" r="1.2" fill="#ef4444" stroke="#09090b" strokeWidth="0.35" />
+            </svg>
+            <div className="absolute bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-3 bg-zinc-950/80 border border-emerald-500/35 rounded-lg px-3 py-1 font-mono tabular-nums text-[10px] sm:text-[11px] text-emerald-300">
+              <span>ZOOM {hud.adsZoomMult.toFixed(1)}x</span>
+              <span className="text-zinc-600">|</span>
+              <span>
+                DIST {hud.sniperRangeMeters !== null ? `${hud.sniperRangeMeters}m` : '---'}
+              </span>
+              {!vp.isTouchDevice && (
+                <>
+                  <span className="text-zinc-600">|</span>
+                  <span className="text-zinc-400">Scroll +/-</span>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Non-Sniper 1st-Person Advanced ADS Vignette */}
+      {hud.adsActive && !hud.isSniperScoped && (
+        <div
+          className="fixed inset-0 pointer-events-none z-10"
+          style={{
+            background: 'radial-gradient(circle at 50% 50%, transparent 48%, rgba(0,0,0,0.48) 100%)',
+          }}
+        />
+      )}
       {soloPaused && (
         <div className="fixed top-2 left-1/2 -translate-x-1/2 z-[60] pointer-events-none">
           <div className="bg-amber-500/95 border border-amber-300 text-zinc-950 font-game text-[11px] font-bold px-3 py-0.5 rounded-full shadow-lg tracking-wide">
@@ -638,7 +755,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <div className="relative flex items-center">
                 <button
                   type="button"
-                  onClick={onToggleWeaponWheel}
+                  {...instantActionProps(onToggleWeaponWheel)}
                   className={`rounded-l-xl ${
                     vp.isCompact ? 'px-2 py-1.5 text-[11px]' : 'px-3 py-2 text-xs sm:text-sm'
                   } font-game flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 border cursor-pointer ${
@@ -667,7 +784,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={onCycleWeapon}
+                  {...instantActionProps(onCycleWeapon)}
                   className={`rounded-r-xl ${
                     vp.isCompact ? 'px-2 py-1.5 text-[10px]' : 'px-2.5 py-2 text-xs'
                   } border border-l-0 font-num font-bold transition active:scale-95 cursor-pointer ${
@@ -706,7 +823,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <>
                 <div className="relative flex items-center shrink-0">
                   <button
-                    onClick={onToggleCamera}
+                    type="button"
+                    {...instantActionProps(onToggleCamera)}
                     className={`theme-surface hover:brightness-110 border rounded-l-xl px-2.5 py-2 font-game text-xs flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap cursor-pointer ${
                       hud.cameraMode === 'first_person' ? 'border-emerald-400 text-emerald-200' : 'text-sky-200'
                     }`}
@@ -732,7 +850,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     <ChevronDown className="w-3.5 h-3.5" />
                   </button>
                   <button
-                    onClick={onResetCamera}
+                    type="button"
+                    {...instantActionProps(onResetCamera)}
                     className="theme-surface hover:brightness-110 border border-l-0 rounded-r-xl px-2 py-2 text-sky-300 transition active:scale-95 cursor-pointer"
                     style={themeUi ? { color: themeUi.secondaryHex } : { borderColor: 'rgba(56, 189, 248, 0.6)' }}
                     title="Centralizar Câmera (voltar ângulo e zoom padrão)"
@@ -922,11 +1041,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       </div>
 
       {/* Configurable Precision Crosshair (1ª Pessoa ou 3ª Pessoa opcional) */}
-      {showCrosshairNow && (
+      {showCrosshairNow && !hud.isSniperScoped && (
         <div className="fixed inset-0 pointer-events-none z-10 flex items-center justify-center">
           <div
-            className="relative flex items-center justify-center"
-            style={{ transform: `scale(${crosshairSizeScale})` }}
+            className="relative flex items-center justify-center transition-transform duration-100"
+            style={{
+              transform: `scale(${
+                hud.adsActive ? crosshairSizeScale * 0.72 : crosshairSizeScale
+              })`,
+            }}
           >
             {(graphicsSettings.crosshairStyle === 'tactical' ||
               graphicsSettings.crosshairStyle === 'circle') && (
@@ -989,6 +1112,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 style={{ color: resolvedCrosshairColor }}
               >
                 {hud.weaponName}
+                {hud.adsActive ? ` · MIRA ${hud.adsZoomMult.toFixed(1)}x` : ''}
               </div>
             )}
           </div>
@@ -1016,7 +1140,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <Crosshair className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
                 <span className="font-game font-bold text-emerald-200">1ª PESSOA</span>
                 <span className="text-emerald-100/85">
-                  · Clique no jogo p/ mirar com o mouse (ESC solta) ou arraste c/ botão direito · V troca câmera
+                  · Clique p/ mirar (ESC solta) · Segure Botão Direito p/ Mira Avançada &amp; Zoom · V troca câmera
                 </span>
               </div>
             )}
@@ -1303,8 +1427,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             return (
               <button
                 key={def.slot}
-                onClick={() => onUseSkill(def.slot)}
-                className={`relative shrink-0 ${
+                type="button"
+                {...instantActionProps(() => onUseSkill(def.slot))}
+                className={`relative shrink-0 touch-manipulation select-none ${
                   vp.isShortLandscape
                     ? 'w-7 h-7 sm:w-8 sm:h-8 rounded-md'
                     : vp.isCompact
@@ -1634,7 +1759,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             }}
             onTouchStart={(e) => {
               e.preventDefault();
+              e.stopPropagation();
+              if (moveTouchIdRef.current !== null) return;
               const t = e.changedTouches[0];
+              if (!t) return;
               moveTouchIdRef.current = t.identifier;
               handleJoystick(t.clientX, t.clientY);
             }}
@@ -1672,9 +1800,23 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           >
             {isArmed && (
               <div className="flex items-center gap-1.5">
+                {hud.cameraMode === 'first_person' && onToggleAds && (
+                  <button
+                    type="button"
+                    {...instantActionProps(onToggleAds)}
+                    className={`border font-game text-[10px] sm:text-xs px-2.5 py-1 rounded-full shadow flex items-center gap-1 active:scale-95 touch-manipulation ${
+                      hud.adsActive
+                        ? 'bg-emerald-500/35 border-emerald-400 text-emerald-100 font-bold'
+                        : 'bg-zinc-950/90 border-emerald-500/60 text-emerald-300'
+                    }`}
+                  >
+                    <Crosshair className="w-3 h-3" />
+                    <span>{hud.adsActive ? `${hud.adsZoomMult.toFixed(1)}x` : 'ZOOM'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={onToggleWeaponWheel}
+                  {...instantActionProps(onToggleWeaponWheel)}
                   className="bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400 text-amber-200 font-game text-[10px] sm:text-xs px-2.5 py-1 rounded-full shadow flex items-center gap-1 active:scale-95 touch-manipulation"
                 >
                   <Crosshair className="w-3 h-3" />
@@ -1682,7 +1824,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={onCycleWeapon}
+                  {...instantActionProps(onCycleWeapon)}
                   className="bg-zinc-950/90 border border-zinc-600 text-zinc-200 font-game text-[10px] sm:text-xs px-2 py-1 rounded-full shadow active:scale-95 touch-manipulation"
                 >
                   Próx.
@@ -1693,7 +1835,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               ref={aimPadRef}
               onTouchStart={(e) => {
                 e.preventDefault();
+                e.stopPropagation();
+                if (aimTouchIdRef.current !== null) return;
                 const t = e.changedTouches[0];
+                if (!t) return;
                 aimTouchIdRef.current = t.identifier;
                 handleAimPad(t.clientX, t.clientY);
                 if (!isArmed) {

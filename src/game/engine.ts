@@ -151,6 +151,32 @@ function createSeededRng(seed: number): () => number {
 // Playable half-extent: [-320, +320] -> 640x640 units (~5.2x larger world area)
 const HALF_WORLD = 320;
 
+function distSqPointToSegment2D(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+): number {
+  const abx = bx - ax;
+  const abz = bz - az;
+  const lenSq = abx * abx + abz * abz;
+  if (lenSq <= 1e-6) {
+    const dx = px - ax;
+    const dz = pz - az;
+    return dx * dx + dz * dz;
+  }
+  let t = ((px - ax) * abx + (pz - az) * abz) / lenSq;
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  const cx = ax + abx * t;
+  const cz = az + abz * t;
+  const dx = px - cx;
+  const dz = pz - cz;
+  return dx * dx + dz * dz;
+}
+
 interface PhaseBiomeConfig {
   style: BiomeLandmarkStyle;
   bgHex: number;
@@ -312,6 +338,7 @@ interface BulletEntity {
   emp?: boolean;
   knockback?: number;
   firework?: boolean;
+  precisionShot?: boolean;
   mesh: THREE.Mesh;
 }
 
@@ -489,9 +516,19 @@ export class PapaPau3DEngine {
   private fixedRearYaw = 0;
   private camZoom = 1.0;
   private pointerLocked = false;
+  private pointerLockReason: 'none' | 'fps' | 'roblox_orbit' = 'none';
   private orbitDragActive = false;
+  private orbitPointerLockActive = false;
+  private orbitLockOriginX = 0;
+  private orbitLockOriginY = 0;
   private orbitDragLastX = 0;
   private orbitDragLastY = 0;
+  private adsHeldMouse = false;
+  private adsTouchToggled = false;
+  private adsBlend = 0;
+  private sniperZoomMult = 4.5;
+  private sniperLaserLine!: THREE.Line;
+  private sniperLaserDot!: THREE.Mesh;
   private activeCanvasTouches = new Map<number, { x: number; y: number }>();
   private pinchStartDist = 0;
   private pinchStartZoom = 1.0;
@@ -669,6 +706,7 @@ export class PapaPau3DEngine {
   private pointerActive = false;
   private pointerClientX = 0;
   private pointerClientY = 0;
+  private lastCanvasTouchAt = 0;
   private touchMove = { active: false, dx: 0, dy: 0, firing: false, aimActive: false, aimDx: 0, aimDy: 0 };
   private previousWeaponIndex = 1;
   private tabHeld = false;
@@ -1042,6 +1080,35 @@ export class PapaPau3DEngine {
     this.aimReticleMesh.position.y = 0.15;
     this.aimReticleMesh.visible = false;
     this.fxGroup.add(this.aimReticleMesh);
+
+    const laserGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0, 0, 1),
+    ]);
+    this.sniperLaserLine = new THREE.Line(
+      laserGeo,
+      new THREE.LineBasicMaterial({
+        color: 0x34d399,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+      }),
+    );
+    this.sniperLaserLine.frustumCulled = false;
+    this.sniperLaserLine.visible = false;
+    this.fxGroup.add(this.sniperLaserLine);
+
+    this.sniperLaserDot = new THREE.Mesh(
+      new THREE.SphereGeometry(0.42, 8, 8),
+      new THREE.MeshBasicMaterial({
+        color: 0x6ee7b7,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+      }),
+    );
+    this.sniperLaserDot.visible = false;
+    this.fxGroup.add(this.sniperLaserDot);
 
     this.net = new MultiplayerClient({
       onJoined: (data) => {
@@ -1595,8 +1662,13 @@ export class PapaPau3DEngine {
 
     const distMap = { short: 420, medium: 900, far: 1450 } as const;
     this.camera.far = this.potatoMode ? 420 : distMap[settings.renderDistance] ?? 900;
-    this.camera.fov =
+    const baseFov =
       this.cameraMode === 'first_person' ? settings.firstPersonFov : settings.thirdPersonFov;
+    const activeZoom =
+      this.cameraMode === 'first_person' && this.adsBlend > 0.001
+        ? THREE.MathUtils.lerp(1, this.getDesiredAdsZoom(), this.adsBlend)
+        : 1;
+    this.camera.fov = baseFov / activeZoom;
     this.camera.updateProjectionMatrix();
 
     if (prevPotato !== this.potatoMode && this.potatoMode) {
@@ -3667,6 +3739,12 @@ export class PapaPau3DEngine {
 
     this.resetRunValues();
     this.soloMenuPaused = false;
+    this.adsHeldMouse = false;
+    this.adsTouchToggled = false;
+    this.adsBlend = 0;
+    this.endRobloxOrbitDrag();
+    this.sniperLaserLine.visible = false;
+    this.sniperLaserDot.visible = false;
     this.status = 'PLAYING';
     this.playerRig.group.position.set(0, 0, 0);
     this.playerRig.group.visible = true;
@@ -3787,8 +3865,11 @@ export class PapaPau3DEngine {
     this.netError = errorMsg ?? null;
 
     this.resetRunValues();
+    this.adsHeldMouse = false;
+    this.adsTouchToggled = false;
+    this.adsBlend = 0;
     this.setCameraMode('gta_medium', true);
-    this.orbitDragActive = false;
+    this.endRobloxOrbitDrag();
     this.activeCanvasTouches.clear();
     this.soloMenuPaused = false;
     this.status = 'MENU';
@@ -3797,6 +3878,8 @@ export class PapaPau3DEngine {
     this.playerRig.weaponMount.visible = false;
     this.fpWeaponAnchor.visible = false;
     this.aimReticleMesh.visible = false;
+    this.sniperLaserLine.visible = false;
+    this.sniperLaserDot.visible = false;
     this.syncPlayerScale();
     this.buildWorldMap(1);
     this.spawnInitialActors(false);
@@ -7899,9 +7982,29 @@ export class PapaPau3DEngine {
       // Ignore pointer lock exit errors
     }
     this.pointerLocked = false;
+    this.pointerLockReason = 'none';
+    this.orbitPointerLockActive = false;
+    this.renderer.domElement.style.cursor = '';
   }
 
-  private requestCanvasPointerLock(): void {
+  private endRobloxOrbitDrag(): void {
+    const hadOrbitLock = this.orbitPointerLockActive || this.pointerLockReason === 'roblox_orbit';
+    this.orbitDragActive = false;
+    this.orbitPointerLockActive = false;
+    this.renderer.domElement.style.cursor = '';
+    if (this.pointerLockReason === 'roblox_orbit') {
+      this.pointerLockReason = 'none';
+      if (document.pointerLockElement === this.renderer.domElement) {
+        this.exitPointerLock();
+      }
+    }
+    if (hadOrbitLock) {
+      this.emitHudSnapshot();
+    }
+  }
+
+  private requestCanvasPointerLock(reason: 'fps' | 'roblox_orbit' = 'fps'): void {
+    this.pointerLockReason = reason;
     try {
       const el = this.renderer.domElement as HTMLCanvasElement & {
         requestPointerLock?: () => Promise<void> | void;
@@ -7915,6 +8018,73 @@ export class PapaPau3DEngine {
     } catch {
       // Ignore pointer lock rejection inside restricted iframes
     }
+  }
+
+  private isSniperEquipped(): boolean {
+    return this.isWeaponsUnlocked() && WEAPONS[this.player.weaponIndex]?.category === 'snipers';
+  }
+
+  private isAdsActive(): boolean {
+    return (
+      this.status === 'PLAYING' &&
+      this.cameraMode === 'first_person' &&
+      (this.adsHeldMouse || this.adsTouchToggled)
+    );
+  }
+
+  public toggleTouchAds(): void {
+    if (this.status !== 'PLAYING' || this.cameraMode !== 'first_person') return;
+    this.adsTouchToggled = !this.adsTouchToggled;
+    this.emitHudSnapshot();
+  }
+
+  private getDesiredAdsZoom(): number {
+    if (this.isSniperEquipped()) return this.sniperZoomMult;
+    return this.isWeaponsUnlocked() ? 1.48 : 1.25;
+  }
+
+  private computeSniperRangeMeters(): number | null {
+    if (
+      this.status !== 'PLAYING' ||
+      this.cameraMode !== 'first_person' ||
+      !this.isSniperEquipped() ||
+      (!this.isAdsActive() && this.adsBlend < 0.35)
+    ) {
+      return null;
+    }
+    this.camera.getWorldDirection(_v3A);
+    const ox = this.camera.position.x;
+    const oy = this.camera.position.y;
+    const oz = this.camera.position.z;
+    let bestDist = 320;
+
+    const checkCircleTarget = (tx: number, tz: number, radius: number) => {
+      const dx = tx - ox;
+      const dz = tz - oz;
+      const forwardDist = dx * _v3A.x + dz * _v3A.z;
+      if (forwardDist <= 1 || forwardDist >= bestDist) return;
+      const projX = ox + _v3A.x * forwardDist;
+      const projZ = oz + _v3A.z * forwardDist;
+      const perp = Math.hypot(tx - projX, tz - projZ);
+      if (perp <= radius + 1.4) {
+        bestDist = forwardDist;
+      }
+    };
+
+    if (this.boss) checkCircleTarget(this.boss.x, this.boss.z, this.boss.radius);
+    for (const h of this.hunters) checkCircleTarget(h.x, h.z, h.radius);
+    for (const v of this.vehicles) checkCircleTarget(v.x, v.z, v.radius);
+    if (this.gameMode === 'multiplayer') {
+      for (const rp of this.remotePlayers.values()) {
+        if (rp.state.alive) checkCircleTarget(rp.x, rp.z, 2.2);
+      }
+    }
+
+    if (bestDist >= 320 && _v3A.y < -0.02) {
+      const groundDist = (0.2 - oy) / _v3A.y;
+      if (groundDist > 1 && groundDist < bestDist) bestDist = groundDist;
+    }
+    return Math.max(1, Math.round(bestDist));
   }
 
   private syncFpWeaponVisual(): void {
@@ -7951,24 +8121,40 @@ export class PapaPau3DEngine {
     const isFps = isPlaying && this.cameraMode === 'first_person';
     const aliveInWorld = !isPlaying || this.gameMode !== 'multiplayer' || this.netAlive;
     const armed = this.isWeaponsUnlocked();
+    const scopedHideGun = this.isSniperEquipped() && this.adsBlend > 0.45;
 
     this.playerRig.group.visible = isFps ? false : aliveInWorld;
-    if (isFps && armed && aliveInWorld) {
+    if (isFps && armed && aliveInWorld && !scopedHideGun) {
       this.syncFpWeaponVisual();
       this.fpWeaponAnchor.visible = true;
     } else {
       this.fpWeaponAnchor.visible = false;
     }
     this.aimReticleMesh.visible = isPlaying && !isFps && armed && aliveInWorld;
+    if (!isPlaying || isFps || !this.isSniperEquipped() || !aliveInWorld) {
+      this.sniperLaserLine.visible = false;
+      this.sniperLaserDot.visible = false;
+    }
   }
 
   public setCameraMode(mode: CameraMode, silent = false): void {
     const prev = this.cameraMode;
     this.cameraMode = mode;
     if (mode !== 'first_person') {
-      this.exitPointerLock();
-    } else if (prev !== 'first_person') {
-      this.fpPitch = 0;
+      this.adsHeldMouse = false;
+      this.adsTouchToggled = false;
+      this.adsBlend = 0;
+      if (this.pointerLockReason === 'fps') {
+        this.exitPointerLock();
+      }
+      if (this.isFixedCameraMode()) {
+        this.endRobloxOrbitDrag();
+      }
+    } else {
+      this.endRobloxOrbitDrag();
+      if (prev !== 'first_person') {
+        this.fpPitch = 0;
+      }
     }
     if (mode === 'fixed_rear') {
       const displayRot = this.isWeaponsUnlocked() ? this.player.aimAngle : this.player.facingAngle;
@@ -8024,6 +8210,7 @@ export class PapaPau3DEngine {
 
   public clearInputHeldState(): void {
     this.pointerDown = false;
+    this.adsHeldMouse = false;
     this.touchMove.firing = false;
     this.touchMove.active = false;
   }
@@ -8037,10 +8224,10 @@ export class PapaPau3DEngine {
     if (this.soloMenuPaused === next) return;
     this.soloMenuPaused = next;
     this.keys = {};
-    this.orbitDragActive = false;
     this.activeCanvasTouches.clear();
     this.pinchStartDist = 0;
     this.clearInputHeldState();
+    this.endRobloxOrbitDrag();
     if (next) {
       this.exitPointerLock();
     }
@@ -8646,6 +8833,11 @@ export class PapaPau3DEngine {
       return;
     }
     const w = WEAPONS[this.player.weaponIndex];
+    const isSniper = w.category === 'snipers';
+    const isAdsNow = this.isAdsActive();
+    const isScopedFps = this.cameraMode === 'first_person' && isAdsNow;
+    const precisionShot = isSniper || isScopedFps;
+
     const overdriveActive = this.player.skills.overdrive.active > 0;
     const cooldownMult =
       (overdriveActive ? 0.45 : 1.0) * (this.gameMode === 'solo' && this.soloUnlimitedDash ? 0.5 : 1.0);
@@ -8660,15 +8852,18 @@ export class PapaPau3DEngine {
     const hoverY = lowGrav ? 0.65 + Math.abs(Math.sin(this.elapsed * 3.5)) * 1.15 : 0;
 
     if (isFpsAim) {
-      this.fpRecoil = 1.0;
+      this.fpRecoil = isScopedFps && isSniper ? 0.45 : 1.0;
       this.camera.getWorldDirection(_v3A);
     }
 
     const muzzleDist = isFpsAim ? Math.max(1.2, visualScale * 0.9) : this.getPlayerRadius() * 1.15;
     const baseAng = this.player.aimAngle;
     const relicMult = (this.equippedRelic === 'relic_crown' ? 1.35 : 1.0) * this.getSoloDamageMult();
+    const precisionDmgMult = isSniper && isScopedFps ? 1.35 : 1.0;
     const muzzleY = isFpsAim
-      ? hoverY + visualScale * 2.85
+      ? precisionShot
+        ? this.camera.position.y + _v3A.y * muzzleDist
+        : hoverY + visualScale * 2.85
       : this.gameMode === 'solo' && this.phase >= 3
         ? 5.2
         : 2.6;
@@ -8683,19 +8878,30 @@ export class PapaPau3DEngine {
     );
     this.muzzleFlashTimer = 0.055;
 
-    const life = w.life ?? (w.pierce ? 1.8 : 1.5);
+    const projSpeed = isSniper ? Math.max(w.speed, isScopedFps ? 265 : 235) : w.speed;
+    const baseLife = w.life ?? (w.pierce ? 1.8 : 1.5);
+    const life = isSniper ? Math.max(baseLife, 2.35) : baseLife;
     const rad = w.radius ?? (w.explosive ? 0.9 : w.pierce ? 0.62 : 0.45);
-    const dmg = this.gameMode === 'solo' && this.soloOneHitKill ? 999999 : w.damage * relicMult;
+    const dmg =
+      this.gameMode === 'solo' && this.soloOneHitKill
+        ? 999999
+        : w.damage * relicMult * precisionDmgMult;
+    const effectiveSpread = isSniper
+      ? 0
+      : isScopedFps
+        ? w.spread * 0.15
+        : w.spread;
 
     for (let i = 0; i < w.count; i++) {
       let vx: number;
       let vy: number;
       let vz: number;
       let bx: number;
+      let by = muzzleY;
       let bz: number;
       if (isFpsAim) {
-        const yawOff = (Math.random() - 0.5) * w.spread;
-        const pitchOff = (Math.random() - 0.5) * w.spread * 0.45;
+        const yawOff = effectiveSpread > 0 ? (Math.random() - 0.5) * effectiveSpread : 0;
+        const pitchOff = effectiveSpread > 0 ? (Math.random() - 0.5) * effectiveSpread * 0.45 : 0;
         const sinY = Math.sin(yawOff);
         const cosY = Math.cos(yawOff);
         let dx = _v3A.x * cosY + _v3A.z * sinY;
@@ -8705,23 +8911,29 @@ export class PapaPau3DEngine {
         dx /= dLen;
         dy /= dLen;
         dz /= dLen;
-        bx = this.player.x + dx * muzzleDist;
-        bz = this.player.z + dz * muzzleDist;
-        vx = dx * w.speed;
-        vy = dy * w.speed;
-        vz = dz * w.speed;
+        if (precisionShot) {
+          bx = this.camera.position.x + dx * muzzleDist;
+          by = this.camera.position.y + dy * muzzleDist;
+          bz = this.camera.position.z + dz * muzzleDist;
+        } else {
+          bx = this.player.x + dx * muzzleDist;
+          bz = this.player.z + dz * muzzleDist;
+        }
+        vx = dx * projSpeed;
+        vy = dy * projSpeed;
+        vz = dz * projSpeed;
       } else {
-        const ang = baseAng + (Math.random() - 0.5) * w.spread;
+        const ang = baseAng + (effectiveSpread > 0 ? (Math.random() - 0.5) * effectiveSpread : 0);
         bx = this.player.x + Math.sin(ang) * muzzleDist;
         bz = this.player.z + Math.cos(ang) * muzzleDist;
-        vx = Math.sin(ang) * w.speed;
+        vx = Math.sin(ang) * projSpeed;
         vy = 0;
-        vz = Math.cos(ang) * w.speed;
+        vz = Math.cos(ang) * projSpeed;
       }
       this.spawnProjectile(
         this.playerBullets,
         bx,
-        muzzleY,
+        by,
         bz,
         vx,
         vy,
@@ -8738,12 +8950,13 @@ export class PapaPau3DEngine {
           emp: w.emp,
           knockback: w.knockback,
           firework: w.firework,
+          precisionShot: isSniper && isScopedFps,
         },
       );
       if (this.gameMode === 'multiplayer' && i === 0) {
         this.net.sendShoot({
           x: bx,
-          y: muzzleY,
+          y: by,
           z: bz,
           vx,
           vy,
@@ -8774,7 +8987,7 @@ export class PapaPau3DEngine {
     life: number,
     isBossShot = false,
     pierce = false,
-    extra?: { homing?: boolean; emp?: boolean; knockback?: number; firework?: boolean },
+    extra?: { homing?: boolean; emp?: boolean; knockback?: number; firework?: boolean; precisionShot?: boolean },
   ): void {
     const mesh = new THREE.Mesh(
       this.bulletGeo,
@@ -8802,6 +9015,7 @@ export class PapaPau3DEngine {
       emp: extra?.emp,
       knockback: extra?.knockback,
       firework: extra?.firework,
+      precisionShot: extra?.precisionShot,
       mesh,
     });
   }
@@ -9272,6 +9486,52 @@ export class PapaPau3DEngine {
     }
     this.player.aimAngle = Math.atan2(targetX - this.player.x, targetZ - this.player.z);
     this.aimReticleMesh.position.set(targetX, 0.16, targetZ);
+
+    // Precision 3rd-person sniper laser sight
+    if (
+      this.status === 'PLAYING' &&
+      this.cameraMode !== 'first_person' &&
+      this.isSniperEquipped() &&
+      (this.gameMode !== 'multiplayer' || this.netAlive)
+    ) {
+      const lx = Math.sin(this.player.aimAngle);
+      const lz = Math.cos(this.player.aimAngle);
+      const startDist = this.getPlayerRadius() * 1.15;
+      const sx = this.player.x + lx * startDist;
+      const sz = this.player.z + lz * startDist;
+      const ly = this.gameMode === 'solo' && this.phase >= 3 ? 5.2 : 2.6;
+
+      let bestDist = 150;
+      const checkRayHit = (tx: number, tz: number, r: number) => {
+        const dx = tx - sx;
+        const dz = tz - sz;
+        const proj = dx * lx + dz * lz;
+        if (proj <= 0 || proj >= bestDist) return;
+        const perp = Math.hypot(tx - (sx + lx * proj), tz - (sz + lz * proj));
+        if (perp <= r + 0.7) bestDist = proj;
+      };
+      if (this.boss) checkRayHit(this.boss.x, this.boss.z, this.boss.radius);
+      for (const h of this.hunters) checkRayHit(h.x, h.z, h.radius);
+      for (const v of this.vehicles) checkRayHit(v.x, v.z, v.radius);
+      if (this.gameMode === 'multiplayer') {
+        for (const rp of this.remotePlayers.values()) {
+          if (rp.state.alive) checkRayHit(rp.x, rp.z, 2.2);
+        }
+      }
+
+      const ex = sx + lx * bestDist;
+      const ez = sz + lz * bestDist;
+      const posAttr = this.sniperLaserLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+      posAttr.setXYZ(0, sx, ly, sz);
+      posAttr.setXYZ(1, ex, ly * 0.68, ez);
+      posAttr.needsUpdate = true;
+      this.sniperLaserLine.visible = true;
+      this.sniperLaserDot.position.set(ex, ly * 0.68, ez);
+      this.sniperLaserDot.visible = true;
+    } else {
+      this.sniperLaserLine.visible = false;
+      this.sniperLaserDot.visible = false;
+    }
   }
 
   private updateSimulation(dt: number, realDt = dt): void {
@@ -9638,8 +9898,15 @@ export class PapaPau3DEngine {
       const moveSpeed = (28 + effMeters * 0.72) * furyBoost * dashBoost * relicSpeed * adminSpeed * mpSpeedMult * gravSpeedMult;
 
       if (this.cameraMode === 'first_person' && this.touchMove.aimActive) {
-        this.camYaw -= this.touchMove.aimDx * dt * 2.2;
-        this.fpPitch = Math.max(-0.85, Math.min(0.85, this.fpPitch - this.touchMove.aimDy * dt * 1.45));
+        const zoomLookMult = Math.max(
+          0.18,
+          this.camera.fov / Math.max(20, this.graphicsSettings.firstPersonFov),
+        );
+        this.camYaw -= this.touchMove.aimDx * dt * 2.2 * zoomLookMult;
+        this.fpPitch = Math.max(
+          -0.85,
+          Math.min(0.85, this.fpPitch - this.touchMove.aimDy * dt * 1.45 * zoomLookMult),
+        );
       }
 
       if (isSurging) {
@@ -10490,6 +10757,8 @@ export class PapaPau3DEngine {
         }
       }
 
+      const prevX = pb.x;
+      const prevZ = pb.z;
       pb.x += pb.vx * dt;
       pb.y += pb.vy * dt;
       pb.z += pb.vz * dt;
@@ -10561,8 +10830,14 @@ export class PapaPau3DEngine {
         const h = this.hunters[j];
         const hid = `h_${j}`;
         if (pb.pierce && pb.hitIds?.has(hid)) continue;
-        if (pb.y > 16 + pRadius && h.type !== 'drone') continue;
-        if (Math.hypot(pb.x - h.x, pb.z - h.z) < h.radius + pb.radius) {
+        if (pb.vy !== 0) {
+          const maxHitY = h.type === 'drone' ? 28 : Math.max(9, h.radius * 3.5 + 3.5);
+          if (pb.y < -1 || pb.y > maxHitY) continue;
+        } else if (pb.y > 16 + pRadius && h.type !== 'drone') {
+          continue;
+        }
+        const hitR = h.radius + pb.radius;
+        if (distSqPointToSegment2D(h.x, h.z, prevX, prevZ, pb.x, pb.z) <= hitR * hitR) {
           if (pb.pierce) pb.hitIds?.add(hid);
           else hit = true;
 
@@ -10572,8 +10847,18 @@ export class PapaPau3DEngine {
           if (this.gameMode === 'solo' && this.soloVampireMode) {
             this.player.hp = Math.min(this.player.maxHp, this.player.hp + 12);
           }
-          this.createParticles(pb.x, pb.y, pb.z, shieldReduced < 1 ? 0x38bdf8 : 0xfacc15, 6, 12);
-          triggerSpecialImpact(pb.x, pb.y, pb.z);
+          this.createParticles(
+            h.x,
+            Math.max(1.5, pb.y),
+            h.z,
+            pb.precisionShot ? 0x34d399 : shieldReduced < 1 ? 0x38bdf8 : 0xfacc15,
+            pb.precisionShot ? 10 : 6,
+            pb.precisionShot ? 18 : 12,
+          );
+          if (pb.precisionShot) {
+            this.addFloatingText(h.x, 5.2, h.z, 'PRECISÃO!', '#34d399');
+          }
+          triggerSpecialImpact(h.x, pb.y, h.z);
 
           if (pb.explosive) {
             this.screenShake = 1.2;
@@ -10600,13 +10885,17 @@ export class PapaPau3DEngine {
           const v = this.vehicles[vi];
           const vid = `v_${vi}`;
           if (pb.pierce && pb.hitIds?.has(vid)) continue;
-          if (Math.hypot(pb.x - v.x, pb.z - v.z) < v.radius + pb.radius) {
+          const vHitR = v.radius + pb.radius;
+          if (distSqPointToSegment2D(v.x, v.z, prevX, prevZ, pb.x, pb.z) <= vHitR * vHitR) {
             if (pb.pierce) pb.hitIds?.add(vid);
             else hit = true;
             v.hp -= pb.damage * this.furyMultiplier;
             v.hitFlash = 0.12;
-            this.createParticles(pb.x, pb.y, pb.z, 0xfacc15, 7, 14);
-            triggerSpecialImpact(pb.x, pb.y, pb.z);
+            this.createParticles(v.x, Math.max(1.5, pb.y), v.z, pb.precisionShot ? 0x34d399 : 0xfacc15, 7, 14);
+            if (pb.precisionShot) {
+              this.addFloatingText(v.x, 5.5, v.z, 'PRECISÃO!', '#34d399');
+            }
+            triggerSpecialImpact(v.x, pb.y, v.z);
             if (v.hp <= 0) this.destroyVehicle(v, vi);
             if (!pb.pierce) break;
           }
@@ -10618,7 +10907,8 @@ export class PapaPau3DEngine {
           const s = this.sponges[si];
           const sid = `s_${si}`;
           if (pb.pierce && pb.hitIds?.has(sid)) continue;
-          if (Math.hypot(pb.x - s.x, pb.z - s.z) < s.radius + pb.radius) {
+          const sHitR = s.radius + pb.radius;
+          if (distSqPointToSegment2D(s.x, s.z, prevX, prevZ, pb.x, pb.z) <= sHitR * sHitR) {
             if (pb.pierce) pb.hitIds?.add(sid);
             else hit = true;
             this.createParticles(s.x, 3.2, s.z, 0x34d399, 14, 18);
@@ -10638,22 +10928,29 @@ export class PapaPau3DEngine {
           if (!rp.state.alive) continue;
           if (pb.pierce && pb.hitIds?.has(rp.id)) continue;
           const rRad = this.getPlayerRadiusFor(1, rp.state.meters);
-          if (Math.hypot(pb.x - rp.x, pb.z - rp.z) < rRad + pb.radius) {
+          const rpHitR = rRad + pb.radius;
+          if (distSqPointToSegment2D(rp.x, rp.z, prevX, prevZ, pb.x, pb.z) <= rpHitR * rpHitR) {
             if (pb.pierce) pb.hitIds?.add(rp.id);
             else hit = true;
-            this.createParticles(pb.x, pb.y, pb.z, 0xfacc15, 8, 14);
-            triggerSpecialImpact(pb.x, pb.y, pb.z);
+            this.createParticles(rp.x, Math.max(1.5, pb.y), rp.z, pb.precisionShot ? 0x34d399 : 0xfacc15, 8, 14);
+            triggerSpecialImpact(rp.x, pb.y, rp.z);
             this.net.sendHit(rp.id, Math.round(pb.damage), 'weapon');
             if (!pb.pierce) break;
           }
         }
       }
 
-      if (!hit && this.boss && !(pb.pierce && pb.hitIds?.has('boss')) && Math.hypot(pb.x - this.boss.x, pb.z - this.boss.z) < this.boss.radius + pb.radius) {
-        if (pb.pierce) pb.hitIds?.add('boss');
-        else hit = true;
-        triggerSpecialImpact(pb.x, pb.y, pb.z);
-        this.damageBoss(pb.damage);
+      if (!hit && this.boss && !(pb.pierce && pb.hitIds?.has('boss'))) {
+        const bHitR = this.boss.radius + pb.radius;
+        if (distSqPointToSegment2D(this.boss.x, this.boss.z, prevX, prevZ, pb.x, pb.z) <= bHitR * bHitR) {
+          if (pb.pierce) pb.hitIds?.add('boss');
+          else hit = true;
+          if (pb.precisionShot) {
+            this.addFloatingText(this.boss.x, 8, this.boss.z, 'TIRO DE PRECISÃO!', '#34d399');
+          }
+          triggerSpecialImpact(this.boss.x, pb.y, this.boss.z);
+          this.damageBoss(pb.damage);
+        }
       }
 
       if (hit) {
@@ -11017,6 +11314,7 @@ export class PapaPau3DEngine {
       growthPct,
       weaponIndex: p.weaponIndex,
       weaponName: WEAPONS[p.weaponIndex].name,
+      weaponCategory: WEAPONS[p.weaponIndex].category,
       weaponsUnlocked: isArmed,
       unlockedNextPhase: isMp ? null : this.unlockedNextPhase,
       phasePromptOpen: isMp ? false : this.phasePromptOpen,
@@ -11124,6 +11422,22 @@ export class PapaPau3DEngine {
       panelToggles: { ...this.panelToggles },
       cameraMode: this.cameraMode,
       pointerLocked: this.pointerLocked,
+      adsActive: this.isAdsActive(),
+      adsZoomMult: Number(
+        (this.cameraMode === 'first_person'
+          ? THREE.MathUtils.lerp(1, this.getDesiredAdsZoom(), Math.max(this.adsBlend, this.isAdsActive() ? 1 : 0))
+          : 1
+        ).toFixed(1),
+      ),
+      isSniperScoped:
+        this.status === 'PLAYING' &&
+        this.cameraMode === 'first_person' &&
+        this.isSniperEquipped() &&
+        (this.isAdsActive() || this.adsBlend > 0.45),
+      sniperRangeMeters: this.computeSniperRangeMeters(),
+      frozenCursor: this.orbitPointerLockActive
+        ? { active: true, x: this.orbitLockOriginX, y: this.orbitLockOriginY }
+        : null,
       fps: this.currentFps,
       globalTheme: this.globalTheme,
       multiplayer: {
@@ -11243,7 +11557,17 @@ export class PapaPau3DEngine {
       this.cycleWeapon(e.deltaY > 0 ? 1 : -1);
       return;
     }
-    if (this.cameraMode === 'first_person') return;
+    if (this.cameraMode === 'first_person') {
+      if (this.isSniperEquipped() && this.isAdsActive()) {
+        const step = e.deltaY < 0 ? 0.5 : -0.5;
+        const nextZoom = Math.max(2.0, Math.min(8.5, Number((this.sniperZoomMult + step).toFixed(1))));
+        if (nextZoom !== this.sniperZoomMult) {
+          this.sniperZoomMult = nextZoom;
+          this.emitHudSnapshot();
+        }
+      }
+      return;
+    }
     const factor = e.deltaY > 0 ? 1.1 : 0.91;
     this.camZoom = Math.max(0.38, Math.min(3.2, this.camZoom * factor));
   };
@@ -11270,7 +11594,8 @@ export class PapaPau3DEngine {
   private onBlur = (): void => {
     this.keys = {};
     this.pointerDown = false;
-    this.orbitDragActive = false;
+    this.adsHeldMouse = false;
+    this.endRobloxOrbitDrag();
     this.activeCanvasTouches.clear();
     this.pinchStartDist = 0;
     this.touchMove.active = false;
@@ -11288,6 +11613,9 @@ export class PapaPau3DEngine {
 
   private onPointerLockChange = (): void => {
     const locked = document.pointerLockElement === this.renderer.domElement;
+    if (!locked && this.orbitPointerLockActive) {
+      this.pointerLockReason = 'none';
+    }
     if (this.pointerLocked !== locked) {
       this.pointerLocked = locked;
       this.emitHudSnapshot();
@@ -11300,42 +11628,120 @@ export class PapaPau3DEngine {
     }
   };
 
-  private onPointerMove = (e: PointerEvent): void => {
-    if (e.pointerType === 'touch') return;
-    this.pointerClientX = e.clientX;
-    this.pointerClientY = e.clientY;
+  private isSyntheticMouseAfterTouch(e: MouseEvent): boolean {
+    const caps = (e as MouseEvent & { sourceCapabilities?: { firesTouchEvents?: boolean } })
+      .sourceCapabilities;
+    if (caps?.firesTouchEvents) return true;
+    return performance.now() - this.lastCanvasTouchAt < 450;
+  }
+
+  private onMouseMove = (e: MouseEvent): void => {
+    if (this.isSyntheticMouseAfterTouch(e)) return;
+    if (!this.pointerLocked && typeof e.buttons === 'number') {
+      if ((e.buttons & 1) === 0 && this.pointerDown) this.pointerDown = false;
+      if ((e.buttons & 2) === 0) {
+        if (this.adsHeldMouse) {
+          this.adsHeldMouse = false;
+          this.emitHudSnapshot();
+        }
+        if (this.orbitPointerLockActive) {
+          this.endRobloxOrbitDrag();
+        }
+      }
+    }
+    if (this.orbitPointerLockActive) {
+      // Roblox-style: keep cursor frozen at the exact point where RMB was held
+      this.pointerClientX = this.orbitLockOriginX;
+      this.pointerClientY = this.orbitLockOriginY;
+    } else {
+      this.pointerClientX = e.clientX;
+      this.pointerClientY = e.clientY;
+    }
     this.pointerActive = true;
     if (this.status !== 'PLAYING' || this.isSoloPaused()) return;
 
     const mouseSens = this.graphicsSettings.mouseSensitivity;
     const ySign = this.graphicsSettings.invertLookY ? -1 : 1;
 
-    if (this.cameraMode === 'first_person' && this.pointerLocked) {
-      const dx = e.movementX || 0;
-      const dy = (e.movementY || 0) * ySign;
-      this.camYaw -= dx * 0.0024 * mouseSens;
-      this.fpPitch = Math.max(-0.85, Math.min(0.85, this.fpPitch - dy * 0.0022 * mouseSens));
+    if (this.cameraMode === 'first_person') {
+      const zoomLookMult = Math.max(
+        0.18,
+        this.camera.fov / Math.max(20, this.graphicsSettings.firstPersonFov),
+      );
+      if (this.pointerLocked) {
+        const dx = Math.max(-120, Math.min(120, e.movementX || 0));
+        const dy = Math.max(-120, Math.min(120, e.movementY || 0)) * ySign;
+        this.camYaw -= dx * 0.0024 * mouseSens * zoomLookMult;
+        this.fpPitch = Math.max(
+          -0.85,
+          Math.min(0.85, this.fpPitch - dy * 0.0022 * mouseSens * zoomLookMult),
+        );
+        return;
+      }
+      if (this.adsHeldMouse || this.orbitDragActive) {
+        const dx = e.clientX - this.orbitDragLastX;
+        const dy = (e.clientY - this.orbitDragLastY) * ySign;
+        this.orbitDragLastX = e.clientX;
+        this.orbitDragLastY = e.clientY;
+        this.camYaw -= dx * 0.0052 * mouseSens * zoomLookMult;
+        this.fpPitch = Math.max(
+          -0.85,
+          Math.min(0.85, this.fpPitch - dy * 0.0046 * mouseSens * zoomLookMult),
+        );
+        return;
+      }
       return;
     }
 
-    if (this.orbitDragActive) {
-      const dx = e.clientX - this.orbitDragLastX;
-      const dy = (e.clientY - this.orbitDragLastY) * ySign;
-      this.orbitDragLastX = e.clientX;
-      this.orbitDragLastY = e.clientY;
-      if (this.cameraMode === 'first_person') {
-        this.camYaw -= dx * 0.0052 * mouseSens;
-        this.fpPitch = Math.max(-0.85, Math.min(0.85, this.fpPitch - dy * 0.0046 * mouseSens));
-      } else if (!this.isFixedCameraMode()) {
-        this.camYaw -= dx * 0.0065 * mouseSens;
-        this.camPitch = Math.max(0.14, Math.min(1.42, this.camPitch + dy * 0.0055 * mouseSens));
+    if ((this.orbitPointerLockActive || this.orbitDragActive) && !this.isFixedCameraMode()) {
+      let dx: number;
+      let dy: number;
+      if (this.pointerLocked) {
+        dx = Math.max(-120, Math.min(120, e.movementX || 0));
+        dy = Math.max(-120, Math.min(120, e.movementY || 0)) * ySign;
+      } else {
+        dx = e.clientX - this.orbitDragLastX;
+        dy = (e.clientY - this.orbitDragLastY) * ySign;
+        this.orbitDragLastX = e.clientX;
+        this.orbitDragLastY = e.clientY;
       }
+      this.camYaw -= dx * 0.0065 * mouseSens;
+      this.camPitch = Math.max(0.14, Math.min(1.42, this.camPitch + dy * 0.0055 * mouseSens));
     }
   };
 
-  private onPointerDown = (e: PointerEvent): void => {
-    if (e.pointerType === 'touch' || this.status !== 'PLAYING' || this.isSoloPaused()) return;
-    if (e.button === 2 || e.button === 1 || (e.button === 0 && e.altKey)) {
+  private onMouseDown = (e: MouseEvent): void => {
+    if (this.isSyntheticMouseAfterTouch(e) || this.status !== 'PLAYING' || this.isSoloPaused()) return;
+    if (e.button === 2) {
+      if (this.cameraMode === 'first_person') {
+        this.adsHeldMouse = true;
+        this.orbitDragLastX = e.clientX;
+        this.orbitDragLastY = e.clientY;
+        if (!this.pointerLocked) {
+          this.requestCanvasPointerLock('fps');
+        }
+        this.emitHudSnapshot();
+        return;
+      }
+      if (!this.isFixedCameraMode()) {
+        this.orbitDragActive = true;
+        this.orbitPointerLockActive = true;
+        this.orbitLockOriginX = e.clientX;
+        this.orbitLockOriginY = e.clientY;
+        this.orbitDragLastX = e.clientX;
+        this.orbitDragLastY = e.clientY;
+        this.pointerClientX = e.clientX;
+        this.pointerClientY = e.clientY;
+        this.pointerActive = true;
+        this.renderer.domElement.style.cursor = 'none';
+        if (!this.pointerLocked) {
+          this.requestCanvasPointerLock('roblox_orbit');
+        }
+        this.emitHudSnapshot();
+      }
+      return;
+    }
+    if (e.button === 1 || (e.button === 0 && e.altKey)) {
       if (!this.isFixedCameraMode()) {
         this.orbitDragActive = true;
         this.orbitDragLastX = e.clientX;
@@ -11345,23 +11751,40 @@ export class PapaPau3DEngine {
     }
     if (e.button === 0) {
       if (this.cameraMode === 'first_person' && !this.pointerLocked) {
-        this.requestCanvasPointerLock();
+        this.requestCanvasPointerLock('fps');
       }
       this.pointerDown = true;
       this.pointerActive = true;
-      this.pointerClientX = e.clientX;
-      this.pointerClientY = e.clientY;
+      if (!this.orbitPointerLockActive) {
+        this.pointerClientX = e.clientX;
+        this.pointerClientY = e.clientY;
+      }
       if (this.isWeaponsUnlocked()) this.firePlayerWeapon();
       else this.triggerDash();
     }
   };
 
-  private onPointerUp = (): void => {
-    this.pointerDown = false;
-    this.orbitDragActive = false;
+  private onMouseUp = (e: MouseEvent): void => {
+    if (this.isSyntheticMouseAfterTouch(e)) return;
+    if (e.button === 0) {
+      this.pointerDown = false;
+    }
+    if (e.button === 2) {
+      if (this.adsHeldMouse) {
+        this.adsHeldMouse = false;
+        this.emitHudSnapshot();
+      }
+      if (this.orbitPointerLockActive) {
+        this.endRobloxOrbitDrag();
+      }
+    }
+    if ((e.buttons & 2) === 0 && (e.buttons & 4) === 0) {
+      this.orbitDragActive = false;
+    }
   };
 
   private onCanvasTouchStart = (e: TouchEvent): void => {
+    this.lastCanvasTouchAt = performance.now();
     if (this.status !== 'PLAYING' || this.isSoloPaused()) return;
     e.preventDefault();
     for (const t of Array.from(e.changedTouches)) {
@@ -11375,11 +11798,16 @@ export class PapaPau3DEngine {
   };
 
   private onCanvasTouchMove = (e: TouchEvent): void => {
+    this.lastCanvasTouchAt = performance.now();
     if (this.status !== 'PLAYING' || this.isSoloPaused()) return;
     e.preventDefault();
     const touchSens = this.graphicsSettings.touchSensitivity;
     const ySign = this.graphicsSettings.invertLookY ? -1 : 1;
     if (this.activeCanvasTouches.size === 1) {
+      const zoomLookMult =
+        this.cameraMode === 'first_person'
+          ? Math.max(0.18, this.camera.fov / Math.max(20, this.graphicsSettings.firstPersonFov))
+          : 1;
       for (const t of Array.from(e.changedTouches)) {
         const prev = this.activeCanvasTouches.get(t.identifier);
         if (prev) {
@@ -11388,8 +11816,11 @@ export class PapaPau3DEngine {
           prev.x = t.clientX;
           prev.y = t.clientY;
           if (this.cameraMode === 'first_person') {
-            this.camYaw -= dx * 0.0065 * touchSens;
-            this.fpPitch = Math.max(-0.85, Math.min(0.85, this.fpPitch - dy * 0.0055 * touchSens));
+            this.camYaw -= dx * 0.0065 * touchSens * zoomLookMult;
+            this.fpPitch = Math.max(
+              -0.85,
+              Math.min(0.85, this.fpPitch - dy * 0.0055 * touchSens * zoomLookMult),
+            );
           } else if (!this.isFixedCameraMode()) {
             this.camYaw -= dx * 0.0075 * touchSens;
             this.camPitch = Math.max(0.14, Math.min(1.42, this.camPitch + dy * 0.006 * touchSens));
@@ -11415,6 +11846,7 @@ export class PapaPau3DEngine {
   };
 
   private onCanvasTouchEnd = (e: TouchEvent): void => {
+    this.lastCanvasTouchAt = performance.now();
     for (const t of Array.from(e.changedTouches)) {
       this.activeCanvasTouches.delete(t.identifier);
     }
@@ -11437,17 +11869,16 @@ export class PapaPau3DEngine {
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
     window.addEventListener('resize', this.onResize);
-    window.addEventListener('pointermove', this.onPointerMove);
+    window.addEventListener('mousemove', this.onMouseMove);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
-    this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
+    this.renderer.domElement.addEventListener('mousedown', this.onMouseDown);
     this.renderer.domElement.addEventListener('contextmenu', this.onContextMenu);
     this.renderer.domElement.addEventListener('wheel', this.onWheel, { passive: true });
     this.renderer.domElement.addEventListener('touchstart', this.onCanvasTouchStart, { passive: false });
     this.renderer.domElement.addEventListener('touchmove', this.onCanvasTouchMove, { passive: false });
     this.renderer.domElement.addEventListener('touchend', this.onCanvasTouchEnd);
     this.renderer.domElement.addEventListener('touchcancel', this.onCanvasTouchEnd);
-    window.addEventListener('pointerup', this.onPointerUp);
-    window.addEventListener('pointercancel', this.onPointerUp);
+    window.addEventListener('mouseup', this.onMouseUp);
   }
 
   private afterDraw(cb: () => void): void {
@@ -11480,6 +11911,18 @@ export class PapaPau3DEngine {
     this.syncCameraVisibility();
 
     if (this.cameraMode === 'first_person') {
+      const targetAds = this.isAdsActive() ? 1 : 0;
+      this.adsBlend = THREE.MathUtils.damp(this.adsBlend, targetAds, 14, dt);
+      if (this.adsBlend < 0.002 && targetAds === 0) this.adsBlend = 0;
+
+      const baseFov = this.graphicsSettings.firstPersonFov;
+      const desiredFov = baseFov / THREE.MathUtils.lerp(1, this.getDesiredAdsZoom(), this.adsBlend);
+      if (Math.abs(this.camera.fov - desiredFov) > 0.04) {
+        this.camera.fov = desiredFov;
+        this.camera.updateProjectionMatrix();
+      }
+      this.syncCameraVisibility();
+
       const eyeY = hoverCamY + visualScale * 3.15;
       const forwardX = -Math.sin(this.camYaw);
       const forwardZ = -Math.cos(this.camYaw);
@@ -11502,12 +11945,16 @@ export class PapaPau3DEngine {
         this.fpRecoil = THREE.MathUtils.damp(this.fpRecoil, 0, 14, dt);
         if (this.fpWeaponAnchor.visible) {
           const moveMag = Math.min(1, Math.hypot(this.player.vx, this.player.vz) / 14);
-          const bobX = Math.cos(this.player.walkCycle * 0.5) * 0.022 * moveMag;
-          const bobY = Math.abs(Math.sin(this.player.walkCycle)) * 0.024 * moveMag;
+          const bobScale = 1 - this.adsBlend * 0.72;
+          const bobX = Math.cos(this.player.walkCycle * 0.5) * 0.022 * moveMag * bobScale;
+          const bobY = Math.abs(Math.sin(this.player.walkCycle)) * 0.024 * moveMag * bobScale;
+          const basePosX = THREE.MathUtils.lerp(0.44, 0.0, this.adsBlend);
+          const basePosY = THREE.MathUtils.lerp(-0.34, -0.21, this.adsBlend);
+          const basePosZ = THREE.MathUtils.lerp(-0.78, -0.58, this.adsBlend);
           this.fpWeaponAnchor.position.set(
-            0.44 + bobX,
-            -0.34 - bobY + this.fpRecoil * 0.025,
-            -0.78 + this.fpRecoil * 0.11,
+            basePosX + bobX,
+            basePosY - bobY + this.fpRecoil * 0.025,
+            basePosZ + this.fpRecoil * 0.11,
           );
           this.fpWeaponAnchor.rotation.set(this.fpRecoil * 0.12, 0, -bobX * 0.8);
           if (this.fpWeaponSpinGroup) {
@@ -11521,6 +11968,14 @@ export class PapaPau3DEngine {
       this.keyLight.position.set(this.player.x + 65, 130, this.player.z + 45);
       this.keyLight.target.position.set(this.player.x, 0, this.player.z);
     } else {
+      if (this.adsBlend > 0) {
+        this.adsBlend = 0;
+        const baseThirdFov = this.graphicsSettings.thirdPersonFov;
+        if (Math.abs(this.camera.fov - baseThirdFov) > 0.04) {
+          this.camera.fov = baseThirdFov;
+          this.camera.updateProjectionMatrix();
+        }
+      }
       let targetYaw = this.camYaw;
       let targetPitch = this.camPitch;
       let baseDist = (25 + visualScale * 7.2) * this.camZoom;
@@ -11752,17 +12207,16 @@ export class PapaPau3DEngine {
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
     window.removeEventListener('resize', this.onResize);
-    window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('mousemove', this.onMouseMove);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
-    this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
+    this.renderer.domElement.removeEventListener('mousedown', this.onMouseDown);
     this.renderer.domElement.removeEventListener('contextmenu', this.onContextMenu);
     this.renderer.domElement.removeEventListener('wheel', this.onWheel);
     this.renderer.domElement.removeEventListener('touchstart', this.onCanvasTouchStart);
     this.renderer.domElement.removeEventListener('touchmove', this.onCanvasTouchMove);
     this.renderer.domElement.removeEventListener('touchend', this.onCanvasTouchEnd);
     this.renderer.domElement.removeEventListener('touchcancel', this.onCanvasTouchEnd);
-    window.removeEventListener('pointerup', this.onPointerUp);
-    window.removeEventListener('pointercancel', this.onPointerUp);
+    window.removeEventListener('mouseup', this.onMouseUp);
 
     this.net.disconnect();
     this.sound.dispose();

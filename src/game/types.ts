@@ -31,6 +31,7 @@ import type {
   GlobalThemeId,
 } from './adminAbuseEvents';
 import type { AnnouncementAudience, PanelRole, RoomTier } from './panelActions';
+import type { WeaponCategory } from './weapons';
 
 export type ItemId =
   | 'medkit'
@@ -449,6 +450,7 @@ export interface HudSnapshot {
   growthPct: number;
   weaponIndex: number;
   weaponName: string;
+  weaponCategory: WeaponCategory;
   weaponsUnlocked: boolean;
   unlockedNextPhase: GamePhase | null;
   phasePromptOpen: boolean;
@@ -478,6 +480,11 @@ export interface HudSnapshot {
   weaponsPhase1: boolean;
   cameraMode: CameraMode;
   pointerLocked: boolean;
+  adsActive: boolean;
+  adsZoomMult: number;
+  isSniperScoped: boolean;
+  sniperRangeMeters: number | null;
+  frozenCursor: { active: boolean; x: number; y: number } | null;
   fps: number;
   globalTheme: ActiveGlobalThemeState | null;
   multiplayer: MultiplayerHudState;
