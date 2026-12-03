@@ -4,7 +4,8 @@
   "webDir": "dist",
   "backgroundColor": "#09090b",
   "server": {
-    "androidScheme": "https",
+    "url": "https://papapau3d.onrender.com",
+    "errorPath": "offline.html",
     "cleartext": true
   },
   "android": {

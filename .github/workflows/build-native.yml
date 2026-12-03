@@ -73,11 +73,7 @@ jobs:
           npm install --no-save electron electron-builder
 
       - name: Build Windows EXE (Portable Leve)
-        env:
-          VITE_SERVER_URL: ${{ github.event.inputs.server_url || 'https://papapau3d.onrender.com' }}
-        run: |
-          npm run build
-          npx electron-builder --config electron-builder.json --win --publish never
+        run: npx electron-builder --config electron-builder.json --win --publish never
 
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4

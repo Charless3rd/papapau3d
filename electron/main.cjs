@@ -1,77 +1,25 @@
 const { app, BrowserWindow, shell } = require('electron');
 const fs = require('fs');
-const http = require('http');
 const path = require('path');
 
+const SERVER_URL = (
+  process.env.PAPA_PAU_SERVER_URL || 'https://papapau3d.onrender.com'
+)
+  .trim()
+  .replace(/\/+$/, '');
+
 let mainWindow = null;
-let staticServer = null;
 
-const MIME_TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.mjs': 'application/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.webmanifest': 'application/manifest+json; charset=utf-8',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-  '.webp': 'image/webp',
-  '.wasm': 'application/wasm',
-  '.txt': 'text/plain; charset=utf-8',
-};
-
-function startStaticServer() {
+function resolveAppAsset(...segments) {
   const appRoot = app.getAppPath();
-  const distDir = path.join(appRoot, 'dist');
-  const indexPath = path.join(distDir, 'index.html');
-
-  return new Promise((resolve, reject) => {
-    const server = http.createServer((req, res) => {
-      const rawUrl = (req.url || '/').split('?')[0];
-      let relPath = decodeURIComponent(rawUrl);
-      if (relPath === '/' || !relPath) {
-        relPath = '/index.html';
-      }
-
-      const candidate = path.normalize(path.join(distDir, relPath));
-      const targetPath =
-        candidate.startsWith(distDir) &&
-        fs.existsSync(candidate) &&
-        fs.statSync(candidate).isFile()
-          ? candidate
-          : indexPath;
-
-      fs.readFile(targetPath, (err, content) => {
-        if (err) {
-          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-          res.end('Arquivo não encontrado');
-          return;
-        }
-        const ext = path.extname(targetPath).toLowerCase();
-        res.writeHead(200, {
-          'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-          'Cache-Control': 'no-cache',
-        });
-        res.end(content);
-      });
-    });
-
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      staticServer = server;
-      const addr = server.address();
-      const port = typeof addr === 'object' && addr ? addr.port : 3000;
-      resolve(`http://127.0.0.1:${port}`);
-    });
-  });
+  const candidate = path.join(appRoot, ...segments);
+  if (fs.existsSync(candidate)) return candidate;
+  return path.join(__dirname, '..', ...segments);
 }
 
-function createWindow(startUrl) {
-  const appRoot = app.getAppPath();
-  const iconPath = path.join(appRoot, 'dist', 'pwa-512x512.png');
+function createWindow() {
+  const iconPath = resolveAppAsset('public', 'pwa-512x512.png');
+  const offlinePath = resolveAppAsset('public', 'offline.html');
 
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -101,9 +49,24 @@ function createWindow(startUrl) {
       event.preventDefault();
       mainWindow.setFullScreen(!mainWindow.isFullScreen());
     }
+    if (input.type === 'keyDown' && input.key === 'F5' && mainWindow) {
+      event.preventDefault();
+      mainWindow.loadURL(SERVER_URL);
+    }
   });
 
-  mainWindow.loadURL(startUrl);
+  mainWindow.webContents.on(
+    'did-fail-load',
+    (_event, errorCode, _errorDescription, validatedURL, isMainFrame) => {
+      if (!isMainFrame || errorCode === -3) return;
+      if (validatedURL && validatedURL.startsWith('file://')) return;
+      if (mainWindow && fs.existsSync(offlinePath)) {
+        mainWindow.loadFile(offlinePath);
+      }
+    },
+  );
+
+  mainWindow.loadURL(SERVER_URL);
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -120,16 +83,11 @@ if (!gotSingleInstanceLock) {
     }
   });
 
-  app.whenReady().then(async () => {
-    const startUrl = await startStaticServer();
-    createWindow(startUrl);
+  app.whenReady().then(() => {
+    createWindow();
   });
 
   app.on('window-all-closed', () => {
-    if (staticServer) {
-      staticServer.close();
-      staticServer = null;
-    }
     app.quit();
   });
 }
