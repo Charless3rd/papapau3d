@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="70%">
+      <stop offset="0%" stop-color="#065f46" />
+      <stop offset="55%" stop-color="#06281e" />
+      <stop offset="100%" stop-color="#09090b" />
+    </radialGradient>
+    <linearGradient id="moon" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a" />
+      <stop offset="100%" stop-color="#f59e0b" />
+    </linearGradient>
+    <linearGradient id="beast" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#34d399" />
+      <stop offset="100%" stop-color="#059669" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="108" fill="url(#bg)" />
+  <circle cx="256" cy="240" r="168" fill="url(#moon)" opacity="0.22" />
+  <circle cx="256" cy="240" r="146" stroke="#fbbf24" stroke-width="6" opacity="0.55" />
+  <!-- Stylized monster head -->
+  <path d="M126 270 C126 178 184 128 256 128 C328 128 386 178 386 270 C386 346 332 386 256 386 C180 386 126 346 126 270 Z" fill="url(#beast)" stroke="#09090b" stroke-width="10" />
+  <!-- Horns / ears -->
+  <path d="M150 182 L116 112 L192 146 Z" fill="#fbbf24" stroke="#09090b" stroke-width="8" stroke-linejoin="round" />
+  <path d="M362 182 L396 112 L320 146 Z" fill="#fbbf24" stroke="#09090b" stroke-width="8" stroke-linejoin="round" />
+  <!-- Glowing eyes -->
+  <ellipse cx="206" cy="236" rx="22" ry="26" fill="#09090b" />
+  <ellipse cx="306" cy="236" rx="22" ry="26" fill="#09090b" />
+  <circle cx="210" cy="232" r="9" fill="#fef08a" />
+  <circle cx="310" cy="232" r="9" fill="#fef08a" />
+  <!-- Grin + fangs -->
+  <path d="M178 292 Q256 348 334 292 Q302 356 256 356 Q210 356 178 292 Z" fill="#09090b" />
+  <path d="M202 298 L218 332 L234 306 Z" fill="#ffffff" />
+  <path d="M310 298 L294 332 L278 306 Z" fill="#ffffff" />
+  <!-- Crown badge -->
+  <path d="M206 132 L222 92 L256 116 L290 92 L306 132 Z" fill="#fbbf24" stroke="#09090b" stroke-width="7" stroke-linejoin="round" />
+</svg>

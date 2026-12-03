@@ -38,6 +38,7 @@ import {
 } from './game/types';
 import { GameHUD } from './components/GameHUD';
 import { ChangelogModal, ChangelogTableCard } from './components/ChangelogPanel';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import {
   AdminAbuseModal,
   AdminModal,
@@ -759,6 +760,8 @@ export default function App() {
       {/* Isolated WebGL Mount Container */}
       <div ref={mountRef} className="fixed inset-0 w-full h-full" />
 
+      <OfflineIndicator />
+
       {/* Global Theme Atmospheric Vignette Overlay */}
       {activeThemeDef && (
         <div
@@ -1013,7 +1016,8 @@ export default function App() {
                 </div>
               )}
             </div>
-            <div className="flex justify-end gap-1.5 sm:gap-2 shrink-0">
+            <div className="flex justify-end flex-wrap gap-1.5 sm:gap-2 shrink-0">
+              <PWAInstallButton accentHex={activeThemeDef?.ui.accentHex} />
               {authUser && (
                 <button
                   onClick={handleLogout}
