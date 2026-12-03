@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Crown, Lock, LogOut, RefreshCw, Trophy, UserCheck, Users } from 'lucide-react';
+import { Crown, Lock, LogOut, Palette, RefreshCw, Trophy, UserCheck, Users } from 'lucide-react';
 import { PapaPau3DEngine } from './game/engine';
 import {
   AuthUser,
@@ -8,12 +8,15 @@ import {
   PhaseBannerInfo,
   RankEntry,
   RemoteTagLabel,
+  SKIN_CATALOG,
+  SkinId,
 } from './game/types';
 import { GameHUD } from './components/GameHUD';
-import { AdminModal, InventoryModal, RankingModal } from './components/Modals';
+import { AdminModal, InventoryModal, RankingModal, SkinsModal } from './components/Modals';
 
 const RANK_STORAGE_KEY = 'papapau3d_ranking_v1';
 const NAME_STORAGE_KEY = 'papapau3d_player_name_v1';
+const SKIN_STORAGE_KEY = 'papapau3d_skin_v1';
 
 const SERVER_BASE =
   (import.meta.env.VITE_SERVER_URL as string | undefined)?.trim().replace(/\/+$/, '') || '';
@@ -21,6 +24,7 @@ const SERVER_BASE =
 const INITIAL_HUD: HudSnapshot = {
   status: 'MENU',
   phase: 1,
+  skinId: 'papa_pau',
   meters: 1.0,
   hp: 100,
   maxHp: 100,
@@ -29,6 +33,9 @@ const INITIAL_HUD: HudSnapshot = {
   phase2Goal: 35,
   demolishedCount: 0,
   totalBuildings: 0,
+  phaseProgress: 0,
+  phaseGoal: 100,
+  phaseObjectiveLabel: 'evolução',
   furyMultiplier: 1.0,
   stageName: 'Fase 1: Faminto da Floresta',
   nextStageLabel: 'Chefão em 25m · Fase 2: 100m',
@@ -114,9 +121,20 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [musicOn, setMusicOn] = useState(true);
   const [showInventory, setShowInventory] = useState(false);
+  const [showSkins, setShowSkins] = useState(false);
   const [showAdmin, setShowAdmin] = useState(false);
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const [showRanking, setShowRanking] = useState(false);
+
+  const [selectedSkin, setSelectedSkin] = useState<SkinId>(() => {
+    try {
+      const saved = localStorage.getItem(SKIN_STORAGE_KEY) as SkinId | null;
+      if (saved && SKIN_CATALOG.some((s) => s.id === saved)) return saved;
+    } catch {
+      // Ignore storage error
+    }
+    return 'papa_pau';
+  });
 
   const [authChecked, setAuthChecked] = useState(false);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
@@ -198,6 +216,7 @@ export default function App() {
       onPhaseBanner: (info) => setBanner(info),
     });
     engineRef.current = engine;
+    engine.setSkin(selectedSkin);
     refreshAuth();
 
     return () => {
@@ -205,6 +224,17 @@ export default function App() {
       engineRef.current = null;
     };
   }, [refreshAuth]);
+
+  const handleSelectSkin = useCallback((skinId: SkinId) => {
+    setSelectedSkin(skinId);
+    engineRef.current?.setSkin(skinId);
+    engineRef.current?.sound.playMilestone();
+    try {
+      localStorage.setItem(SKIN_STORAGE_KEY, skinId);
+    } catch {
+      // Ignore storage error
+    }
+  }, []);
 
   useEffect(() => {
     engineRef.current?.setAdminUnlocked(Boolean(authUser?.isAdmin));
@@ -348,6 +378,7 @@ export default function App() {
   const handleStart = useCallback(() => {
     if (!authUser) return;
     setShowInventory(false);
+    setShowSkins(false);
     setShowAdmin(false);
     setShowRanking(false);
     engineRef.current?.startNewGame();
@@ -357,6 +388,7 @@ export default function App() {
     (forcedCode?: string) => {
       if (!authUser) return;
       setShowInventory(false);
+      setShowSkins(false);
       setShowAdmin(false);
       setShowRanking(false);
       const code = (forcedCode ?? roomCode).trim().toUpperCase() || 'ARENA1';
@@ -375,7 +407,8 @@ export default function App() {
         hud.status === 'MENU' &&
         authUser &&
         (e.code === 'Enter' || e.code === 'Space') &&
-        !showRanking
+        !showRanking &&
+        !showSkins
       ) {
         e.preventDefault();
         handleStart();
@@ -386,13 +419,14 @@ export default function App() {
       }
       if (e.code === 'Escape') {
         setShowInventory(false);
+        setShowSkins(false);
         setShowAdmin(false);
         setShowRanking(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hud.status, authUser, showRanking, handleStart]);
+  }, [hud.status, authUser, showRanking, showSkins, handleStart]);
 
   const handleSaveName = (name: string) => {
     setPlayerName(name);
@@ -475,6 +509,7 @@ export default function App() {
           onToggleCamera={() => engineRef.current?.toggleCameraMode()}
           onCycleWeapon={() => engineRef.current?.cycleWeapon()}
           onOpenInventory={() => setShowInventory(true)}
+          onOpenSkins={() => setShowSkins(true)}
           onOpenAdmin={() => setShowAdmin(true)}
           onLeaveRoom={() => engineRef.current?.leaveToMenu()}
           onUseSkill={(slot) => engineRef.current?.useSkill(slot)}
@@ -515,6 +550,13 @@ export default function App() {
                 <span>Deslogar</span>
               </button>
             )}
+            <button
+              onClick={() => setShowSkins(true)}
+              className="bg-zinc-950/88 hover:bg-zinc-900 border border-emerald-400/75 rounded-xl px-3.5 py-2 text-emerald-300 font-game text-sm flex items-center gap-2 shadow-lg transition active:scale-95 cursor-pointer"
+            >
+              <Palette className="w-4 h-4" />
+              <span>Skins</span>
+            </button>
             <button
               onClick={() => setShowRanking(true)}
               className="bg-zinc-950/88 hover:bg-zinc-900 border border-amber-400/75 rounded-xl px-3.5 py-2 text-amber-300 font-game text-sm flex items-center gap-2 shadow-lg transition active:scale-95 cursor-pointer"
@@ -682,6 +724,20 @@ export default function App() {
                       </button>
                     )}
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowSkins(true)}
+                    className="w-full bg-zinc-950 hover:bg-zinc-900 border border-emerald-400/50 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs transition cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2 text-emerald-300 font-game">
+                      <Palette className="w-4 h-4" />
+                      <span>Skin 3D Equipada:</span>
+                    </span>
+                    <span className="font-bold text-amber-300 truncate">
+                      {SKIN_CATALOG.find((s) => s.id === selectedSkin)?.name ?? 'Papa-Pau Clássico'}
+                    </span>
+                  </button>
 
                   <div>
                     <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
@@ -881,6 +937,14 @@ export default function App() {
             })
           }
           onMpAction={(action) => engineRef.current?.adminTriggerAction(action)}
+        />
+      )}
+
+      {showSkins && (
+        <SkinsModal
+          currentSkinId={selectedSkin}
+          onSelectSkin={handleSelectSkin}
+          onClose={() => setShowSkins(false)}
         />
       )}
 

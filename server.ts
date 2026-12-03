@@ -3,7 +3,8 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import express, { Request, Response } from 'express';
+import express from 'express';
+import type { Request, Response } from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -82,6 +83,7 @@ interface AccountStore {
 interface ServerPlayer {
   id: string;
   name: string;
+  skinId: string;
   isAdmin: boolean;
   colorHex: number;
   colorCss: string;
@@ -367,10 +369,31 @@ function getOrCreateRoom(rawCode: unknown): RoomState | null {
   return room;
 }
 
+const VALID_SKIN_IDS = new Set([
+  'papa_pau',
+  'papa_crimson',
+  'papa_gold',
+  'papa_cyber',
+  'papa_toxic',
+  'el_rubio',
+  'suit_black',
+  'suit_white',
+  'exu_bolinha',
+  'exu_caveira',
+  'ze_pilintra',
+  'corvo_67',
+]);
+
+function sanitizeSkinId(raw: unknown): string {
+  if (typeof raw === 'string' && VALID_SKIN_IDS.has(raw)) return raw;
+  return 'papa_pau';
+}
+
 function serializePlayer(p: ServerPlayer) {
   return {
     id: p.id,
     name: p.name,
+    skinId: p.skinId,
     colorHex: p.colorHex,
     colorCss: p.colorCss,
     x: Number(p.x.toFixed(2)),
@@ -720,6 +743,7 @@ async function startServer(): Promise<void> {
         const player: ServerPlayer = {
           id: playerId,
           name: displayName,
+          skinId: sanitizeSkinId(msg.skinId),
           isAdmin: adminFlag,
           colorHex: palette.hex,
           colorCss: palette.css,
@@ -799,6 +823,9 @@ async function startServer(): Promise<void> {
         actor.weaponIndex = Math.floor(clamp(Number(msg.weaponIndex), 0, maxWeaponIdx));
         actor.furyActive = Boolean(msg.furyActive);
         actor.shieldActive = Boolean(msg.shieldActive);
+        if (typeof msg.skinId === 'string') {
+          actor.skinId = sanitizeSkinId(msg.skinId);
+        }
 
         const nextMeters = clamp(Number(msg.meters), 1.0, 500000.0);
         if (nextMeters >= actor.meters && nextMeters - actor.meters <= 3500) {

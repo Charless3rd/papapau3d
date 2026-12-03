@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Backpack,
   Bomb,
+  Check,
   Crosshair,
   Crown,
   Flame,
@@ -10,6 +11,7 @@ import {
   HeartPulse,
   Magnet,
   Megaphone,
+  Palette,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -35,6 +37,9 @@ import {
   ITEM_CATALOG,
   PHASE_META,
   RankEntry,
+  SKIN_CATALOG,
+  SkinDef,
+  SkinId,
 } from '../game/types';
 
 interface InventoryModalProps {
@@ -1023,6 +1028,173 @@ export const RankingModal: React.FC<RankingModalProps> = ({
           >
             Salvar
           </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface SkinsModalProps {
+  currentSkinId: SkinId;
+  onSelectSkin: (skinId: SkinId) => void;
+  onClose: () => void;
+}
+
+const SkinAvatarPreview: React.FC<{ skin: SkinDef }> = ({ skin }) => {
+  const hasHat = skin.id === 'exu_bolinha' || skin.id === 'exu_caveira' || skin.id === 'ze_pilintra';
+  const hasShades = skin.id === 'el_rubio' || skin.id === 'suit_black' || skin.id === 'suit_white';
+  const hasSuit =
+    hasHat || hasShades || skin.id === 'corvo_67';
+  const isBlonde = skin.id === 'el_rubio';
+  const isCrow = skin.id === 'corvo_67';
+  const isPapa = skin.category === 'papa';
+
+  return (
+    <svg viewBox="0 0 64 64" className="w-14 h-14 shrink-0" aria-hidden="true">
+      <rect x="4" y="4" width="56" height="56" rx="14" fill="#09090b" stroke="#27272a" strokeWidth="2" />
+      {/* Torso / Suit */}
+      <path
+        d="M16 56 C16 42, 48 42, 48 56 Z"
+        fill={hasSuit ? skin.secondaryCss : skin.primaryCss}
+      />
+      {hasSuit && (
+        <>
+          <polygon points="28,44 36,44 32,56" fill="#f8fafc" />
+          <polygon points="30,45 34,45 32,55" fill={skin.accentCss} />
+        </>
+      )}
+      {isBlonde && (
+        <path d="M23 44 Q32 50 41 44" fill="none" stroke="#facc15" strokeWidth="2.5" />
+      )}
+      {/* Head */}
+      <rect x="21" y="18" width="22" height="22" rx="6" fill={skin.primaryCss} />
+      {/* Papa-Pau hair spikes */}
+      {isPapa && (
+        <g fill={skin.secondaryCss}>
+          <polygon points="24,18 27,10 30,18" />
+          <polygon points="30,18 32,8 34,18" />
+          <polygon points="34,18 37,10 40,18" />
+        </g>
+      )}
+      {/* El Rubio hair */}
+      {isBlonde && (
+        <rect x="20" y="14" width="24" height="7" rx="3" fill="#fde047" />
+      )}
+      {/* Fedora / Cartola / Panamá */}
+      {hasHat && (
+        <g>
+          <rect x="13" y="17" width="38" height="4" rx="2" fill={skin.secondaryCss} stroke="#18181b" strokeWidth="0.8" />
+          <rect x="20" y="8" width="24" height="10" rx="2" fill={skin.secondaryCss} stroke="#18181b" strokeWidth="0.8" />
+          <rect x="20" y="14" width="24" height="3" fill={skin.accentCss} />
+        </g>
+      )}
+      {/* Eyes or Shades */}
+      {hasShades ? (
+        <g>
+          <rect x="22" y="25" width="9" height="6" rx="1.5" fill="#09090b" stroke={skin.accentCss} strokeWidth="0.9" />
+          <rect x="33" y="25" width="9" height="6" rx="1.5" fill="#09090b" stroke={skin.accentCss} strokeWidth="0.9" />
+          <line x1="31" y1="27" x2="33" y2="27" stroke="#facc15" strokeWidth="1.5" />
+        </g>
+      ) : (
+        <g>
+          <circle cx="27" cy="28" r="2.7" fill={skin.eyeCss} />
+          <circle cx="37" cy="28" r="2.7" fill={skin.eyeCss} />
+        </g>
+      )}
+      {/* Crow Beak */}
+      {isCrow && (
+        <polygon points="29,31 35,31 32,37" fill="#facc15" />
+      )}
+    </svg>
+  );
+};
+
+export const SkinsModal: React.FC<SkinsModalProps> = ({
+  currentSkinId,
+  onSelectSkin,
+  onClose,
+}) => {
+  const [filter, setFilter] = useState<'all' | 'papa' | 'chefes' | 'terno'>('all');
+
+  const items =
+    filter === 'all' ? SKIN_CATALOG : SKIN_CATALOG.filter((s) => s.category === filter);
+
+  return (
+    <div className="fixed inset-0 bg-zinc-950/85 flex items-center justify-center p-4 z-50">
+      <div className="max-w-2xl w-full max-h-[90vh] flex flex-col bg-zinc-900 border-2 border-amber-400/80 rounded-3xl p-5 sm:p-6 text-white shadow-2xl">
+        <div className="flex justify-between items-center mb-3 shrink-0">
+          <div className="flex items-center gap-2.5">
+            <Palette className="w-6 h-6 text-amber-300" />
+            <div>
+              <h2 className="font-game text-xl sm:text-2xl text-amber-300 leading-none">
+                Menu de Skins 3D
+              </h2>
+              <p className="text-xs text-zinc-400 mt-1">
+                Escolha o visual do seu personagem (visível no Solo e Multiplayer)
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 rounded-xl px-3 py-1.5 text-sm font-medium flex items-center gap-1"
+          >
+            <X className="w-4 h-4" />
+            <span>Fechar</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3 shrink-0">
+          {[
+            { id: 'all' as const, label: `Todas (${SKIN_CATALOG.length})` },
+            { id: 'papa' as const, label: 'Paletas Papa-Pau' },
+            { id: 'terno' as const, label: 'Terno & Exus' },
+            { id: 'chefes' as const, label: 'El Rubio & Chefes' },
+          ].map((tabItem) => (
+            <button
+              key={tabItem.id}
+              onClick={() => setFilter(tabItem.id)}
+              className={`py-2 px-2 rounded-xl font-game text-xs transition ${
+                filter === tabItem.id
+                  ? 'bg-amber-400 text-zinc-950 font-bold'
+                  : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+              }`}
+            >
+              {tabItem.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {items.map((skin) => {
+            const equipped = skin.id === currentSkinId;
+            return (
+              <button
+                key={skin.id}
+                onClick={() => onSelectSkin(skin.id)}
+                className={`text-left rounded-2xl border-2 p-3 flex items-center gap-3 transition cursor-pointer ${
+                  equipped
+                    ? 'bg-amber-950/50 border-amber-400 shadow-lg'
+                    : 'bg-zinc-950 border-zinc-800 hover:border-zinc-500'
+                }`}
+              >
+                <SkinAvatarPreview skin={skin} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-game text-sm sm:text-base text-white truncate">
+                      {skin.name}
+                    </span>
+                    {equipped && (
+                      <span className="bg-emerald-500 text-zinc-950 text-[10px] font-bold px-2 py-0.5 rounded-lg flex items-center gap-1 shrink-0">
+                        <Check className="w-3 h-3" />
+                        <span>EQUIPADA</span>
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-zinc-400 mt-1 line-clamp-2">{skin.desc}</p>
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>

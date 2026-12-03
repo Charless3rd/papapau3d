@@ -13,6 +13,7 @@ import {
   Moon,
   Music,
   Orbit,
+  Palette,
   Radio,
   Rocket,
   Shield,
@@ -37,6 +38,7 @@ interface GameHUDProps {
   onToggleCamera: () => void;
   onCycleWeapon: () => void;
   onOpenInventory: () => void;
+  onOpenSkins: () => void;
   onOpenAdmin: () => void;
   onLeaveRoom?: () => void;
   onUseSkill: (slot: SkillSlot) => void;
@@ -61,6 +63,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onToggleCamera,
   onCycleWeapon,
   onOpenInventory,
+  onOpenSkins,
   onOpenAdmin,
   onLeaveRoom,
   onUseSkill,
@@ -95,7 +98,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   const secondaryText =
     hud.phase >= 3
-      ? `${hud.furyMultiplier.toFixed(1)}x Fúria · ${hud.demolishedCount}/${hud.totalBuildings} alvos`
+      ? phaseMeta.objectiveMode === 'boss_rush' && hud.boss.active
+        ? `${hud.furyMultiplier.toFixed(1)}x Fúria · Chefão na Arena`
+        : `${hud.furyMultiplier.toFixed(1)}x Fúria · ${hud.phaseProgress}/${hud.phaseGoal} ${hud.phaseObjectiveLabel}`
       : hud.phase === 2
         ? `${hud.kills} eliminados`
         : `${hud.eaten} devorados`;
@@ -274,6 +279,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <Backpack className="w-4 h-4 text-amber-300" />
               <span className="hidden sm:inline font-game text-xs text-amber-300">Mochila</span>
               <span className="font-num text-xs font-bold text-amber-200">{totalInv}</span>
+            </button>
+
+            <button
+              onClick={onOpenSkins}
+              className="bg-zinc-950/90 hover:bg-zinc-800 border border-emerald-400/70 rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0"
+              title="Trocar Skin 3D"
+            >
+              <Palette className="w-4 h-4 text-emerald-300" />
+              <span className="hidden sm:inline font-game text-xs text-emerald-300">Skins</span>
             </button>
 
             <button

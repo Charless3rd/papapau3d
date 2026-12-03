@@ -68,6 +68,7 @@ import {
   createTankRig,
   createTwinBridgeTowersGroup,
   createVolcanoSpireGroup,
+  applySkinToPapaPauRig,
   HunterType,
   PapaPauRig,
 } from './models';
@@ -90,6 +91,7 @@ import {
   PHASE_META,
   PhaseBannerInfo,
   RemoteTagLabel,
+  SkinId,
   SkillSlot,
   STAGES,
   WEAPONS,
@@ -143,13 +145,15 @@ const PHASE_BIOMES: Record<number, PhaseBiomeConfig> = {
   20: { style: 'eternal_temple', bgHex: 0x120d02, fogHex: 0x211805, fogDensity: 0.0011, hemiSky: 0xfef08a, hemiGround: 0x422006, keyHex: 0xffffff, rimHex: 0xfbbf24, accentHex: 0xfef08a, floorMode: 'space', floorTint: 0xa16207, outerHex: 0x271904, firefliesHex: 0xfef08a, showMoon: true },
 };
 
-// Pre-allocated math helpers (zero per-frame GC)
+// Pre-allocated math & color helpers (zero per-frame GC)
 const _v3A = new THREE.Vector3();
 const _v3B = new THREE.Vector3();
 const _ndc = new THREE.Vector2();
 const _raycaster = new THREE.Raycaster();
 const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.5);
 const _intersectPt = new THREE.Vector3();
+const _tmpColor = new THREE.Color();
+const _furyTint = new THREE.Color();
 
 interface BuildingEntity {
   x: number;
@@ -297,6 +301,7 @@ interface RemotePlayerActor {
   id: string;
   state: NetPlayerState;
   rig: PapaPauRig;
+  skinId: SkinId;
   ring: THREE.Mesh;
   x: number;
   z: number;
@@ -380,6 +385,7 @@ export class PapaPau3DEngine {
   // Simulation state
   private status: GameStatus = 'MENU';
   private phase: GamePhase = 1;
+  private currentSkinId: SkinId = 'papa_pau';
   private unlockedNextPhase: GamePhase | null = null;
   private phasePromptOpen = false;
   private frameId = 0;
@@ -458,6 +464,7 @@ export class PapaPau3DEngine {
   private equippedRelic: ItemId | null = null;
   private furyMultiplier = 1.0;
   private demolishedCount = 0;
+  private phaseProgress = 0;
 
   private buildings: BuildingEntity[] = [];
   private sponges: SpongeEntity[] = [];
@@ -726,6 +733,7 @@ export class PapaPau3DEngine {
 
     // Hero Rig + Skill FX meshes
     this.playerRig = createPapaPauRig(this.shadowTex);
+    applySkinToPapaPauRig(this.playerRig, this.currentSkinId);
     this.actorsGroup.add(this.playerRig.group);
 
     this.vortexRingMesh = new THREE.Mesh(
@@ -2747,12 +2755,10 @@ export class PapaPau3DEngine {
       if (p.id === this.netPlayerId) continue;
       seen.add(p.id);
       let rp = this.remotePlayers.get(p.id);
+      const nextSkin: SkinId = p.skinId || 'papa_pau';
       if (!rp) {
         const rig = createPapaPauRig(this.shadowTex);
-        rig.eyeMats[0].color.setHex(p.colorHex);
-        rig.eyeMats[0].emissive.setHex(p.colorHex);
-        const baseTint = new THREE.Color(0x8e9093).lerp(new THREE.Color(p.colorHex), 0.35);
-        rig.skinMats[0].color.copy(baseTint);
+        applySkinToPapaPauRig(rig, nextSkin);
 
         const ring = new THREE.Mesh(
           new THREE.RingGeometry(1.45, 1.85, 24),
@@ -2774,6 +2780,7 @@ export class PapaPau3DEngine {
           id: p.id,
           state: p,
           rig,
+          skinId: nextSkin,
           ring,
           x: p.x,
           z: p.z,
@@ -2784,6 +2791,10 @@ export class PapaPau3DEngine {
         this.remotePlayers.set(p.id, rp);
       } else {
         rp.state = p;
+        if (rp.skinId !== nextSkin) {
+          rp.skinId = nextSkin;
+          applySkinToPapaPauRig(rp.rig, nextSkin);
+        }
       }
       rp.rig.group.visible = p.alive;
     }
@@ -2857,6 +2868,7 @@ export class PapaPau3DEngine {
     this.phase3Transitioning = false;
     this.furyMultiplier = 1.0;
     this.demolishedCount = 0;
+    this.phaseProgress = 0;
     this.adminGodMode = false;
     this.adminSpeedBoost = false;
     this.superDamage = false;
@@ -2959,7 +2971,13 @@ export class PapaPau3DEngine {
     this.netEliminatedBy = null;
     this.adminGodMode = false;
     this.callbacks.onPhaseBanner(null);
-    this.net.connect(this.netRoomCode, playerName);
+    this.net.connect(this.netRoomCode, playerName, this.currentSkinId);
+    this.emitHudSnapshot();
+  }
+
+  public setSkin(skinId: SkinId): void {
+    this.currentSkinId = skinId;
+    applySkinToPapaPauRig(this.playerRig, skinId);
     this.emitHudSnapshot();
   }
 
@@ -3060,8 +3078,8 @@ export class PapaPau3DEngine {
     };
   }
 
-  private spawnSponge(): void {
-    const pos = this.findFreeSpawnPos(24);
+  private spawnSponge(swarmScale = false): void {
+    const pos = this.findFreeSpawnPos(swarmScale ? 32 : 24);
     const roll = Math.random();
     const kind: SpongeEntity['kind'] =
       roll < 0.56 ? 'sponge' : roll < 0.8 ? 'mushroom_imp' : 'wolf';
@@ -3072,16 +3090,19 @@ export class PapaPau3DEngine {
         : kind === 'mushroom_imp'
           ? createMushroomImpRig(this.shadowTex)
           : createSpongeRig(this.spongeTex, this.shadowTex);
+    if (swarmScale) {
+      mesh.scale.setScalar(2.65);
+    }
     mesh.position.set(pos.x, 0, pos.z);
     this.actorsGroup.add(mesh);
 
     this.sponges.push({
       x: pos.x,
       z: pos.z,
-      vx: (Math.random() - 0.5) * 8,
-      vz: (Math.random() - 0.5) * 8,
+      vx: (Math.random() - 0.5) * (swarmScale ? 16 : 8),
+      vz: (Math.random() - 0.5) * (swarmScale ? 16 : 8),
       kind,
-      radius: kind === 'wolf' ? 1.5 : 1.35,
+      radius: swarmScale ? 3.5 : kind === 'wolf' ? 1.5 : 1.35,
       wanderTimer: 1 + Math.random() * 2,
       panicked: false,
       animPhase: Math.random() * Math.PI * 2,
@@ -3518,6 +3539,8 @@ export class PapaPau3DEngine {
       this.player.meters = 1.0;
       this.bossSpawned = false;
       this.bossDefeated = false;
+      this.phaseProgress = 0;
+      this.demolishedCount = 0;
       this.buildWorldMap(1, this.gameMode === 'multiplayer' ? this.netWorldSeed : undefined);
       this.spawnInitialActors(this.gameMode === 'multiplayer');
       this.playerRig.weaponMount.visible = false;
@@ -3527,7 +3550,47 @@ export class PapaPau3DEngine {
       return;
     }
 
-    // Phases 7..20
+    this.enterObjectivePhase(targetPhase);
+  }
+
+  private setupPhaseEntities(targetPhase: GamePhase): void {
+    const isMp = this.gameMode === 'multiplayer';
+    const meta = PHASE_META[targetPhase];
+    this.sponges.forEach((s) => this.actorsGroup.remove(s.mesh));
+    this.hunters.forEach((h) => this.actorsGroup.remove(h.mesh));
+    this.sponges = [];
+    this.hunters = [];
+
+    if (meta.objectiveMode === 'demolish') {
+      const vehCount = isMp ? 10 : 18;
+      for (let i = 0; i < vehCount; i++) this.spawnCityVehicle();
+    } else if (meta.objectiveMode === 'hunt_fleet') {
+      const vehCount = isMp ? 14 : 24;
+      const guardCount = isMp ? 7 : 12;
+      for (let i = 0; i < vehCount; i++) this.spawnCityVehicle();
+      for (let i = 0; i < guardCount; i++) this.spawnHunter(true);
+    } else if (meta.objectiveMode === 'devour_swarm') {
+      const swarmCount = isMp ? 26 : 44;
+      const guardCount = isMp ? 5 : 8;
+      const vehCount = isMp ? 4 : 6;
+      for (let i = 0; i < swarmCount; i++) this.spawnSponge(true);
+      for (let i = 0; i < guardCount; i++) this.spawnHunter(true);
+      for (let i = 0; i < vehCount; i++) this.spawnCityVehicle();
+    } else if (meta.objectiveMode === 'survival_waves') {
+      const guardCount = isMp ? 14 : 22;
+      const vehCount = isMp ? 9 : 15;
+      for (let i = 0; i < guardCount; i++) this.spawnHunter(true);
+      for (let i = 0; i < vehCount; i++) this.spawnCityVehicle();
+    } else if (meta.objectiveMode === 'boss_rush') {
+      const escortVeh = isMp ? 4 : 8;
+      const escortGuards = isMp ? 4 : 6;
+      for (let i = 0; i < escortVeh; i++) this.spawnCityVehicle();
+      for (let i = 0; i < escortGuards; i++) this.spawnHunter(true);
+      this.spawnPhaseBoss(targetPhase);
+    }
+  }
+
+  private enterObjectivePhase(targetPhase: GamePhase): void {
     const meta = PHASE_META[targetPhase];
     this.phase = targetPhase;
     this.unlockedNextPhase = null;
@@ -3536,17 +3599,13 @@ export class PapaPau3DEngine {
     this.player.hp = this.player.maxHp;
     this.bossSpawned = false;
     this.phase3Transitioning = false;
-    this.furyMultiplier = Number(Math.max(1.0, 1 + (targetPhase - 3) * 0.5).toFixed(2));
+    this.furyMultiplier = Number(Math.max(1.0, 1 + Math.max(0, targetPhase - 3) * 0.4).toFixed(2));
     this.demolishedCount = 0;
+    this.phaseProgress = 0;
 
     this.buildWorldMap(targetPhase, this.gameMode === 'multiplayer' ? this.netWorldSeed : undefined);
     this.spawnInitialActors(this.gameMode === 'multiplayer');
-    this.sponges.forEach((s) => this.actorsGroup.remove(s.mesh));
-    this.hunters.forEach((h) => this.actorsGroup.remove(h.mesh));
-    this.sponges = [];
-    this.hunters = [];
-    const vehCount = this.gameMode === 'multiplayer' ? 12 : 22;
-    for (let i = 0; i < vehCount; i++) this.spawnCityVehicle();
+    this.setupPhaseEntities(targetPhase);
 
     this.playerRig.weaponMount.visible = true;
     this.updateWeaponVisual();
@@ -3554,12 +3613,12 @@ export class PapaPau3DEngine {
     this.syncPlayerScale();
 
     this.sound.playMilestone();
-    this.screenShake = 2.8;
+    this.screenShake = Math.min(3.2, 2.2 + targetPhase * 0.08);
     this.showBanner(
       `FASE ${targetPhase}: ${meta.title.toUpperCase()} (${meta.metersLabel})!`,
-      `${meta.subtitle} — Destrua ${meta.goal} alvos!`,
+      meta.subtitle,
       targetPhase,
-      4200,
+      4300,
     );
     this.emitHudSnapshot();
   }
@@ -3662,146 +3721,22 @@ export class PapaPau3DEngine {
 
   public startPhase3(): void {
     if (this.phase === 3) return;
-    this.phase = 3;
-    this.unlockedNextPhase = null;
-    this.phasePromptOpen = false;
-    this.player.meters = 500.0;
-    this.player.hp = this.player.maxHp;
-    this.bossSpawned = false;
-    this.phase3Transitioning = false;
-    this.furyMultiplier = 1.0;
-    this.demolishedCount = 0;
-
-    this.buildWorldMap(3);
-    this.spawnInitialActors(this.gameMode === 'multiplayer');
-    this.sponges.forEach((s) => this.actorsGroup.remove(s.mesh));
-    this.hunters.forEach((h) => this.actorsGroup.remove(h.mesh));
-    this.sponges = [];
-    this.hunters = [];
-    for (let i = 0; i < (this.gameMode === 'multiplayer' ? 10 : 18); i++) this.spawnCityVehicle();
-
-    this.playerRig.weaponMount.visible = true;
-    this.updateWeaponVisual();
-    this.aimReticleMesh.visible = true;
-    this.syncPlayerScale();
-
-    this.sound.playMilestone();
-    this.screenShake = 2.4;
-    this.showBanner(
-      'FASE 3: MODO GODZILLA (500M)!',
-      'DEMULA 14 ARRANHA-CÉUS PARA LIBERAR A ILHA CAYO PERICO!',
-      3,
-      4000,
-    );
-    this.emitHudSnapshot();
+    this.enterObjectivePhase(3);
   }
 
   public startPhase4(): void {
     if (this.phase === 4) return;
-    this.phase = 4;
-    this.unlockedNextPhase = null;
-    this.phasePromptOpen = false;
-    this.player.meters = 1000.0;
-    this.player.hp = this.player.maxHp;
-    this.bossSpawned = false;
-    this.phase3Transitioning = false;
-    this.furyMultiplier = 1.0;
-    this.demolishedCount = 0;
-
-    this.buildWorldMap(4);
-    this.spawnInitialActors(this.gameMode === 'multiplayer');
-    this.sponges.forEach((s) => this.actorsGroup.remove(s.mesh));
-    this.hunters.forEach((h) => this.actorsGroup.remove(h.mesh));
-    this.sponges = [];
-    this.hunters = [];
-    for (let i = 0; i < (this.gameMode === 'multiplayer' ? 10 : 18); i++) this.spawnCityVehicle();
-
-    this.playerRig.weaponMount.visible = true;
-    this.updateWeaponVisual();
-    this.aimReticleMesh.visible = true;
-    this.syncPlayerScale();
-
-    this.sound.playMilestone();
-    this.screenShake = 2.6;
-    this.showBanner(
-      'FASE 4: ILHA CAYO PERICO (1000M)!',
-      'DESTRUA 16 ALVOS DA ILHA PARA DESBLOQUEAR O VULCÃO ABISSAL!',
-      4,
-      4200,
-    );
-    this.emitHudSnapshot();
+    this.enterObjectivePhase(4);
   }
 
   public startPhase5(): void {
     if (this.phase === 5) return;
-    this.phase = 5;
-    this.unlockedNextPhase = null;
-    this.phasePromptOpen = false;
-    this.player.meters = 2500.0;
-    this.player.hp = this.player.maxHp;
-    this.bossSpawned = false;
-    this.phase3Transitioning = false;
-    this.furyMultiplier = 1.0;
-    this.demolishedCount = 0;
-
-    this.buildWorldMap(5);
-    this.spawnInitialActors(this.gameMode === 'multiplayer');
-    this.sponges.forEach((s) => this.actorsGroup.remove(s.mesh));
-    this.hunters.forEach((h) => this.actorsGroup.remove(h.mesh));
-    this.sponges = [];
-    this.hunters = [];
-    for (let i = 0; i < (this.gameMode === 'multiplayer' ? 12 : 20); i++) this.spawnCityVehicle();
-
-    this.playerRig.weaponMount.visible = true;
-    this.updateWeaponVisual();
-    this.aimReticleMesh.visible = true;
-    this.syncPlayerScale();
-
-    this.sound.playMilestone();
-    this.screenShake = 2.8;
-    this.showBanner(
-      'FASE 5: VULCÃO ABISSAL (2500M)!',
-      'DESTRUA 14 ESTRUTURAS VULCÂNICAS E DERROTE O TITÃ DE MAGMA!',
-      5,
-      4300,
-    );
-    this.emitHudSnapshot();
+    this.enterObjectivePhase(5);
   }
 
   public startPhase6(): void {
     if (this.phase === 6) return;
-    this.phase = 6;
-    this.unlockedNextPhase = null;
-    this.phasePromptOpen = false;
-    this.player.meters = 5000.0;
-    this.player.hp = this.player.maxHp;
-    this.bossSpawned = false;
-    this.phase3Transitioning = false;
-    this.furyMultiplier = 1.0;
-    this.demolishedCount = 0;
-
-    this.buildWorldMap(6);
-    this.spawnInitialActors(this.gameMode === 'multiplayer');
-    this.sponges.forEach((s) => this.actorsGroup.remove(s.mesh));
-    this.hunters.forEach((h) => this.actorsGroup.remove(h.mesh));
-    this.sponges = [];
-    this.hunters = [];
-    for (let i = 0; i < (this.gameMode === 'multiplayer' ? 12 : 22); i++) this.spawnCityVehicle();
-
-    this.playerRig.weaponMount.visible = true;
-    this.updateWeaponVisual();
-    this.aimReticleMesh.visible = true;
-    this.syncPlayerScale();
-
-    this.sound.playMilestone();
-    this.screenShake = 3.0;
-    this.showBanner(
-      'FASE 6: BASE ORBITAL (5000M)!',
-      'CONQUISTE A PLATAFORMA ESPACIAL CONTRA O IMPERADOR SOMBRIO!',
-      6,
-      4500,
-    );
-    this.emitHudSnapshot();
+    this.enterObjectivePhase(6);
   }
 
   public setAdminUnlocked(unlocked: boolean): void {
@@ -4246,6 +4181,17 @@ export class PapaPau3DEngine {
               this.demolishBuilding(b);
             }
           }
+          if (PHASE_META[this.phase].objectiveMode === 'devour_swarm') {
+            for (let i = this.sponges.length - 1; i >= 0; i--) {
+              const s = this.sponges[i];
+              if (Math.hypot(s.x - tx, s.z - tz) <= blastRad + s.radius) {
+                this.actorsGroup.remove(s.mesh);
+                this.sponges.splice(i, 1);
+                this.player.kills++;
+                this.advancePhaseObjective(1);
+              }
+            }
+          }
         }
         if (this.boss && Math.hypot(this.boss.x - tx, this.boss.z - tz) <= blastRad + this.boss.radius) {
           this.damageBoss(520 * (this.phase >= 3 ? this.furyMultiplier : 1));
@@ -4371,6 +4317,17 @@ export class PapaPau3DEngine {
           for (const b of this.buildings) {
             if (!b.demolished && Math.hypot(b.x - this.player.x, b.z - this.player.z) <= novaRad + 8) {
               this.demolishBuilding(b);
+            }
+          }
+          if (PHASE_META[this.phase].objectiveMode === 'devour_swarm') {
+            for (let i = this.sponges.length - 1; i >= 0; i--) {
+              const s = this.sponges[i];
+              if (Math.hypot(s.x - this.player.x, s.z - this.player.z) <= novaRad + s.radius) {
+                this.actorsGroup.remove(s.mesh);
+                this.sponges.splice(i, 1);
+                this.player.kills++;
+                this.advancePhaseObjective(1);
+              }
             }
           }
         }
@@ -4828,20 +4785,40 @@ export class PapaPau3DEngine {
         this.phase2BossStage = 0;
         this.addFloatingText(defeated.x, 10, defeated.z, 'EXU BOLINHA DERROTADO! FASE 3 LIBERADA!', '#fde047');
         this.offerNextPhase(3);
-      } else if (defeated.tier === 'p5_boss') {
-        this.player.hp = this.player.maxHp;
-        this.furyMultiplier = Number((this.furyMultiplier + 0.8).toFixed(2));
-        this.addFloatingText(defeated.x, 12, defeated.z, 'TITÃ DE MAGMA DESTRUÍDO! +FÚRIA!', '#fb923c');
-      } else if (defeated.tier === 'p6_boss') {
-        this.player.hp = this.player.maxHp;
-        this.furyMultiplier = Number((this.furyMultiplier + 1.2).toFixed(2));
-        this.addFloatingText(defeated.x, 14, defeated.z, 'IMPERADOR SOMBRIO DERROTADO! +FÚRIA!', '#22d3ee');
       } else if (defeated.tier.startsWith('p')) {
         this.player.hp = this.player.maxHp;
-        this.furyMultiplier = Number((this.furyMultiplier + 1.4).toFixed(2));
+        this.furyMultiplier = Number((this.furyMultiplier + 1.25).toFixed(2));
         this.addFloatingText(defeated.x, 14, defeated.z, `${defeated.name} DERROTADO! +FÚRIA!`, '#fde047');
+        if (this.phase >= 3 && PHASE_META[this.phase].objectiveMode === 'boss_rush') {
+          this.phaseProgress = PHASE_META[this.phase].goal;
+          if (this.phase < 20) {
+            this.offerNextPhase((this.phase + 1) as GamePhase);
+          } else {
+            this.showBanner(
+              'VITÓRIA SUPREMA: PAPA-PAU ETERNO!',
+              'VOCÊ CONQUISTOU TODAS AS 20 FASES E DERROTOU O IMPERADOR ETERNO #67!',
+              20,
+              6500,
+            );
+          }
+        }
       }
       this.emitHudSnapshot();
+    }
+  }
+
+  private advancePhaseObjective(amount = 1): void {
+    if (this.phase < 3) return;
+    const meta = PHASE_META[this.phase];
+    if (meta.objectiveMode === 'boss_rush') return;
+
+    this.phaseProgress += amount;
+    const bossTrigger = Math.max(4, Math.floor(meta.goal / 2));
+    if (this.phase >= 4 && this.phaseProgress >= bossTrigger && !this.bossSpawned && !this.boss) {
+      this.spawnPhaseBoss(this.phase);
+    }
+    if (this.phase < 20 && this.phaseProgress >= meta.goal && this.unlockedNextPhase !== ((this.phase + 1) as GamePhase)) {
+      this.offerNextPhase((this.phase + 1) as GamePhase);
     }
   }
 
@@ -4866,6 +4843,12 @@ export class PapaPau3DEngine {
         speed: 15.5,
         colorHex: 0xfacc15,
       });
+    } else if (this.phase >= 3) {
+      this.furyMultiplier = Number((this.furyMultiplier + 0.1).toFixed(2));
+      const mode = PHASE_META[this.phase].objectiveMode;
+      if (mode === 'hunt_fleet' || mode === 'survival_waves') {
+        this.advancePhaseObjective(1);
+      }
     }
   }
 
@@ -4883,6 +4866,13 @@ export class PapaPau3DEngine {
       tank: 'TANQUE PISOTEADO!',
     };
     this.addFloatingText(v.x, isAir ? 12 : 5.5, v.z, labelMap[v.type], '#fde047');
+    if (this.phase >= 3) {
+      this.furyMultiplier = Number((this.furyMultiplier + 0.15).toFixed(2));
+      const mode = PHASE_META[this.phase].objectiveMode;
+      if (mode === 'hunt_fleet' || mode === 'survival_waves' || mode === 'devour_swarm') {
+        this.advancePhaseObjective(1);
+      }
+    }
   }
 
   private demolishBuilding(b: BuildingEntity): void {
@@ -4910,15 +4900,8 @@ export class PapaPau3DEngine {
     this.spawnLootDrop(b.x, b.z, Math.random() < 0.5 ? 'relic_crown' : 'relic_fang');
     this.addFloatingText(b.x, 9, b.z, `DEMOLIDO! FÚRIA ${this.furyMultiplier.toFixed(1)}x`, '#facc15');
 
-    const goal = PHASE_META[this.phase].goal;
-    if (this.phase >= 5) {
-      const bossTrigger = Math.max(4, Math.floor(goal / 2));
-      if (this.demolishedCount === bossTrigger && !this.bossSpawned && !this.boss) {
-        this.spawnPhaseBoss(this.phase);
-      }
-    }
-    if (this.phase >= 3 && this.phase < 20 && this.demolishedCount >= goal && this.unlockedNextPhase !== ((this.phase + 1) as GamePhase)) {
-      this.offerNextPhase((this.phase + 1) as GamePhase);
+    if (this.phase >= 3 && PHASE_META[this.phase].objectiveMode === 'demolish') {
+      this.advancePhaseObjective(1);
     }
   }
 
@@ -5033,13 +5016,30 @@ export class PapaPau3DEngine {
         targetZ = this.boss.z;
       }
     }
-    const pool = this.phase >= 3 ? this.vehicles : this.hunters;
-    for (const t of pool) {
-      const d = Math.hypot(t.x - this.player.x, t.z - this.player.z);
+    for (const v of this.vehicles) {
+      const d = Math.hypot(v.x - this.player.x, v.z - this.player.z);
       if (d < bestDist && d < autoRange) {
         bestDist = d;
-        targetX = t.x;
-        targetZ = t.z;
+        targetX = v.x;
+        targetZ = v.z;
+      }
+    }
+    for (const h of this.hunters) {
+      const d = Math.hypot(h.x - this.player.x, h.z - this.player.z);
+      if (d < bestDist && d < autoRange) {
+        bestDist = d;
+        targetX = h.x;
+        targetZ = h.z;
+      }
+    }
+    if (this.phase >= 3 && PHASE_META[this.phase].objectiveMode === 'devour_swarm') {
+      for (const s of this.sponges) {
+        const d = Math.hypot(s.x - this.player.x, s.z - this.player.z);
+        if (d < bestDist && d < autoRange) {
+          bestDist = d;
+          targetX = s.x;
+          targetZ = s.z;
+        }
       }
     }
     this.player.aimAngle = Math.atan2(targetX - this.player.x, targetZ - this.player.z);
@@ -5086,7 +5086,9 @@ export class PapaPau3DEngine {
       this.camera.lookAt(this.camLook);
 
       // Gentle idle animation on Papa-Pau
-      this.playerRig.jaw.rotation.x = 0.18 + Math.sin(this.elapsed * 2.2) * 0.08;
+      this.playerRig.jaw.rotation.x = this.playerRig.skinControls.monsterMawGroup.visible
+        ? 0.18 + Math.sin(this.elapsed * 2.2) * 0.08
+        : 0;
       this.playerRig.leftArm.rotation.x = Math.sin(this.elapsed * 1.6) * 0.08;
       this.playerRig.rightArm.rotation.x = -Math.sin(this.elapsed * 1.6) * 0.08;
       return;
@@ -5298,6 +5300,24 @@ export class PapaPau3DEngine {
           if (v.hp <= 0) this.destroyVehicle(v, i);
         }
       }
+      if (this.phase >= 3 && PHASE_META[this.phase].objectiveMode === 'devour_swarm') {
+        for (let i = this.sponges.length - 1; i >= 0; i--) {
+          const s = this.sponges[i];
+          const dx = bx - s.x;
+          const dz = bz - s.z;
+          const d = Math.hypot(dx, dz);
+          if (d < pullRad && d > 0.2) {
+            s.x += (dx / d) * 44 * dt;
+            s.z += (dz / d) * 44 * dt;
+            if (d < 8.5) {
+              this.actorsGroup.remove(s.mesh);
+              this.sponges.splice(i, 1);
+              this.player.kills++;
+              this.advancePhaseObjective(1);
+            }
+          }
+        }
+      }
       if (this.boss) {
         const dx = bx - this.boss.x;
         const dz = bz - this.boss.z;
@@ -5417,7 +5437,11 @@ export class PapaPau3DEngine {
       this.playerRig.rightLeg.rotation.x = -swing;
       this.playerRig.leftArm.rotation.x = -swing * 0.7;
       this.playerRig.rightArm.rotation.x = this.phase >= 2 ? -1.15 : swing * 0.7;
-      this.playerRig.jaw.rotation.x = this.player.biteTimer > 0 ? 0.68 : 0.14 + Math.sin(this.elapsed * 3) * 0.05;
+      this.playerRig.jaw.rotation.x = this.playerRig.skinControls.monsterMawGroup.visible
+        ? this.player.biteTimer > 0
+          ? 0.68
+          : 0.14 + Math.sin(this.elapsed * 3) * 0.05
+        : 0;
 
       if (this.phase >= 2 && (this.player.weaponIndex === 3 || this.player.weaponIndex === 6)) {
         const firing = this.pointerDown || this.keys['Space'] || this.touchMove.firing;
@@ -5429,14 +5453,18 @@ export class PapaPau3DEngine {
       }
 
       const furyOnLocal = sk.fury.active > 0 || sk.overdrive.active > 0 || sk.eclipse.active > 0;
+      const scLocal = this.playerRig.skinControls;
       this.playerRig.furyAura.visible = furyOnLocal;
       if (furyOnLocal) {
         this.playerRig.furyAura.rotation.z = this.elapsed * 3;
-        this.playerRig.skinMats[0].color.setHex(sk.overdrive.active > 0 ? 0xa855f7 : sk.eclipse.active > 0 ? 0x6b21a8 : 0xa85555);
-        this.playerRig.eyeMats[0].emissive.setHex(sk.overdrive.active > 0 ? 0x22d3ee : 0xf87171);
+        const tintHex = sk.overdrive.active > 0 ? 0xa855f7 : sk.eclipse.active > 0 ? 0x6b21a8 : 0xef4444;
+        _tmpColor.setHex(scLocal.baseSkinHex).lerp(_furyTint.setHex(tintHex), 0.42);
+        scLocal.skinMat.color.copy(_tmpColor);
+        scLocal.eyeMat.emissive.setHex(sk.overdrive.active > 0 ? 0x22d3ee : 0xf87171);
       } else {
-        this.playerRig.skinMats[0].color.setHex(0x8e9093);
-        this.playerRig.eyeMats[0].emissive.setHex(0xa3e635);
+        scLocal.skinMat.color.setHex(scLocal.baseSkinHex);
+        scLocal.eyeMat.color.setHex(scLocal.baseEyeColorHex);
+        scLocal.eyeMat.emissive.setHex(scLocal.baseEyeEmissiveHex);
       }
       this.playerRig.shieldMesh.visible = sk.energyShield.active > 0;
       if (sk.energyShield.active > 0) {
@@ -5476,7 +5504,11 @@ export class PapaPau3DEngine {
         rp.rig.rightLeg.rotation.x = -swing;
         rp.rig.leftArm.rotation.x = -swing * 0.7;
         rp.rig.rightArm.rotation.x = rp.state.phase >= 2 ? -1.15 : swing * 0.7;
-        rp.rig.jaw.rotation.x = rp.state.biteTimer > 0 ? 0.68 : 0.14 + Math.sin(this.elapsed * 3) * 0.05;
+        rp.rig.jaw.rotation.x = rp.rig.skinControls.monsterMawGroup.visible
+          ? rp.state.biteTimer > 0
+            ? 0.68
+            : 0.14 + Math.sin(this.elapsed * 3) * 0.05
+          : 0;
 
         const rArmed = rp.state.phase >= 2;
         rp.rig.weaponMount.visible = rArmed;
@@ -5494,14 +5526,17 @@ export class PapaPau3DEngine {
             rp.rig.adminMinigunBarrels.rotation.z += dt * 36;
           }
         }
+        const rsc = rp.rig.skinControls;
         rp.rig.furyAura.visible = rp.state.furyActive;
         if (rp.state.furyActive) {
           rp.rig.furyAura.rotation.z = this.elapsed * 3;
-          rp.rig.skinMats[0].color.setHex(0xa85555);
+          _tmpColor.setHex(rsc.baseSkinHex).lerp(_furyTint.setHex(0xef4444), 0.42);
+          rsc.skinMat.color.copy(_tmpColor);
+          rsc.eyeMat.emissive.setHex(0xf87171);
         } else {
-          rp.rig.skinMats[0].color.copy(
-            new THREE.Color(0x8e9093).lerp(new THREE.Color(rp.state.colorHex), 0.35),
-          );
+          rsc.skinMat.color.setHex(rsc.baseSkinHex);
+          rsc.eyeMat.color.setHex(rsc.baseEyeColorHex);
+          rsc.eyeMat.emissive.setHex(rsc.baseEyeEmissiveHex);
         }
         rp.rig.shieldMesh.visible = rp.state.shieldActive;
         if (rp.state.shieldActive) rp.rig.shieldMesh.rotation.y = this.elapsed * 1.8;
@@ -5589,7 +5624,7 @@ export class PapaPau3DEngine {
     }
 
     // Animate Base / Cayo Perico radars, helicopter rotors & watchtower searchlights
-    if (this.phase === 2 || this.phase === 4) {
+    if (this.baseRotors.length > 0 || this.baseSpotlights.length > 0 || this.phase === 2 || this.phase === 4) {
       for (const b of this.buildings) {
         if (b.radar) b.radar.rotation.y += dt * 2.2;
       }
@@ -5631,18 +5666,19 @@ export class PapaPau3DEngine {
     this.keyLight.target.position.set(this.player.x, 0, this.player.z);
     this.playerLight.position.set(this.player.x, 4 + visualScale * 2.5, this.player.z);
 
-    // Update Sponges (Phase 1)
+    // Update Sponges / Prey (Phase 1 or Phase 3+ devour_swarm mode)
     const vortexActive = sk.vortex.active > 0 || sk.magnet.active > 0;
     const vortexRange = pRadius * (sk.magnet.active > 0 ? 5.0 : 3.5) + 16;
     const surgeRange = pRadius * 2.5 + 12;
+    const isSwarmMode = this.phase >= 3 && PHASE_META[this.phase].objectiveMode === 'devour_swarm';
 
-    if (this.phase === 1) {
+    if (this.phase === 1 || isSwarmMode) {
       for (let i = this.sponges.length - 1; i >= 0; i--) {
         const s = this.sponges[i];
         const dx = this.player.x - s.x;
         const dz = this.player.z - s.z;
         const dist = Math.hypot(dx, dz);
-        s.animPhase += dt * 10;
+        s.animPhase += dt * (isSwarmMode ? 12 : 10);
 
         if (isSurging && dist < surgeRange && dist > 0.1) {
           s.panicked = true;
@@ -5652,7 +5688,13 @@ export class PapaPau3DEngine {
           s.panicked = true;
           s.vx = (dx / dist) * (sk.magnet.active > 0 ? 64 : 52);
           s.vz = (dz / dist) * (sk.magnet.active > 0 ? 64 : 52);
-        } else if (dist < pRadius * 2.6 + 12 && dist > 0.1) {
+        } else if (isSwarmMode && dist < 130 && dist > 0.1) {
+          // Aggressive swarm converges on the giant player
+          s.panicked = true;
+          const rushSpd = s.kind === 'wolf' ? 26 : 21;
+          s.vx = (dx / dist) * rushSpd;
+          s.vz = (dz / dist) * rushSpd;
+        } else if (!isSwarmMode && dist < pRadius * 2.6 + 12 && dist > 0.1) {
           s.panicked = true;
           const fleeSpd = s.kind === 'wolf' ? 20 : 15;
           s.vx = (-dx / dist) * fleeSpd;
@@ -5663,7 +5705,7 @@ export class PapaPau3DEngine {
           if (s.wanderTimer <= 0) {
             s.wanderTimer = 1.1 + Math.random() * 2.0;
             const ang = Math.random() * Math.PI * 2;
-            const wanderSpd = s.kind === 'wolf' ? 10.5 : 6.5;
+            const wanderSpd = isSwarmMode ? 16 : s.kind === 'wolf' ? 10.5 : 6.5;
             s.vx = Math.cos(ang) * wanderSpd;
             s.vz = Math.sin(ang) * wanderSpd;
           }
@@ -5675,7 +5717,7 @@ export class PapaPau3DEngine {
         s.x = Math.max(-HALF_WORLD + 3, Math.min(HALF_WORLD - 3, s.x));
         s.z = Math.max(-HALF_WORLD + 3, Math.min(HALF_WORLD - 3, s.z));
 
-        const hopH = s.kind === 'mushroom_imp' ? 0.78 : 0.45;
+        const hopH = (s.kind === 'mushroom_imp' ? 0.78 : 0.45) * (isSwarmMode ? 2.1 : 1);
         s.mesh.position.set(s.x, Math.abs(Math.sin(s.animPhase)) * hopH, s.z);
         if (Math.hypot(s.vx, s.vz) > 0.5) {
           s.mesh.rotation.y = Math.atan2(s.vx, s.vz);
@@ -5685,10 +5727,16 @@ export class PapaPau3DEngine {
           if (isSurging) sk.surge.swallowed++;
           this.sound.playEat(this.player.meters);
           const fxColor = s.kind === 'mushroom_imp' ? 0xa855f7 : s.kind === 'wolf' ? 0xf59e0b : 0xfacc15;
-          this.createParticles(s.x, 1.5, s.z, fxColor, 9, 15);
+          this.createParticles(s.x, isSwarmMode ? 3.5 : 1.5, s.z, fxColor, isSwarmMode ? 15 : 9, isSwarmMode ? 20 : 15);
           this.actorsGroup.remove(s.mesh);
           this.sponges.splice(i, 1);
-          if (s.kind === 'mushroom_imp') {
+          if (isSwarmMode) {
+            this.player.kills++;
+            this.player.hp = Math.min(this.player.maxHp, this.player.hp + 3);
+            this.furyMultiplier = Number((this.furyMultiplier + 0.08).toFixed(2));
+            this.addFloatingText(s.x, 7.5, s.z, 'ENXAME DEVORADO! +3 HP', '#34d399');
+            this.advancePhaseObjective(1);
+          } else if (s.kind === 'mushroom_imp') {
             this.player.hp = Math.min(this.player.maxHp, this.player.hp + 3);
             this.growMonster(0.22, '+0.22m +HP');
           } else if (s.kind === 'wolf') {
@@ -5698,8 +5746,16 @@ export class PapaPau3DEngine {
           }
         }
       }
-      const spongeCap = this.gameMode === 'multiplayer' ? 60 : 105;
-      if (this.sponges.length < spongeCap && Math.random() < 0.35) this.spawnSponge();
+      const spongeCap = isSwarmMode
+        ? this.gameMode === 'multiplayer'
+          ? 26
+          : 44
+        : this.gameMode === 'multiplayer'
+          ? 60
+          : 105;
+      if (this.sponges.length < spongeCap && Math.random() < (isSwarmMode ? 0.38 : 0.35)) {
+        this.spawnSponge(isSwarmMode);
+      }
     }
 
     // Update Boss (paused while frozen)
@@ -5834,7 +5890,7 @@ export class PapaPau3DEngine {
           }
           h.x += h.vx * dt;
           h.z += h.vz * dt;
-        } else if (this.phase === 2) {
+        } else if (this.phase >= 2) {
           const ideal =
             h.type === 'sniper' ? 40 : h.type === 'heavy_gunner' || h.type === 'grenadier' ? 28 : 20;
           if (dist > ideal + 3 && dist > 0.1) {
@@ -5921,7 +5977,7 @@ export class PapaPau3DEngine {
             this.hunters.splice(i, 1);
             const gain = h.type === 'lumberjack' ? 0.65 : h.type === 'executive' ? 0.55 : h.type === 'ranger_dog' ? 0.35 : 0.4;
             this.growMonster(gain, `+${gain.toFixed(2)}m`);
-          } else if (this.phase === 2 && (isSurging || furyOn || this.player.dashTimer > 0)) {
+          } else if (this.phase >= 2 && (isSurging || furyOn || this.player.dashTimer > 0)) {
             this.registerPhase2Kill(h, i);
           } else if (this.player.invulnTimer <= 0 && sk.energyShield.active <= 0) {
             const touchDmg = h.type === 'lumberjack' ? 15 : 12;
@@ -5939,10 +5995,24 @@ export class PapaPau3DEngine {
       }
     }
 
+    const modeP3Plus = this.phase >= 3 ? PHASE_META[this.phase].objectiveMode : null;
+    const isMpCap = this.gameMode === 'multiplayer';
     const targetHunters =
-      this.phase >= 3 ? 0 : this.phase === 2 ? (this.gameMode === 'multiplayer' ? 14 : 26) : (this.gameMode === 'multiplayer' ? 12 : 22);
-    if (targetHunters > 0 && this.hunters.length < targetHunters && Math.random() < (this.phase === 2 ? 0.11 : 0.065)) {
-      this.spawnHunter(this.phase === 2);
+      this.phase === 1
+        ? isMpCap ? 12 : 22
+        : this.phase === 2
+          ? isMpCap ? 14 : 26
+          : modeP3Plus === 'survival_waves'
+            ? isMpCap ? 14 : 22
+            : modeP3Plus === 'hunt_fleet'
+              ? isMpCap ? 7 : 12
+              : modeP3Plus === 'devour_swarm'
+                ? isMpCap ? 5 : 8
+                : modeP3Plus === 'boss_rush'
+                  ? isMpCap ? 4 : 6
+                  : 0;
+    if (targetHunters > 0 && this.hunters.length < targetHunters && Math.random() < (this.phase >= 2 ? 0.12 : 0.065)) {
+      this.spawnHunter(this.phase >= 2);
     }
 
     // Update Phase 3+ Vehicles (paused while frozen)
@@ -6037,7 +6107,17 @@ export class PapaPau3DEngine {
           this.screenShake = 1.4;
         }
       }
-      if (this.vehicles.length < 22 && Math.random() < 0.085) this.spawnCityVehicle();
+      const targetVehicles =
+        modeP3Plus === 'hunt_fleet'
+          ? isMpCap ? 14 : 24
+          : modeP3Plus === 'survival_waves'
+            ? isMpCap ? 9 : 15
+            : modeP3Plus === 'boss_rush'
+              ? isMpCap ? 4 : 8
+              : modeP3Plus === 'devour_swarm'
+                ? isMpCap ? 4 : 6
+                : 18;
+      if (this.vehicles.length < targetVehicles && Math.random() < 0.095) this.spawnCityVehicle();
     }
 
     // Update Player Bullets
@@ -6102,6 +6182,26 @@ export class PapaPau3DEngine {
             v.hitFlash = 0.12;
             this.createParticles(pb.x, pb.y, pb.z, 0xfacc15, 7, 14);
             if (v.hp <= 0) this.destroyVehicle(v, vi);
+            if (!pb.pierce) break;
+          }
+        }
+      }
+
+      if (!hit && isSwarmMode) {
+        for (let si = this.sponges.length - 1; si >= 0; si--) {
+          const s = this.sponges[si];
+          const sid = `s_${si}`;
+          if (pb.pierce && pb.hitIds?.has(sid)) continue;
+          if (Math.hypot(pb.x - s.x, pb.z - s.z) < s.radius + pb.radius) {
+            if (pb.pierce) pb.hitIds?.add(sid);
+            else hit = true;
+            this.createParticles(s.x, 3.2, s.z, 0x34d399, 14, 18);
+            this.actorsGroup.remove(s.mesh);
+            this.sponges.splice(si, 1);
+            this.player.kills++;
+            this.furyMultiplier = Number((this.furyMultiplier + 0.08).toFixed(2));
+            this.sound.playEat(6);
+            this.advancePhaseObjective(1);
             if (!pb.pierce) break;
           }
         }
@@ -6310,6 +6410,7 @@ export class PapaPau3DEngine {
           biteTimer: Math.max(0, this.player.biteTimer),
           furyActive: furyOn,
           shieldActive: sk.energyShield.active > 0,
+          skinId: this.currentSkinId,
         });
       }
     }
@@ -6339,7 +6440,14 @@ export class PapaPau3DEngine {
       Math.min(100, ((p.meters - currentStage.min) / (currentStage.max - currentStage.min)) * 100),
     );
 
+    let phaseProgress = Math.floor(p.meters);
+    let phaseGoal = 100;
+    let phaseObjectiveLabel = 'evolução';
+
     if (this.phase === 2) {
+      phaseProgress = p.kills;
+      phaseGoal = p.phase2Goal;
+      phaseObjectiveLabel = 'inimigos armados';
       stageName = `Fase 2: Exterminador · ${WEAPONS[p.weaponIndex].name}`;
       nextStageLabel = this.boss
         ? this.boss.name
@@ -6350,13 +6458,16 @@ export class PapaPau3DEngine {
     } else if (this.phase >= 3) {
       const meta = PHASE_META[this.phase];
       const goal = meta.goal;
+      phaseProgress = Math.min(goal, this.phaseProgress);
+      phaseGoal = goal;
+      phaseObjectiveLabel = meta.objectiveLabel;
       stageName = `Fase ${this.phase}: ${meta.title} · ${p.kills} abates`;
       nextStageLabel = this.boss
-        ? this.boss.name
+        ? `${this.boss.name} (${this.boss.hp}/${this.boss.maxHp})`
         : this.phase < 20
-          ? `Fúria ${this.furyMultiplier.toFixed(1)}x · F${this.phase + 1} em ${Math.min(goal, this.demolishedCount)}/${goal}`
-          : `Fúria ${this.furyMultiplier.toFixed(1)}x · ${this.demolishedCount}/${Math.max(goal, this.buildings.length)} alvos finais`;
-      growthPct = Math.min(100, (this.demolishedCount / Math.max(1, goal)) * 100);
+          ? `Fúria ${this.furyMultiplier.toFixed(1)}x · ${phaseProgress}/${goal} ${meta.objectiveLabel}`
+          : `Fúria ${this.furyMultiplier.toFixed(1)}x · ${phaseProgress}/${goal} ${meta.objectiveLabel}`;
+      growthPct = Math.min(100, (phaseProgress / Math.max(1, goal)) * 100);
     }
 
     const isArmed = this.phase >= 2;
@@ -6365,6 +6476,7 @@ export class PapaPau3DEngine {
     this.callbacks.onHudUpdate({
       status: this.status,
       phase: this.phase,
+      skinId: this.currentSkinId,
       meters: p.meters,
       hp: Math.max(0, Math.round(p.hp)),
       maxHp: p.maxHp,
@@ -6373,6 +6485,9 @@ export class PapaPau3DEngine {
       phase2Goal: p.phase2Goal,
       demolishedCount: this.demolishedCount,
       totalBuildings: this.buildings.length,
+      phaseProgress,
+      phaseGoal,
+      phaseObjectiveLabel,
       furyMultiplier: this.furyMultiplier,
       stageName,
       nextStageLabel,

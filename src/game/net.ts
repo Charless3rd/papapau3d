@@ -6,6 +6,7 @@ import type {
   NetLootState,
   NetPlayerState,
   NetProjectileEvent,
+  SkinId,
 } from './types';
 
 export interface RoomJoinedPayload {
@@ -57,6 +58,7 @@ export class MultiplayerClient {
   private active = false;
   private roomCode = 'ARENA1';
   private playerName = 'Papa-Pau';
+  private skinId: SkinId = 'papa_pau';
   private reconnectTimer: number | null = null;
   private reconnectAttempts = 0;
   private openedOnce = false;
@@ -65,11 +67,12 @@ export class MultiplayerClient {
     this.callbacks = callbacks;
   }
 
-  public connect(roomCode: string, playerName: string): void {
+  public connect(roomCode: string, playerName: string, skinId: SkinId = 'papa_pau'): void {
     this.disconnect();
     this.active = true;
     this.roomCode = roomCode.trim().toUpperCase() || 'ARENA1';
     this.playerName = playerName.trim() || 'Papa-Pau';
+    this.skinId = skinId;
     this.reconnectAttempts = 0;
     this.openedOnce = false;
     this.openSocket();
@@ -119,6 +122,7 @@ export class MultiplayerClient {
         type: 'room:join',
         roomCode: this.roomCode,
         name: this.playerName,
+        skinId: this.skinId,
       });
     };
 
@@ -268,6 +272,7 @@ export class MultiplayerClient {
     biteTimer: number;
     furyActive: boolean;
     shieldActive: boolean;
+    skinId?: SkinId;
   }): void {
     this.send({ type: 'player:state', ...state });
   }

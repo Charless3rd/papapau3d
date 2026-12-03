@@ -1,4 +1,43 @@
 import * as THREE from 'three';
+import type { SkinId } from './types';
+
+export interface PapaPauSkinControls {
+  baseSkinHex: number;
+  baseEyeColorHex: number;
+  baseEyeEmissiveHex: number;
+  skinMat: THREE.MeshStandardMaterial;
+  clothMat: THREE.MeshStandardMaterial;
+  clawMat: THREE.MeshStandardMaterial;
+  eyeMat: THREE.MeshStandardMaterial;
+  mawMat: THREE.MeshStandardMaterial;
+  suitMat: THREE.MeshStandardMaterial;
+  shirtMat: THREE.MeshStandardMaterial;
+  tieMat: THREE.MeshStandardMaterial;
+  hatMat: THREE.MeshStandardMaterial;
+  hatBandMat: THREE.MeshStandardMaterial;
+  shoeMat: THREE.MeshStandardMaterial;
+  facialHairMat: THREE.MeshStandardMaterial;
+  loinclothMesh: THREE.Mesh;
+  hairSpikesGroup: THREE.Group;
+  ribGroup: THREE.Group;
+  monsterEyesGroup: THREE.Group;
+  humanEyesGroup: THREE.Group;
+  skullEyesGroup: THREE.Group;
+  monsterMawGroup: THREE.Group;
+  humanFaceGroup: THREE.Group;
+  mustacheMesh: THREE.Mesh;
+  skullSmileGroup: THREE.Group;
+  clawGroups: THREE.Group[];
+  handGroups: THREE.Group[];
+  monsterFootMeshes: THREE.Mesh[];
+  dressShoeMeshes: THREE.Mesh[];
+  suitGroup: THREE.Group;
+  glassesGroup: THREE.Group;
+  fedoraGroup: THREE.Group;
+  blondeHairGroup: THREE.Group;
+  capeGroup: THREE.Group;
+  crowGroup: THREE.Group;
+}
 
 export interface PapaPauRig {
   group: THREE.Group;
@@ -20,6 +59,7 @@ export interface PapaPauRig {
   adminMinigunBarrels: THREE.Group;
   skinMats: THREE.MeshStandardMaterial[];
   eyeMats: THREE.MeshStandardMaterial[];
+  skinControls: PapaPauSkinControls;
   furyAura: THREE.Mesh;
   shieldMesh: THREE.Mesh;
 }
@@ -75,9 +115,33 @@ export function createPapaPauRig(shadowTex: THREE.Texture): PapaPauRig {
     roughness: 0.2,
     metalness: 0.05,
   });
+  const shoeMat = new THREE.MeshStandardMaterial({
+    color: 0x09090b,
+    roughness: 0.22,
+    metalness: 0.25,
+  });
+  const scleraMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    roughness: 0.35,
+  });
+  const humanMouthMat = new THREE.MeshStandardMaterial({
+    color: 0x4a251d,
+    roughness: 0.7,
+  });
+  const facialHairMat = new THREE.MeshStandardMaterial({
+    color: 0x18181b,
+    roughness: 0.8,
+  });
+  const skullCavityMat = new THREE.MeshStandardMaterial({
+    color: 0x111827,
+    roughness: 0.85,
+  });
 
   const bodyGroup = new THREE.Group();
   group.add(bodyGroup);
+
+  const monsterFootMeshes: THREE.Mesh[] = [];
+  const dressShoeMeshes: THREE.Mesh[] = [];
 
   // Left & Right articulated legs (pivoted at hip y = 1.45)
   const buildLeg = (xOffset: number): THREE.Group => {
@@ -97,7 +161,15 @@ export function createPapaPauRig(shadowTex: THREE.Texture): PapaPauRig {
     const foot = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.55), clawMat);
     foot.position.set(0, -1.36, 0.14);
     foot.castShadow = true;
+    monsterFootMeshes.push(foot);
     leg.add(foot);
+
+    const dressShoe = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.2, 0.58), shoeMat);
+    dressShoe.position.set(0, -1.36, 0.15);
+    dressShoe.castShadow = true;
+    dressShoe.visible = false;
+    dressShoeMeshes.push(dressShoe);
+    leg.add(dressShoe);
 
     return leg;
   };
@@ -113,22 +185,24 @@ export function createPapaPauRig(shadowTex: THREE.Texture): PapaPauRig {
   torso.castShadow = true;
   bodyGroup.add(torso);
 
-  // Tattered dark loincloth
+  // Tattered dark loincloth (hidden when wearing suits)
   const loincloth = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.64, 0.72, 7), clothMat);
   loincloth.position.y = 1.38;
   loincloth.scale.set(1.05, 1, 0.76);
   loincloth.castShadow = true;
   bodyGroup.add(loincloth);
 
-  // Rib ridges on chest
+  // Rib ridges on chest (grouped for skin toggling)
+  const ribGroup = new THREE.Group();
   for (let r = 0; r < 3; r++) {
     const rib = new THREE.Mesh(new THREE.TorusGeometry(0.42 - r * 0.04, 0.04, 6, 14, Math.PI), clawMat);
     rib.position.set(0, 2.38 - r * 0.22, 0.25);
     rib.rotation.x = Math.PI * 0.15;
-    bodyGroup.add(rib);
+    ribGroup.add(rib);
   }
+  bodyGroup.add(ribGroup);
 
-  // Head + Skull + Hair Tufts + Glowing Eyes + Articulated Jaw
+  // Head + Skull + Hair Tufts + Modular Eyes & Mouths
   const head = new THREE.Group();
   head.position.set(0, 3.05, 0.08);
   bodyGroup.add(head);
@@ -138,34 +212,67 @@ export function createPapaPauRig(shadowTex: THREE.Texture): PapaPauRig {
   head.add(cranium);
 
   // Three wild top hair spikes
+  const hairSpikesGroup = new THREE.Group();
   for (let h = -1; h <= 1; h++) {
     const spike = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.32, 5), clothMat);
     spike.position.set(h * 0.18, 0.58, 0);
     spike.rotation.z = -h * 0.25;
-    head.add(spike);
+    hairSpikesGroup.add(spike);
   }
+  head.add(hairSpikesGroup);
 
-  // Eye sockets + glowing lime pupils
+  // Monster eye sockets + bulging glowing pupils
+  const monsterEyesGroup = new THREE.Group();
   [-0.22, 0.22].forEach((ex) => {
     const socket = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.08, 12), clothMat);
     socket.rotation.x = Math.PI / 2;
     socket.position.set(ex, 0.12, 0.39);
-    head.add(socket);
+    monsterEyesGroup.add(socket);
 
     const glow = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), eyeMat);
     glow.position.set(ex, 0.12, 0.42);
-    head.add(glow);
+    monsterEyesGroup.add(glow);
   });
+  head.add(monsterEyesGroup);
 
-  // Upper maw
+  // Clean recessed human eyes (sit safely behind sunglasses when glasses are active)
+  const humanEyesGroup = new THREE.Group();
+  [-0.19, 0.19].forEach((ex) => {
+    const sclera = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.09, 0.03), scleraMat);
+    sclera.position.set(ex, 0.13, 0.402);
+    humanEyesGroup.add(sclera);
+
+    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 8), eyeMat);
+    iris.position.set(ex, 0.13, 0.408);
+    humanEyesGroup.add(iris);
+  });
+  humanEyesGroup.visible = false;
+  head.add(humanEyesGroup);
+
+  // Exu Caveira dark skull eye sockets + glowing pupils
+  const skullEyesGroup = new THREE.Group();
+  [-0.2, 0.2].forEach((ex) => {
+    const socket = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.12, 0.05, 12), skullCavityMat);
+    socket.rotation.x = Math.PI / 2;
+    socket.position.set(ex, 0.13, 0.395);
+    skullEyesGroup.add(socket);
+
+    const ember = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), eyeMat);
+    ember.position.set(ex, 0.13, 0.415);
+    skullEyesGroup.add(ember);
+  });
+  skullEyesGroup.visible = false;
+  head.add(skullEyesGroup);
+
+  // Monster Maw (upper lip + articulated jaw with fangs) - hidden on non-monster skins
+  const monsterMawGroup = new THREE.Group();
   const upperLip = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.16, 0.14), mawMat);
   upperLip.position.set(0, -0.18, 0.4);
-  head.add(upperLip);
+  monsterMawGroup.add(upperLip);
 
-  // Articulated lower jaw with fangs
   const jaw = new THREE.Group();
   jaw.position.set(0, -0.26, 0.28);
-  head.add(jaw);
+  monsterMawGroup.add(jaw);
 
   const lowerJaw = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.2, 0.28), mawMat);
   lowerJaw.position.set(0, -0.06, 0.08);
@@ -176,8 +283,40 @@ export function createPapaPauRig(shadowTex: THREE.Texture): PapaPauRig {
     fang.position.set(tx, 0.08, 0.18);
     jaw.add(fang);
   });
+  head.add(monsterMawGroup);
 
-  // Arms + Claws
+  // Clean human closed mouth & optional mustache
+  const humanFaceGroup = new THREE.Group();
+  const noseHint = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.13, 0.06), skinMat);
+  noseHint.position.set(0, 0.0, 0.42);
+  const mouthLine = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.045, 0.03), humanMouthMat);
+  mouthLine.position.set(0, -0.22, 0.41);
+  const mustacheMesh = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.055, 0.045), facialHairMat);
+  mustacheMesh.position.set(0, -0.13, 0.415);
+  humanFaceGroup.add(noseHint, mouthLine, mustacheMesh);
+  humanFaceGroup.visible = false;
+  head.add(humanFaceGroup);
+
+  // Exu Caveira crisp recessed skull grin
+  const skullSmileGroup = new THREE.Group();
+  const skullJawCavity = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.13, 0.04), skullCavityMat);
+  skullJawCavity.position.set(0, -0.2, 0.402);
+  skullSmileGroup.add(skullJawCavity);
+  [-0.14, -0.05, 0.05, 0.14].forEach((sx) => {
+    const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.105, 0.05), toothMat);
+    tooth.position.set(sx, -0.2, 0.412);
+    skullSmileGroup.add(tooth);
+  });
+  const skullNose = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.11, 3), skullCavityMat);
+  skullNose.position.set(0, -0.03, 0.415);
+  skullSmileGroup.add(skullNose);
+  skullSmileGroup.visible = false;
+  head.add(skullSmileGroup);
+
+  const clawGroups: THREE.Group[] = [];
+  const handGroups: THREE.Group[] = [];
+
+  // Arms + Claws + Human Hands
   const buildArm = (xOffset: number): THREE.Group => {
     const arm = new THREE.Group();
     arm.position.set(xOffset, 2.55, 0);
@@ -193,12 +332,25 @@ export function createPapaPauRig(shadowTex: THREE.Texture): PapaPauRig {
     forearm.castShadow = true;
     arm.add(forearm);
 
+    const claws = new THREE.Group();
     for (let c = -1; c <= 1; c++) {
       const claw = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.26, 4), clawMat);
       claw.position.set(c * 0.07, -1.32, 0.44);
       claw.rotation.x = Math.PI * 0.85;
-      arm.add(claw);
+      claws.add(claw);
     }
+    clawGroups.push(claws);
+    arm.add(claws);
+
+    const hand = new THREE.Group();
+    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.135, 8, 8), skinMat);
+    palm.position.set(0, -1.24, 0.37);
+    palm.castShadow = true;
+    hand.add(palm);
+    hand.visible = false;
+    handGroups.push(hand);
+    arm.add(hand);
+
     return arm;
   };
 
@@ -335,6 +487,149 @@ export function createPapaPauRig(shadowTex: THREE.Texture): PapaPauRig {
 
   weaponMount.add(microSmgMesh, smgMesh, shotgunMesh, minigunMesh, plasmaMesh, rocketMesh, adminMinigunMesh);
 
+  // --- Skin Modular Accessories ---
+  const suitMat = new THREE.MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.55, metalness: 0.1 });
+  const shirtMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 });
+  const tieMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35 });
+  const hatMat = new THREE.MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.55, metalness: 0.08 });
+  const hatBandMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35 });
+  const goldTrimMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.88, roughness: 0.2 });
+  const lensMat = new THREE.MeshStandardMaterial({ color: 0x09090b, metalness: 0.9, roughness: 0.12 });
+  const blondeMat = new THREE.MeshStandardMaterial({ color: 0xfde047, roughness: 0.55 });
+
+  // Suit outfit (jacket, shirt, tie, pocket square, angled upper+forearm sleeves, cuffs, trousers overlay)
+  const suitGroup = new THREE.Group();
+  const suitJacket = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.48, 1.38, 10), suitMat);
+  suitJacket.position.y = 2.08;
+  suitJacket.scale.set(1.16, 1, 0.78);
+  suitJacket.castShadow = true;
+  const suitShirt = new THREE.Mesh(new THREE.BoxGeometry(0.38, 1.05, 0.12), shirtMat);
+  suitShirt.position.set(0, 2.22, 0.42);
+  const suitTie = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.92, 0.14), tieMat);
+  suitTie.position.set(0, 2.15, 0.46);
+  const suitPocket = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.09, 0.08), tieMat);
+  suitPocket.position.set(0.32, 2.42, 0.43);
+  suitGroup.add(suitJacket, suitShirt, suitTie, suitPocket);
+
+  const buildSuitSleeve = (): THREE.Group => {
+    const sleeve = new THREE.Group();
+    const upperSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.175, 0.74, 8), suitMat);
+    upperSleeve.position.y = -0.35;
+    upperSleeve.castShadow = true;
+    const foreSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.145, 0.68, 8), suitMat);
+    foreSleeve.position.set(0, -0.89, 0.21);
+    foreSleeve.rotation.x = -0.45;
+    foreSleeve.castShadow = true;
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.148, 0.144, 0.1, 8), shirtMat);
+    cuff.position.set(0, -1.16, 0.33);
+    cuff.rotation.x = -0.45;
+    sleeve.add(upperSleeve, foreSleeve, cuff);
+    return sleeve;
+  };
+
+  const sleeveL = buildSuitSleeve();
+  leftArm.add(sleeveL);
+  const sleeveR = buildSuitSleeve();
+  rightArm.add(sleeveR);
+  const pantL = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.175, 1.28, 8), suitMat);
+  pantL.position.y = -0.68;
+  leftLeg.add(pantL);
+  const pantR = pantL.clone();
+  rightLeg.add(pantR);
+  suitGroup.visible = false;
+  sleeveL.visible = false;
+  sleeveR.visible = false;
+  pantL.visible = false;
+  pantR.visible = false;
+  bodyGroup.add(suitGroup);
+
+  // Sync arm/leg overlays with suitGroup visibility cleanly via proxy
+  const updateSuitAttachmentVisibility = (visible: boolean) => {
+    suitJacket.visible = visible;
+    suitShirt.visible = visible;
+    suitTie.visible = visible;
+    suitPocket.visible = visible;
+    sleeveL.visible = visible;
+    sleeveR.visible = visible;
+    pantL.visible = visible;
+    pantR.visible = visible;
+  };
+  Object.defineProperty(suitGroup, 'visible', {
+    get() {
+      return suitJacket.visible;
+    },
+    set(val: boolean) {
+      updateSuitAttachmentVisibility(val);
+    },
+  });
+  updateSuitAttachmentVisibility(false);
+
+  // Sunglasses (El Rubio & Men in Suits) — positioned cleanly in front of humanEyesGroup
+  const glassesGroup = new THREE.Group();
+  const lensL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.08), lensMat);
+  lensL.position.set(-0.21, 0.13, 0.475);
+  const lensR = lensL.clone();
+  lensR.position.x = 0.21;
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.06), goldTrimMat);
+  bridge.position.set(0, 0.16, 0.485);
+  const templeL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.05, 0.52), goldTrimMat);
+  templeL.position.set(-0.43, 0.16, 0.22);
+  const templeR = templeL.clone();
+  templeR.position.x = 0.43;
+  glassesGroup.add(lensL, lensR, bridge, templeL, templeR);
+  glassesGroup.visible = false;
+  head.add(glassesGroup);
+
+  // Fedora / Panamá / Cartola Hat (Exu Bolinha, Exu Caveira, Zé Pilintra)
+  const fedoraGroup = new THREE.Group();
+  const hatBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.86, 0.86, 0.07, 18), hatMat);
+  hatBrim.position.set(0, 0.48, 0);
+  hatBrim.rotation.z = -0.05;
+  const hatCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.54, 0.46, 14), hatMat);
+  hatCrown.position.set(0, 0.72, 0);
+  hatCrown.rotation.z = -0.05;
+  const hatBand = new THREE.Mesh(new THREE.CylinderGeometry(0.53, 0.55, 0.11, 14), hatBandMat);
+  hatBand.position.set(0, 0.54, 0);
+  hatBand.rotation.z = -0.05;
+  fedoraGroup.add(hatBrim, hatCrown, hatBand);
+  fedoraGroup.visible = false;
+  head.add(fedoraGroup);
+
+  // El Rubio Blonde Hair + Gold Chain
+  const blondeHairGroup = new THREE.Group();
+  const hairTop = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.24, 0.88), blondeMat);
+  hairTop.position.set(0, 0.52, -0.02);
+  const hairBack = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.56, 0.22), blondeMat);
+  hairBack.position.set(0, 0.2, -0.38);
+  const goldChain = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.045, 6, 16), goldTrimMat);
+  goldChain.rotation.x = Math.PI * 0.46;
+  goldChain.position.set(0, -0.52, 0.1);
+  blondeHairGroup.add(hairTop, hairBack, goldChain);
+  blondeHairGroup.visible = false;
+  head.add(blondeHairGroup);
+
+  // Exu Caveira Mystic Cape
+  const capeGroup = new THREE.Group();
+  const capeMesh = new THREE.Mesh(new THREE.ConeGeometry(0.95, 2.35, 10, 1, true), hatMat);
+  capeMesh.position.set(0, 1.68, -0.35);
+  capeMesh.rotation.x = 0.18;
+  capeMesh.material.side = THREE.DoubleSide;
+  capeGroup.add(capeMesh);
+  capeGroup.visible = false;
+  bodyGroup.add(capeGroup);
+
+  // Corvo #67 Beak & Crest
+  const crowGroup = new THREE.Group();
+  const crowBeak = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.62, 6), goldTrimMat);
+  crowBeak.rotation.x = Math.PI / 2;
+  crowBeak.position.set(0, -0.04, 0.68);
+  const crowCrest = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.44, 5), goldTrimMat);
+  crowCrest.position.set(0, 0.62, -0.05);
+  crowCrest.rotation.x = -0.35;
+  crowGroup.add(crowBeak, crowCrest);
+  crowGroup.visible = false;
+  head.add(crowGroup);
+
   // Fury Aura Ring
   const furyAura = new THREE.Mesh(
     new THREE.RingGeometry(1.15, 1.65, 28),
@@ -386,9 +681,240 @@ export function createPapaPauRig(shadowTex: THREE.Texture): PapaPauRig {
     adminMinigunBarrels,
     skinMats: [skinMat],
     eyeMats: [eyeMat],
+    skinControls: {
+      baseSkinHex: 0x8e9093,
+      baseEyeColorHex: 0xbef264,
+      baseEyeEmissiveHex: 0xa3e635,
+      skinMat,
+      clothMat,
+      clawMat,
+      eyeMat,
+      mawMat,
+      suitMat,
+      shirtMat,
+      tieMat,
+      hatMat,
+      hatBandMat,
+      shoeMat,
+      facialHairMat,
+      loinclothMesh: loincloth,
+      hairSpikesGroup,
+      ribGroup,
+      monsterEyesGroup,
+      humanEyesGroup,
+      skullEyesGroup,
+      monsterMawGroup,
+      humanFaceGroup,
+      mustacheMesh,
+      skullSmileGroup,
+      clawGroups,
+      handGroups,
+      monsterFootMeshes,
+      dressShoeMeshes,
+      suitGroup,
+      glassesGroup,
+      fedoraGroup,
+      blondeHairGroup,
+      capeGroup,
+      crowGroup,
+    },
     furyAura,
     shieldMesh,
   };
+}
+
+export function applySkinToPapaPauRig(rig: PapaPauRig, skinId: SkinId): void {
+  const c = rig.skinControls;
+  c.hairSpikesGroup.visible = false;
+  c.ribGroup.visible = false;
+  c.suitGroup.visible = false;
+  c.glassesGroup.visible = false;
+  c.fedoraGroup.visible = false;
+  c.blondeHairGroup.visible = false;
+  c.capeGroup.visible = false;
+  c.crowGroup.visible = false;
+  c.monsterEyesGroup.visible = false;
+  c.humanEyesGroup.visible = false;
+  c.skullEyesGroup.visible = false;
+  c.monsterMawGroup.visible = false;
+  c.humanFaceGroup.visible = false;
+  c.mustacheMesh.visible = false;
+  c.skullSmileGroup.visible = false;
+
+  const setMonsterLimbs = (isMonsterLimbs: boolean) => {
+    c.clawGroups.forEach((g) => (g.visible = isMonsterLimbs));
+    c.handGroups.forEach((g) => (g.visible = !isMonsterLimbs));
+    c.monsterFootMeshes.forEach((m) => (m.visible = isMonsterLimbs));
+    c.dressShoeMeshes.forEach((m) => (m.visible = !isMonsterLimbs));
+    c.loinclothMesh.visible = isMonsterLimbs;
+  };
+
+  const setColors = (skinHex: number, eyeHex: number, eyeEmissiveHex: number) => {
+    c.baseSkinHex = skinHex;
+    c.baseEyeColorHex = eyeHex;
+    c.baseEyeEmissiveHex = eyeEmissiveHex;
+    c.skinMat.color.setHex(skinHex);
+    c.eyeMat.color.setHex(eyeHex);
+    c.eyeMat.emissive.setHex(eyeEmissiveHex);
+  };
+
+  switch (skinId) {
+    case 'papa_crimson':
+      setColors(0x991b1b, 0xfca5a5, 0xef4444);
+      c.clothMat.color.setHex(0x1f0707);
+      c.clawMat.color.setHex(0x18181b);
+      c.mawMat.color.setHex(0x7f1d1d);
+      c.hairSpikesGroup.visible = true;
+      c.ribGroup.visible = true;
+      c.monsterEyesGroup.visible = true;
+      c.monsterMawGroup.visible = true;
+      setMonsterLimbs(true);
+      break;
+    case 'papa_gold':
+      setColors(0xeab308, 0xfef9c3, 0xfde047);
+      c.clothMat.color.setHex(0x451a03);
+      c.clawMat.color.setHex(0x78350f);
+      c.mawMat.color.setHex(0x92400e);
+      c.hairSpikesGroup.visible = true;
+      c.ribGroup.visible = true;
+      c.monsterEyesGroup.visible = true;
+      c.monsterMawGroup.visible = true;
+      setMonsterLimbs(true);
+      break;
+    case 'papa_cyber':
+      setColors(0x334155, 0x67e8f9, 0x22d3ee);
+      c.clothMat.color.setHex(0x020617);
+      c.clawMat.color.setHex(0x06b6d4);
+      c.mawMat.color.setHex(0x0f172a);
+      c.hairSpikesGroup.visible = true;
+      c.ribGroup.visible = true;
+      c.monsterEyesGroup.visible = true;
+      c.monsterMawGroup.visible = true;
+      setMonsterLimbs(true);
+      break;
+    case 'papa_toxic':
+      setColors(0x65a30d, 0xd9f99d, 0xa3e635);
+      c.clothMat.color.setHex(0x3b0764);
+      c.clawMat.color.setHex(0x581c87);
+      c.mawMat.color.setHex(0x4c1d95);
+      c.hairSpikesGroup.visible = true;
+      c.ribGroup.visible = true;
+      c.monsterEyesGroup.visible = true;
+      c.monsterMawGroup.visible = true;
+      setMonsterLimbs(true);
+      break;
+    case 'el_rubio':
+      setColors(0xe8be96, 0x1e293b, 0x000000);
+      c.suitMat.color.setHex(0xf8fafc);
+      c.shirtMat.color.setHex(0x0ea5e9);
+      c.tieMat.color.setHex(0xfacc15);
+      c.shoeMat.color.setHex(0x78350f);
+      c.facialHairMat.color.setHex(0xd97706);
+      c.suitGroup.visible = true;
+      c.glassesGroup.visible = true;
+      c.blondeHairGroup.visible = true;
+      c.humanEyesGroup.visible = true;
+      c.humanFaceGroup.visible = true;
+      c.mustacheMesh.visible = true;
+      setMonsterLimbs(false);
+      break;
+    case 'suit_black':
+      setColors(0xd4a373, 0x18181b, 0x000000);
+      c.suitMat.color.setHex(0x09090b);
+      c.shirtMat.color.setHex(0xf8fafc);
+      c.tieMat.color.setHex(0xdc2626);
+      c.shoeMat.color.setHex(0x09090b);
+      c.suitGroup.visible = true;
+      c.glassesGroup.visible = true;
+      c.humanEyesGroup.visible = true;
+      c.humanFaceGroup.visible = true;
+      setMonsterLimbs(false);
+      break;
+    case 'suit_white':
+      setColors(0xd4a373, 0x18181b, 0x000000);
+      c.suitMat.color.setHex(0xf8fafc);
+      c.shirtMat.color.setHex(0x18181b);
+      c.tieMat.color.setHex(0xf59e0b);
+      c.shoeMat.color.setHex(0x18181b);
+      c.suitGroup.visible = true;
+      c.glassesGroup.visible = true;
+      c.humanEyesGroup.visible = true;
+      c.humanFaceGroup.visible = true;
+      setMonsterLimbs(false);
+      break;
+    case 'exu_bolinha':
+      setColors(0x52311d, 0xfef08a, 0xeab308);
+      c.suitMat.color.setHex(0x0c0c0e);
+      c.shirtMat.color.setHex(0xf8fafc);
+      c.tieMat.color.setHex(0xdc2626);
+      c.hatMat.color.setHex(0x0c0c0e);
+      c.hatBandMat.color.setHex(0xdc2626);
+      c.shoeMat.color.setHex(0x09090b);
+      c.facialHairMat.color.setHex(0x18181b);
+      c.suitGroup.visible = true;
+      c.fedoraGroup.visible = true;
+      c.humanEyesGroup.visible = true;
+      c.humanFaceGroup.visible = true;
+      c.mustacheMesh.visible = true;
+      setMonsterLimbs(false);
+      break;
+    case 'exu_caveira':
+      setColors(0xe5e7eb, 0xfca5a5, 0xef4444);
+      c.suitMat.color.setHex(0x111827);
+      c.shirtMat.color.setHex(0x4c1d95);
+      c.tieMat.color.setHex(0xdc2626);
+      c.hatMat.color.setHex(0x09090b);
+      c.hatBandMat.color.setHex(0x9333ea);
+      c.shoeMat.color.setHex(0x09090b);
+      c.suitGroup.visible = true;
+      c.fedoraGroup.visible = true;
+      c.capeGroup.visible = true;
+      c.skullEyesGroup.visible = true;
+      c.skullSmileGroup.visible = true;
+      setMonsterLimbs(false);
+      break;
+    case 'ze_pilintra':
+      setColors(0x5c3a21, 0xfef08a, 0xca8a04);
+      c.suitMat.color.setHex(0xf8fafc);
+      c.shirtMat.color.setHex(0xdc2626);
+      c.tieMat.color.setHex(0x18181b);
+      c.hatMat.color.setHex(0xf8fafc);
+      c.hatBandMat.color.setHex(0xe11d48);
+      c.shoeMat.color.setHex(0xf8fafc);
+      c.facialHairMat.color.setHex(0x18181b);
+      c.suitGroup.visible = true;
+      c.fedoraGroup.visible = true;
+      c.humanEyesGroup.visible = true;
+      c.humanFaceGroup.visible = true;
+      c.mustacheMesh.visible = true;
+      setMonsterLimbs(false);
+      break;
+    case 'corvo_67':
+      setColors(0x581c87, 0xfef08a, 0xfacc15);
+      c.clothMat.color.setHex(0x3b0764);
+      c.clawMat.color.setHex(0xfacc15);
+      c.suitMat.color.setHex(0x6b21a8);
+      c.shirtMat.color.setHex(0xfacc15);
+      c.tieMat.color.setHex(0xfef08a);
+      c.shoeMat.color.setHex(0x3b0764);
+      c.suitGroup.visible = true;
+      c.crowGroup.visible = true;
+      c.monsterEyesGroup.visible = true;
+      setMonsterLimbs(false);
+      break;
+    case 'papa_pau':
+    default:
+      setColors(0x8e9093, 0xbef264, 0xa3e635);
+      c.clothMat.color.setHex(0x0b0b0e);
+      c.clawMat.color.setHex(0x18181b);
+      c.mawMat.color.setHex(0x991b1b);
+      c.hairSpikesGroup.visible = true;
+      c.ribGroup.visible = true;
+      c.monsterEyesGroup.visible = true;
+      c.monsterMawGroup.visible = true;
+      setMonsterLimbs(true);
+      break;
+  }
 }
 
 export function createSpongeRig(spongeTex: THREE.Texture, shadowTex: THREE.Texture): THREE.Group {
