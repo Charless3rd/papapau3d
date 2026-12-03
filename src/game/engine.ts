@@ -16,6 +16,7 @@ import {
   createSpaceDeckTextures,
   createSpongeTexture,
   createSurfaceBumpTexture,
+  createThematicFloorTextures,
   createVolcanicTextures,
 } from './textures';
 import {
@@ -93,8 +94,10 @@ import {
   GameMode,
   GamePhase,
   GameStatus,
+  getGlobalThemeDef,
   GLOBAL_THEME_EVENTS,
   GlobalAnnouncementBanner,
+  GlobalThemeDef,
   GlobalThemeId,
   HEAVY_FALLBACK_WEAPON_INDEX,
   HudSnapshot,
@@ -398,6 +401,14 @@ export class PapaPau3DEngine {
   private volcanicEmissiveTex: THREE.CanvasTexture;
   private spaceFloorTex: THREE.CanvasTexture;
   private spaceEmissiveTex: THREE.CanvasTexture;
+  private thematicFloorCache = new Map<
+    GlobalThemeId,
+    { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture | null }
+  >();
+  private origMatThemeState = new WeakMap<
+    THREE.Material,
+    { colorHex: number; emissiveHex: number; emissiveIntensity: number; hasEmissive: boolean }
+  >();
 
   // Dynamic Groups & animated base props
   private worldPropsGroup = new THREE.Group();
@@ -1733,7 +1744,10 @@ export class PapaPau3DEngine {
     } else {
       this.clearGroup(this.thematicPropsGroup);
       this.thematicAnimatedMeshes = [];
+      this.moonMesh.scale.setScalar(1);
       (this.moonMesh.material as THREE.MeshBasicMaterial).color.setHex(0xe0f2fe);
+      this.playerLight.color.setHex(0xa3e635);
+      this.rethemeWorldObjects(null);
     }
   }
 
@@ -2033,7 +2047,10 @@ export class PapaPau3DEngine {
     } else {
       this.clearGroup(this.thematicPropsGroup);
       this.thematicAnimatedMeshes = [];
+      this.moonMesh.scale.setScalar(1);
       (this.moonMesh.material as THREE.MeshBasicMaterial).color.setHex(0xe0f2fe);
+      this.playerLight.color.setHex(0xa3e635);
+      this.rethemeWorldObjects(null);
     }
   }
 
@@ -5218,25 +5235,49 @@ export class PapaPau3DEngine {
 
   private restoreBaseAtmosphere(): void {
     const floorMat = this.floorMesh.material as THREE.MeshStandardMaterial;
+    const outerMat = this.outerGroundMesh.material as THREE.MeshStandardMaterial;
     const moonMat = this.moonMesh.material as THREE.MeshBasicMaterial;
+    const ffMat = this.fireflyPoints.material as THREE.PointsMaterial;
+
     moonMat.color.setHex(0xe0f2fe);
+    this.moonMesh.scale.setScalar(1);
+    this.playerLight.color.setHex(0xa3e635);
     this.currentEventTheme = 'night';
     this.currentParticleMode = 'none';
 
+    floorMat.emissive.setHex(0x000000);
+    floorMat.emissiveMap = null;
+    floorMat.emissiveIntensity = 0;
+    outerMat.emissive.setHex(0x000000);
+    outerMat.emissiveIntensity = 0;
+    this.rethemeWorldObjects(null);
+
     if (this.gameMode === 'multiplayer') {
+      floorMat.map = this.forestFloorTex;
+      floorMat.roughness = 0.85;
       floorMat.color.setHex(0xd8f3dc);
+      floorMat.needsUpdate = true;
+      outerMat.color.setHex(0x081016);
       this.scene.background = new THREE.Color(0x06101c);
       (this.scene.fog as THREE.FogExp2).color.setHex(0x06101c);
       (this.scene.fog as THREE.FogExp2).density = 0.0024;
       this.hemiLight.color.setHex(0x7dd3fc);
       this.hemiLight.groundColor.setHex(0x12261a);
       this.keyLight.color.setHex(0xe0f2fe);
+      this.rimLight.color.setHex(0x34d399);
+      this.moonMesh.visible = true;
+      this.fireflyPoints.visible = true;
+      ffMat.color.setHex(0x34d399);
+      ffMat.size = 0.95;
       this.fogBaseDensity = 0.0024;
       return;
     }
 
     const p = this.phase;
+    outerMat.color.setHex(p === 4 ? 0x064e6b : p === 6 ? 0x02040a : 0x081016);
     if (p === 1) {
+      floorMat.map = this.forestFloorTex;
+      floorMat.roughness = 0.88;
       floorMat.color.setHex(0xffffff);
       this.scene.background = new THREE.Color(0x070d1b);
       (this.scene.fog as THREE.FogExp2).color.setHex(0x070d1b);
@@ -5244,7 +5285,14 @@ export class PapaPau3DEngine {
       this.hemiLight.color.setHex(0x60a5fa);
       this.hemiLight.groundColor.setHex(0x0f1f14);
       this.keyLight.color.setHex(0xc7d2fe);
+      this.rimLight.color.setHex(0x34d399);
+      this.moonMesh.visible = true;
+      this.fireflyPoints.visible = true;
+      ffMat.color.setHex(0xd9f99d);
+      ffMat.size = 0.85;
     } else if (p === 2) {
+      floorMat.map = this.militaryFloorTex;
+      floorMat.roughness = 0.85;
       floorMat.color.setHex(0xffffff);
       this.scene.background = new THREE.Color(0x131712);
       (this.scene.fog as THREE.FogExp2).color.setHex(0x131712);
@@ -5252,7 +5300,12 @@ export class PapaPau3DEngine {
       this.hemiLight.color.setHex(0xd9f99d);
       this.hemiLight.groundColor.setHex(0x1f241d);
       this.keyLight.color.setHex(0xfef08a);
+      this.rimLight.color.setHex(0x84cc16);
+      this.moonMesh.visible = false;
+      this.fireflyPoints.visible = false;
     } else if (p === 3) {
+      floorMat.map = this.cityFloorTex;
+      floorMat.roughness = 0.82;
       floorMat.color.setHex(0xffffff);
       this.scene.background = new THREE.Color(0x080c17);
       (this.scene.fog as THREE.FogExp2).color.setHex(0x080c17);
@@ -5260,7 +5313,12 @@ export class PapaPau3DEngine {
       this.hemiLight.color.setHex(0x818cf8);
       this.hemiLight.groundColor.setHex(0x0f172a);
       this.keyLight.color.setHex(0xfde68a);
+      this.rimLight.color.setHex(0x38bdf8);
+      this.moonMesh.visible = true;
+      this.fireflyPoints.visible = false;
     } else if (p === 4) {
+      floorMat.map = this.cayoOceanTex;
+      floorMat.roughness = 0.35;
       floorMat.color.setHex(0xffffff);
       this.scene.background = new THREE.Color(0x0284c7);
       (this.scene.fog as THREE.FogExp2).color.setHex(0x38bdf8);
@@ -5268,15 +5326,36 @@ export class PapaPau3DEngine {
       this.hemiLight.color.setHex(0xe0f2fe);
       this.hemiLight.groundColor.setHex(0x3f6212);
       this.keyLight.color.setHex(0xfffbeb);
+      this.rimLight.color.setHex(0x2dd4bf);
+      this.moonMesh.visible = false;
+      this.fireflyPoints.visible = false;
     } else if (p === 5) {
+      floorMat.map = this.volcanicFloorTex;
+      floorMat.emissiveMap = this.volcanicEmissiveTex;
+      floorMat.emissive.setHex(0xffffff);
+      floorMat.emissiveIntensity = 1.1;
+      floorMat.roughness = 0.72;
       floorMat.color.setHex(0xffffff);
+      outerMat.color.setHex(0x7c2d12);
+      outerMat.emissive.setHex(0xea580c);
+      outerMat.emissiveIntensity = 0.65;
       this.scene.background = new THREE.Color(0x160705);
       (this.scene.fog as THREE.FogExp2).color.setHex(0x1f0a06);
       (this.scene.fog as THREE.FogExp2).density = 0.0024;
       this.hemiLight.color.setHex(0xfb923c);
       this.hemiLight.groundColor.setHex(0x450a0a);
       this.keyLight.color.setHex(0xfdba74);
+      this.rimLight.color.setHex(0xef4444);
+      this.moonMesh.visible = false;
+      this.fireflyPoints.visible = true;
+      ffMat.color.setHex(0xf97316);
+      ffMat.size = 1.1;
     } else if (p === 6) {
+      floorMat.map = this.spaceFloorTex;
+      floorMat.emissiveMap = this.spaceEmissiveTex;
+      floorMat.emissive.setHex(0xffffff);
+      floorMat.emissiveIntensity = 1.05;
+      floorMat.roughness = 0.45;
       floorMat.color.setHex(0xffffff);
       this.scene.background = new THREE.Color(0x02040a);
       (this.scene.fog as THREE.FogExp2).color.setHex(0x030712);
@@ -5284,17 +5363,139 @@ export class PapaPau3DEngine {
       this.hemiLight.color.setHex(0x67e8f9);
       this.hemiLight.groundColor.setHex(0x1e1b4b);
       this.keyLight.color.setHex(0xe0f2fe);
+      this.rimLight.color.setHex(0xa855f7);
+      this.moonMesh.visible = true;
+      this.fireflyPoints.visible = true;
+      ffMat.color.setHex(0x38bdf8);
+      ffMat.size = 0.95;
     } else {
       const cfg = PHASE_BIOMES[p] ?? PHASE_BIOMES[20];
+      outerMat.color.setHex(cfg.outerHex);
       floorMat.color.setHex(cfg.floorTint);
+      if (cfg.floorMode === 'volcanic') {
+        floorMat.map = this.volcanicFloorTex;
+        floorMat.emissiveMap = this.volcanicEmissiveTex;
+        floorMat.emissive.setHex(cfg.accentHex);
+        floorMat.emissiveIntensity = 0.72;
+        floorMat.roughness = 0.65;
+      } else if (cfg.floorMode === 'space') {
+        floorMat.map = this.spaceFloorTex;
+        floorMat.emissiveMap = this.spaceEmissiveTex;
+        floorMat.emissive.setHex(cfg.accentHex);
+        floorMat.emissiveIntensity = 0.75;
+        floorMat.roughness = 0.44;
+      } else {
+        floorMat.map = this.cityFloorTex;
+        floorMat.roughness = 0.68;
+      }
       this.scene.background = new THREE.Color(cfg.bgHex);
       (this.scene.fog as THREE.FogExp2).color.setHex(cfg.fogHex);
       (this.scene.fog as THREE.FogExp2).density = cfg.fogDensity;
       this.hemiLight.color.setHex(cfg.hemiSky);
       this.hemiLight.groundColor.setHex(cfg.hemiGround);
       this.keyLight.color.setHex(cfg.keyHex);
+      this.rimLight.color.setHex(cfg.rimHex);
+      this.moonMesh.visible = cfg.showMoon;
+      this.fireflyPoints.visible = true;
+      ffMat.color.setHex(cfg.firefliesHex);
+      ffMat.size = 1.05;
     }
+    floorMat.needsUpdate = true;
     this.fogBaseDensity = (this.scene.fog as THREE.FogExp2).density;
+  }
+
+  private rethemeMaterial(
+    mat: THREE.Material,
+    def: GlobalThemeDef | null,
+    hintIdx: number,
+  ): void {
+    const anyMat = mat as THREE.MeshStandardMaterial & THREE.MeshBasicMaterial;
+    if (!anyMat || !(anyMat.color instanceof THREE.Color)) return;
+    const hasEmissive = anyMat.emissive instanceof THREE.Color;
+
+    let orig = this.origMatThemeState.get(mat);
+    if (!orig) {
+      orig = {
+        colorHex: anyMat.color.getHex(),
+        emissiveHex: hasEmissive ? anyMat.emissive.getHex() : 0,
+        emissiveIntensity: hasEmissive && typeof anyMat.emissiveIntensity === 'number' ? anyMat.emissiveIntensity : 0,
+        hasEmissive,
+      };
+      this.origMatThemeState.set(mat, orig);
+    }
+
+    if (!def) {
+      anyMat.color.setHex(orig.colorHex);
+      if (orig.hasEmissive) {
+        anyMat.emissive.setHex(orig.emissiveHex);
+        anyMat.emissiveIntensity = orig.emissiveIntensity;
+      }
+      return;
+    }
+
+    _tmpColor.setHex(orig.colorHex);
+    const hsl = { h: 0, s: 0, l: 0 };
+    _tmpColor.getHSL(hsl);
+    const isFoliage = hsl.h >= 0.2 && hsl.h <= 0.48 && hsl.s >= 0.22;
+
+    if (isFoliage) {
+      const targetHex = def.world.foliageColors[hintIdx % def.world.foliageColors.length];
+      anyMat.color.setHex(targetHex);
+      if (orig.hasEmissive) {
+        anyMat.emissive.setHex(def.world.foliageEmissiveHex);
+        anyMat.emissiveIntensity = def.world.foliageEmissiveIntensity;
+      }
+    } else if (!orig.hasEmissive || orig.emissiveIntensity > 0.2) {
+      _furyTint.setHex(def.world.structureEmissiveHex);
+      anyMat.color.setHex(orig.colorHex).lerp(_furyTint, 0.72);
+      if (orig.hasEmissive) {
+        anyMat.emissive.setHex(def.world.structureEmissiveHex);
+        anyMat.emissiveIntensity = Math.max(orig.emissiveIntensity, def.world.structureEmissiveIntensity);
+      }
+    } else {
+      _furyTint.setHex(def.world.structureColorHex);
+      anyMat.color.setHex(orig.colorHex).lerp(_furyTint, 0.62);
+      if (orig.hasEmissive) {
+        anyMat.emissive.setHex(def.world.structureEmissiveHex);
+        anyMat.emissiveIntensity = def.world.structureEmissiveIntensity;
+      }
+    }
+  }
+
+  private rethemeWorldObjects(def: GlobalThemeDef | null): void {
+    let idx = 0;
+    const roots = [this.worldPropsGroup, this.perimeterGroup];
+    for (const root of roots) {
+      root.traverse((obj) => {
+        if ((obj as THREE.InstancedMesh).isInstancedMesh) {
+          const inst = obj as THREE.InstancedMesh;
+          if (inst.instanceColor) {
+            if (!inst.userData.__origInstColors) {
+              inst.userData.__origInstColors = Float32Array.from(inst.instanceColor.array);
+            }
+            if (!def) {
+              const origArr = inst.userData.__origInstColors as Float32Array;
+              (inst.instanceColor.array as Float32Array).set(origArr);
+              inst.instanceColor.needsUpdate = true;
+            } else {
+              for (let i = 0; i < inst.count; i++) {
+                _tmpColor.setHex(def.world.foliageColors[i % def.world.foliageColors.length]);
+                inst.setColorAt(i, _tmpColor);
+              }
+              inst.instanceColor.needsUpdate = true;
+            }
+          }
+        }
+        const mesh = obj as THREE.Mesh;
+        if (mesh.material) {
+          if (Array.isArray(mesh.material)) {
+            mesh.material.forEach((m) => this.rethemeMaterial(m, def, idx++));
+          } else {
+            this.rethemeMaterial(mesh.material, def, idx++);
+          }
+        }
+      });
+    }
   }
 
   private syncGlobalThemeVisuals(silent = true): void {
@@ -5304,19 +5505,58 @@ export class PapaPau3DEngine {
     if (!this.globalTheme) {
       if (!this.netActiveEvent) {
         this.restoreBaseAtmosphere();
+      } else {
+        this.rethemeWorldObjects(null);
       }
       return;
     }
 
-    const def = GLOBAL_THEME_EVENTS.find((t) => t.id === this.globalTheme?.id);
+    const def = getGlobalThemeDef(this.globalTheme.id);
     if (!def) return;
 
     this.buildThematicDecorations(def.id);
 
+    const floorMat = this.floorMesh.material as THREE.MeshStandardMaterial;
+    const outerMat = this.outerGroundMesh.material as THREE.MeshStandardMaterial;
+    const ffMat = this.fireflyPoints.material as THREE.PointsMaterial;
+
+    let texSet = this.thematicFloorCache.get(def.id);
+    if (!texSet) {
+      texSet = createThematicFloorTextures(def.id, this.renderer.capabilities.getMaxAnisotropy());
+      this.thematicFloorCache.set(def.id, texSet);
+    }
+
+    floorMat.map = texSet.map;
+    floorMat.emissiveMap = texSet.emissiveMap;
+    if (texSet.emissiveMap) {
+      floorMat.emissive.setHex(0xffffff);
+      floorMat.emissiveIntensity = 0.85;
+    } else {
+      floorMat.emissive.setHex(0x000000);
+      floorMat.emissiveIntensity = 0;
+    }
+    floorMat.color.setHex(def.floorTintHex);
+    floorMat.roughness = def.id === 'verao_praia' ? 0.55 : def.id === 'cyberpunk_futuro' ? 0.42 : 0.76;
+    floorMat.needsUpdate = true;
+
+    outerMat.color.setHex(def.world.outerGroundHex);
+    outerMat.emissive.setHex(0x000000);
+    outerMat.emissiveIntensity = 0;
+
+    this.moonMesh.visible = true;
+    this.moonMesh.scale.setScalar(def.world.moonScale);
+    (this.moonMesh.material as THREE.MeshBasicMaterial).color.setHex(def.moonHex);
+
+    this.rimLight.color.setHex(def.world.rimHex);
+    this.playerLight.color.setHex(def.world.playerLightHex);
+
+    this.fireflyPoints.visible = true;
+    ffMat.color.setHex(def.world.firefliesHex);
+    ffMat.size = def.world.firefliesSize;
+
+    this.rethemeWorldObjects(def);
+
     if (!this.netActiveEvent) {
-      const floorMat = this.floorMesh.material as THREE.MeshStandardMaterial;
-      floorMat.color.setHex(def.floorTintHex);
-      (this.moonMesh.material as THREE.MeshBasicMaterial).color.setHex(def.moonHex);
       this.applyEventAtmosphere(def.theme, def.particleMode, silent);
     }
   }
@@ -5325,16 +5565,16 @@ export class PapaPau3DEngine {
     const rand = createSeededRng(777 + themeId.split('').reduce((a, c) => a + c.charCodeAt(0), 0));
     const spots: Array<{ x: number; z: number; rot: number; sc: number }> = [];
 
-    // 5 signature spots near center/menu view + 24 across the arena
-    for (let i = 0; i < 29; i++) {
-      const near = i < 5;
-      const ang = near ? (Math.PI * 2 * i) / 5 + 0.35 : rand() * Math.PI * 2;
-      const dist = near ? 26 + rand() * 14 : 52 + rand() * (HALF_WORLD * 0.72);
+    // 7 signature spots near center/menu diorama + 36 distributed across the arena
+    for (let i = 0; i < 43; i++) {
+      const near = i < 7;
+      const ang = near ? (Math.PI * 2 * i) / 7 + 0.25 : rand() * Math.PI * 2;
+      const dist = near ? 20 + rand() * 19 : 50 + rand() * (HALF_WORLD * 0.76);
       spots.push({
         x: Math.cos(ang) * dist,
         z: Math.sin(ang) * dist,
         rot: rand() * Math.PI * 2,
-        sc: near ? 1.15 : 0.95 + rand() * 0.55,
+        sc: near ? 1.18 : 0.95 + rand() * 0.6,
       });
     }
 
@@ -7990,12 +8230,14 @@ export class PapaPau3DEngine {
       this.camera.position.copy(this.camPos);
       this.camera.lookAt(this.camLook);
 
-      // Gentle idle animation on Papa-Pau
+      // Gentle idle animation on Papa-Pau + live thematic diorama animations
       this.playerRig.jaw.rotation.x = this.playerRig.skinControls.monsterMawGroup.visible
         ? 0.18 + Math.sin(this.elapsed * 2.2) * 0.08
         : 0;
       this.playerRig.leftArm.rotation.x = Math.sin(this.elapsed * 1.6) * 0.08;
       this.playerRig.rightArm.rotation.x = -Math.sin(this.elapsed * 1.6) * 0.08;
+      this.stepThematicAnimationsAndParticles(dt, 0, 0);
+      this.stepParticles(dt);
       return;
     }
 
@@ -8691,67 +8933,8 @@ export class PapaPau3DEngine {
       }
     }
 
-    // Animate Global Thematic 3D Props (spinning stars, floating lanterns, flickering bonfires)
-    if (this.thematicAnimatedMeshes.length > 0) {
-      for (const item of this.thematicAnimatedMeshes) {
-        if (item.kind === 'spin') {
-          item.mesh.rotation.y = this.elapsed * 1.6 + item.phase;
-        } else if (item.kind === 'bob') {
-          item.mesh.position.y = item.baseY + Math.sin(this.elapsed * 2.1 + item.phase) * 0.85;
-          item.mesh.rotation.y = this.elapsed * 0.9 + item.phase;
-        } else if (item.kind === 'flicker') {
-          const pulse = 0.88 + Math.sin(this.elapsed * 11 + item.phase * 3) * 0.16;
-          item.mesh.scale.set(pulse, 0.9 + (pulse - 0.88) * 1.6, pulse);
-        }
-      }
-    }
-
-    // Festive Sky Firework Bursts during Ano Novo / Carnaval / Independência / Copa Global Theme
-    if (
-      (this.globalTheme?.id === 'ano_novo' ||
-        this.globalTheme?.id === 'carnaval' ||
-        this.globalTheme?.id === 'independencia' ||
-        this.globalTheme?.id === 'copa') &&
-      !this.netActiveEvent
-    ) {
-      this.thematicFireworkTimer -= dt;
-      if (this.thematicFireworkTimer <= 0) {
-        this.thematicFireworkTimer = 1.45;
-        const fxX = this.player.x + (Math.random() - 0.5) * 110;
-        const fxZ = this.player.z + (Math.random() - 0.5) * 110;
-        const isBrazilTheme =
-          this.globalTheme.id === 'independencia' || this.globalTheme.id === 'copa';
-        const fwPalette = isBrazilTheme
-          ? [0x22c55e, 0xfacc15, 0x3b82f6, 0xffffff]
-          : [0xfacc15, 0x38bdf8, 0xf472b6, 0x34d399, 0xa855f7];
-        const fwColor = fwPalette[Math.floor(Math.random() * fwPalette.length)];
-        this.createParticles(fxX, 24 + Math.random() * 14, fxZ, fwColor, 14, 22);
-      }
-    }
-
-    // Ambient Admin Abuse Event Particles
-    if (this.currentParticleMode !== 'none') {
-      this.eventParticleTimer -= dt;
-      if (this.eventParticleTimer <= 0) {
-        this.eventParticleTimer = 0.14;
-        const px = this.player.x + (Math.random() - 0.5) * 85;
-        const pz = this.player.z + (Math.random() - 0.5) * 85;
-        const py = this.currentParticleMode === 'fire' ? 1.5 : 18 + Math.random() * 14;
-        const paletteMap: Record<AbuseParticleMode, number[]> = {
-          none: [0xffffff],
-          snow: [0xe0f2fe, 0xffffff],
-          confetti: [0xf472b6, 0x38bdf8, 0xfacc15, 0x34d399, 0xa855f7],
-          fire: [0xf97316, 0xef4444, 0xfacc15],
-          bats: [0x9333ea, 0x18181b, 0xf97316],
-          toxic: [0xa3e635, 0x4d7c0f],
-          stars: [0xfef08a, 0x38bdf8, 0xc084fc],
-          lightning: [0x38bdf8, 0x22d3ee, 0xfef08a],
-        };
-        const colors = paletteMap[this.currentParticleMode] || [0xffffff];
-        const chosenColor = colors[Math.floor(Math.random() * colors.length)];
-        this.createParticles(px, py, pz, chosenColor, 2, this.currentParticleMode === 'snow' ? 5 : 11);
-      }
-    }
+    // Animate Global Thematic 3D Props, Fireworks & Ambient Particles
+    this.stepThematicAnimationsAndParticles(dt, this.player.x, this.player.z);
 
     // Update Boss (Server-synced in MP; Local simulation in Solo)
     if (this.boss && (this.gameMode === 'multiplayer' || this.freezeEnemiesTimer <= 0)) {
@@ -9464,20 +9647,7 @@ export class PapaPau3DEngine {
     }
 
     // Update Particles
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const pt = this.particles[i];
-      pt.x += pt.vx * dt;
-      pt.y = Math.max(0.2, pt.y + pt.vy * dt);
-      pt.vy -= 22 * dt;
-      pt.z += pt.vz * dt;
-      pt.life -= dt;
-      pt.mesh.position.set(pt.x, pt.y, pt.z);
-      pt.mesh.scale.setScalar(Math.max(0.01, pt.life / pt.maxLife));
-      if (pt.life <= 0) {
-        this.fxGroup.remove(pt.mesh);
-        this.particles.splice(i, 1);
-      }
-    }
+    this.stepParticles(dt);
 
     // Update Projected 3D Floating Labels & Remote Player Nametags
     const projected: FloatingLabel[] = [];
@@ -10041,6 +10211,89 @@ export class PapaPau3DEngine {
     this.scheduleNextFrame();
   };
 
+  private stepParticles(dt: number): void {
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const pt = this.particles[i];
+      pt.x += pt.vx * dt;
+      pt.y = Math.max(0.2, pt.y + pt.vy * dt);
+      pt.vy -= 22 * dt;
+      pt.z += pt.vz * dt;
+      pt.life -= dt;
+      pt.mesh.position.set(pt.x, pt.y, pt.z);
+      pt.mesh.scale.setScalar(Math.max(0.01, pt.life / pt.maxLife));
+      if (pt.life <= 0) {
+        this.fxGroup.remove(pt.mesh);
+        this.particles.splice(i, 1);
+      }
+    }
+  }
+
+  private stepThematicAnimationsAndParticles(dt: number, anchorX: number, anchorZ: number): void {
+    if (this.thematicAnimatedMeshes.length > 0) {
+      for (const item of this.thematicAnimatedMeshes) {
+        if (item.kind === 'spin') {
+          item.mesh.rotation.y = this.elapsed * 1.6 + item.phase;
+        } else if (item.kind === 'bob') {
+          item.mesh.position.y = item.baseY + Math.sin(this.elapsed * 2.1 + item.phase) * 0.85;
+          item.mesh.rotation.y = this.elapsed * 0.9 + item.phase;
+        } else if (item.kind === 'flicker') {
+          const pulse = 0.88 + Math.sin(this.elapsed * 11 + item.phase * 3) * 0.16;
+          item.mesh.scale.set(pulse, 0.9 + (pulse - 0.88) * 1.6, pulse);
+        }
+      }
+    }
+
+    const themeId = this.globalTheme?.id;
+    const hasFireworks =
+      themeId === 'ano_novo' ||
+      themeId === 'carnaval' ||
+      themeId === 'independencia' ||
+      themeId === 'copa' ||
+      themeId === 'dia_criancas' ||
+      themeId === 'pascoa' ||
+      themeId === 'proclamacao';
+
+    if (hasFireworks && !this.netActiveEvent) {
+      this.thematicFireworkTimer -= dt;
+      if (this.thematicFireworkTimer <= 0) {
+        this.thematicFireworkTimer = 1.35;
+        const fxX = anchorX + (Math.random() - 0.5) * 110;
+        const fxZ = anchorZ + (Math.random() - 0.5) * 110;
+        const isBrazilTheme = themeId === 'independencia' || themeId === 'copa' || themeId === 'proclamacao';
+        const fwPalette = isBrazilTheme
+          ? [0x22c55e, 0xfacc15, 0x3b82f6, 0xffffff]
+          : themeId === 'pascoa'
+            ? [0xf472b6, 0xa7f3d0, 0xfde047, 0x38bdf8]
+            : [0xfacc15, 0x38bdf8, 0xf472b6, 0x34d399, 0xa855f7];
+        const fwColor = fwPalette[Math.floor(Math.random() * fwPalette.length)];
+        this.createParticles(fxX, 22 + Math.random() * 14, fxZ, fwColor, 14, 22);
+      }
+    }
+
+    if (this.currentParticleMode !== 'none') {
+      this.eventParticleTimer -= dt;
+      if (this.eventParticleTimer <= 0) {
+        this.eventParticleTimer = 0.13;
+        const px = anchorX + (Math.random() - 0.5) * 85;
+        const pz = anchorZ + (Math.random() - 0.5) * 85;
+        const py = this.currentParticleMode === 'fire' ? 1.5 : 18 + Math.random() * 14;
+        const paletteMap: Record<AbuseParticleMode, number[]> = {
+          none: [0xffffff],
+          snow: [0xe0f2fe, 0xffffff],
+          confetti: [0xf472b6, 0x38bdf8, 0xfacc15, 0x34d399, 0xa855f7],
+          fire: [0xf97316, 0xef4444, 0xfacc15],
+          bats: [0x9333ea, 0x18181b, 0xf97316],
+          toxic: [0xa3e635, 0x4d7c0f],
+          stars: [0xfef08a, 0x38bdf8, 0xc084fc],
+          lightning: [0x38bdf8, 0x22d3ee, 0xfef08a],
+        };
+        const colors = paletteMap[this.currentParticleMode] || [0xffffff];
+        const chosenColor = colors[Math.floor(Math.random() * colors.length)];
+        this.createParticles(px, py, pz, chosenColor, 2, this.currentParticleMode === 'snow' ? 5 : 11);
+      }
+    }
+  }
+
   public dispose(): void {
     this.disposed = true;
     this.clearBossTimers();
@@ -10087,6 +10340,11 @@ export class PapaPau3DEngine {
     this.volcanicEmissiveTex.dispose();
     this.spaceFloorTex.dispose();
     this.spaceEmissiveTex.dispose();
+    this.thematicFloorCache.forEach((set) => {
+      set.map.dispose();
+      set.emissiveMap?.dispose();
+    });
+    this.thematicFloorCache.clear();
     this.bulletGeo.dispose();
     this.particleGeo.dispose();
     this.rubbleGeo.dispose();

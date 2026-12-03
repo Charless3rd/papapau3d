@@ -35,7 +35,14 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { HudSnapshot, PHASE_META, REGULAR_WEAPON_MAX_INDEX, SkillSlot, WEAPONS } from '../game/types';
+import {
+  getGlobalThemeDef,
+  HudSnapshot,
+  PHASE_META,
+  REGULAR_WEAPON_MAX_INDEX,
+  SkillSlot,
+  WEAPONS,
+} from '../game/types';
 import { WeaponWheel } from './WeaponWheel';
 
 interface GameHUDProps {
@@ -337,6 +344,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   const unlockedMeta = !isMp && hud.unlockedNextPhase ? PHASE_META[hud.unlockedNextPhase] : null;
   const isAdminWeapon = Boolean(WEAPONS[hud.weaponIndex]?.adminOnly);
+  const themeUi = hud.globalTheme ? getGlobalThemeDef(hud.globalTheme.id)?.ui ?? null : null;
 
   return (
     <>
@@ -349,7 +357,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         {/* Top-Left: Size / Kills + Room Badge + Mobile Chat Toggle */}
         <div className="flex flex-col gap-1 min-w-0 max-w-[50vw] sm:max-w-none">
           <div
-            className={`bg-zinc-950/90 border border-zinc-700/80 rounded-2xl ${
+            className={`theme-surface backdrop-blur-md border rounded-2xl ${
               vp.isShortLandscape ? 'px-2 py-1 gap-1.5' : 'px-2.5 py-1.5 sm:px-3.5 sm:py-2 gap-2 sm:gap-3'
             } shadow-xl flex items-center`}
           >
@@ -357,17 +365,27 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               className={`${
                 vp.isShortLandscape ? 'w-6 h-6' : 'w-7 h-7 sm:w-9 sm:h-9'
               } rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center text-amber-300 shrink-0`}
+              style={
+                themeUi
+                  ? {
+                      borderColor: themeUi.accentHex,
+                      color: themeUi.accentHex,
+                      backgroundColor: `${themeUi.accentHex}22`,
+                    }
+                  : undefined
+              }
             >
               {!isMp && hud.phase === 2 ? <Skull className="w-3.5 h-3.5 sm:w-5 sm:h-5" /> : <Crown className="w-3.5 h-3.5 sm:w-5 sm:h-5" />}
             </div>
             <div className="min-w-0">
-              <div className="text-[10px] sm:text-[11px] text-zinc-400 font-semibold leading-tight truncate">
+              <div className="text-[10px] sm:text-[11px] text-zinc-300 font-semibold leading-tight truncate">
                 {primaryLabel}
               </div>
               <div
                 className={`font-num ${
                   vp.isShortLandscape ? 'text-sm' : 'text-base sm:text-2xl'
                 } font-bold text-amber-300 leading-none`}
+                style={themeUi ? { color: themeUi.accentHex } : undefined}
               >
                 {primaryValue}
               </div>
@@ -375,7 +393,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
 
           {!vp.isShortLandscape && (
-            <div className="bg-zinc-950/90 border border-zinc-800 rounded-xl px-2.5 py-0.5 text-[10px] sm:text-xs text-zinc-300 font-medium font-num truncate">
+            <div className="theme-surface backdrop-blur-md border rounded-xl px-2.5 py-0.5 text-[10px] sm:text-xs text-zinc-200 font-medium font-num truncate">
               {secondaryText}
             </div>
           )}
@@ -383,20 +401,21 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           {!isMp && hud.unlockedNextPhase !== null && (
             <button
               onClick={onOpenPhasePrompt}
-              className="pointer-events-auto bg-emerald-950/95 hover:bg-emerald-900 border border-emerald-400/85 rounded-xl px-2.5 py-1 text-[10px] sm:text-xs font-game text-emerald-200 flex items-center justify-between gap-2 shadow-lg transition active:scale-95 cursor-pointer"
+              className="pointer-events-auto theme-btn-secondary border hover:brightness-110 rounded-xl px-2.5 py-1 text-[10px] sm:text-xs font-game flex items-center justify-between gap-2 shadow-lg transition active:scale-95 cursor-pointer"
             >
               <span className="truncate">Fase {hud.unlockedNextPhase} Liberada</span>
-              <ArrowRight className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
             </button>
           )}
 
           {isMp && (
             <div className="flex flex-col gap-1 pointer-events-auto">
-              <div className="bg-zinc-950/90 border border-emerald-500/45 rounded-xl px-2.5 py-1 text-[11px] text-zinc-200 shadow-lg w-fit max-w-[48vw] sm:w-56">
+              <div className="theme-surface backdrop-blur-md border rounded-xl px-2.5 py-1 text-[11px] text-zinc-200 shadow-lg w-fit max-w-[48vw] sm:w-56">
                 <button
                   type="button"
                   onClick={() => setRoomCardExpanded((v) => !v)}
                   className="w-full flex items-center justify-between gap-2 text-emerald-300 font-bold cursor-pointer"
+                  style={themeUi ? { color: themeUi.secondaryHex } : undefined}
                 >
                   <span className="flex items-center gap-1 truncate">
                     {hud.multiplayer.visibility === 'private' ? (
@@ -514,12 +533,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               {(vp.isCompact || vp.isTouchDevice) && !chatOpen && (
                 <button
                   onClick={() => setChatOpen(true)}
-                  className="w-fit bg-zinc-950/90 hover:bg-zinc-900 border border-emerald-400/60 rounded-xl px-2.5 py-1 text-[11px] font-game text-emerald-300 flex items-center gap-1.5 shadow-lg cursor-pointer"
+                  className="w-fit theme-surface hover:brightness-110 border rounded-xl px-2.5 py-1 text-[11px] font-game text-emerald-300 flex items-center gap-1.5 shadow-lg cursor-pointer"
+                  style={themeUi ? { color: themeUi.secondaryHex } : undefined}
                 >
                   <MessageSquare className="w-3.5 h-3.5" />
                   <span>Chat</span>
                   {unreadChat > 0 && (
-                    <span className="bg-emerald-500 text-zinc-950 font-num text-[10px] font-bold px-1.5 rounded-full">
+                    <span
+                      className="bg-emerald-500 text-zinc-950 font-num text-[10px] font-bold px-1.5 rounded-full"
+                      style={themeUi ? { backgroundColor: themeUi.accentHex } : undefined}
+                    >
                       {unreadChat}
                     </span>
                   )}
@@ -542,8 +565,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   } font-game flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 border cursor-pointer ${
                     isAdminWeapon
                       ? 'bg-rose-600/30 hover:bg-rose-600/45 border-rose-400 text-rose-200'
-                      : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/75 text-amber-200'
+                      : 'theme-surface hover:brightness-110 text-amber-200'
                   }`}
+                  style={
+                    !isAdminWeapon && themeUi
+                      ? { borderColor: themeUi.accentHex, color: themeUi.accentHex }
+                      : undefined
+                  }
                   title="Segurar TAB para Roda · Toque rápido alterna arma"
                 >
                   <Crosshair className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
@@ -553,7 +581,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       : `(${hud.weaponIndex + 1}/${maxWeapons}) ${hud.weaponName}`}
                   </span>
                   {!vp.isTouchDevice && (
-                    <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-zinc-950/75 text-[10px] font-num text-amber-300 border border-amber-400/30">
+                    <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-zinc-950/75 text-[10px] font-num border border-white/20">
                       TAB
                     </span>
                   )}
@@ -566,8 +594,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   } border border-l-0 font-num font-bold transition active:scale-95 cursor-pointer ${
                     isAdminWeapon
                       ? 'bg-rose-600/30 hover:bg-rose-600/45 border-rose-400 text-rose-200'
-                      : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/75 text-amber-200'
+                      : 'theme-surface hover:brightness-110 text-amber-200'
                   }`}
+                  style={
+                    !isAdminWeapon && themeUi
+                      ? { borderColor: themeUi.accentHex, color: themeUi.accentHex }
+                      : undefined
+                  }
                   title="Próxima Arma (C / Roda do Mouse)"
                 >
                   &gt;
@@ -579,15 +612,19 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <div className="relative">
                 <button
                   onClick={() => setMobileMenuOpen((v) => !v)}
-                  className="bg-zinc-950/90 hover:bg-zinc-800 border border-zinc-600 rounded-xl px-2.5 py-1.5 text-white font-game text-xs flex items-center gap-1.5 shadow-lg active:scale-95"
+                  className="theme-surface backdrop-blur-md hover:brightness-110 border rounded-xl px-2.5 py-1.5 text-white font-game text-xs flex items-center gap-1.5 shadow-lg active:scale-95"
                   title="Abrir Menu de Opções"
                 >
-                  {mobileMenuOpen ? <X className="w-4 h-4 text-amber-300" /> : <Menu className="w-4 h-4 text-amber-300" />}
+                  {mobileMenuOpen ? (
+                    <X className="w-4 h-4 text-amber-300" style={themeUi ? { color: themeUi.accentHex } : undefined} />
+                  ) : (
+                    <Menu className="w-4 h-4 text-amber-300" style={themeUi ? { color: themeUi.accentHex } : undefined} />
+                  )}
                   <span>Menu</span>
                 </button>
 
                 {mobileMenuOpen && (
-                  <div className="absolute right-0 top-10 w-48 bg-zinc-950/96 border-2 border-zinc-700 rounded-2xl p-2 shadow-2xl z-40 flex flex-col gap-1.5">
+                  <div className="absolute right-0 top-10 w-48 theme-surface backdrop-blur-md border-2 rounded-2xl p-2 shadow-2xl z-40 flex flex-col gap-1.5">
                     <button
                       onClick={() => {
                         onToggleCamera();
@@ -697,7 +734,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <>
                 <button
                   onClick={onToggleCamera}
-                  className="bg-zinc-950/90 hover:bg-zinc-800 border border-sky-400/60 rounded-xl px-2.5 py-2 text-sky-200 font-game text-xs flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0"
+                  className="theme-surface hover:brightness-110 border rounded-xl px-2.5 py-2 text-sky-200 font-game text-xs flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer"
+                  style={themeUi ? { color: themeUi.secondaryHex } : { borderColor: 'rgba(56, 189, 248, 0.6)' }}
                   title="Alternar Câmera (V)"
                 >
                   <Camera className="w-4 h-4" />
@@ -706,26 +744,28 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
                 <button
                   onClick={onOpenInventory}
-                  className="bg-zinc-950/90 hover:bg-zinc-800 border border-amber-400/70 rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0"
+                  className="theme-surface hover:brightness-110 border rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer"
+                  style={themeUi ? { borderColor: themeUi.accentHex } : { borderColor: 'rgba(251, 191, 36, 0.7)' }}
                   title="Mochila (I)"
                 >
-                  <Backpack className="w-4 h-4 text-amber-300" />
-                  <span className="font-game text-xs text-amber-300">Mochila</span>
-                  <span className="font-num text-xs font-bold text-amber-200">{totalInv}</span>
+                  <Backpack className="w-4 h-4 text-amber-300" style={themeUi ? { color: themeUi.accentHex } : undefined} />
+                  <span className="font-game text-xs text-amber-300" style={themeUi ? { color: themeUi.accentHex } : undefined}>Mochila</span>
+                  <span className="font-num text-xs font-bold text-amber-200" style={themeUi ? { color: themeUi.accentHex } : undefined}>{totalInv}</span>
                 </button>
 
                 <button
                   onClick={onOpenSkins}
-                  className="bg-zinc-950/90 hover:bg-zinc-800 border border-emerald-400/70 rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0"
+                  className="theme-surface hover:brightness-110 border rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer"
+                  style={themeUi ? { borderColor: themeUi.secondaryHex } : { borderColor: 'rgba(52, 211, 153, 0.7)' }}
                   title="Trocar Skin 3D"
                 >
-                  <Palette className="w-4 h-4 text-emerald-300" />
-                  <span className="font-game text-xs text-emerald-300">Skins</span>
+                  <Palette className="w-4 h-4 text-emerald-300" style={themeUi ? { color: themeUi.secondaryHex } : undefined} />
+                  <span className="font-game text-xs text-emerald-300" style={themeUi ? { color: themeUi.secondaryHex } : undefined}>Skins</span>
                 </button>
 
                 <button
                   onClick={onOpenAdmin}
-                  className={`bg-zinc-950/90 hover:bg-zinc-800 border rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 ${
+                  className={`theme-surface hover:brightness-110 border rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
                     hud.adminUnlocked || freeAdminActive
                       ? 'border-rose-400 shadow-[0_0_10px_rgba(244,63,94,0.35)]'
                       : 'border-rose-500/75'
@@ -743,7 +783,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
                 <button
                   onClick={onOpenOwner}
-                  className={`bg-zinc-950/90 hover:bg-zinc-800 border rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 ${
+                  className={`theme-surface hover:brightness-110 border rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
                     hud.ownerUnlocked ? 'border-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.4)]' : 'border-amber-500/75'
                   }`}
                   title="Painel Owner (Donos)"
@@ -766,7 +806,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 {onLeaveRoom && (
                   <button
                     onClick={onLeaveRoom}
-                    className="bg-zinc-950/90 hover:bg-red-950/90 border border-red-500/70 rounded-xl px-2.5 py-2 text-red-300 font-game text-xs flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0"
+                    className="theme-surface hover:bg-red-950/90 border border-red-500/70 rounded-xl px-2.5 py-2 text-red-300 font-game text-xs flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer"
                     title={isMp ? 'Sair da Sala' : 'Voltar ao Menu'}
                   >
                     <LogOut className="w-4 h-4" />
@@ -776,9 +816,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
                 <button
                   onClick={onToggleMusic}
-                  className={`bg-zinc-950/90 hover:bg-zinc-800 border rounded-xl p-2 transition active:scale-95 ${
-                    musicOn ? 'border-emerald-400/70 text-emerald-300' : 'border-zinc-700 text-zinc-500'
+                  className={`theme-surface hover:brightness-110 border rounded-xl p-2 transition active:scale-95 cursor-pointer ${
+                    musicOn ? 'border-emerald-400/70 text-emerald-300' : 'text-zinc-500'
                   }`}
+                  style={musicOn && themeUi ? { borderColor: themeUi.secondaryHex, color: themeUi.secondaryHex } : undefined}
                   title="Alternar Música"
                 >
                   <Music className="w-4 h-4" />
@@ -786,7 +827,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
                 <button
                   onClick={onToggleMute}
-                  className="bg-zinc-950/90 hover:bg-zinc-800 border border-zinc-700 rounded-xl p-2 text-zinc-200 transition active:scale-95"
+                  className="theme-surface hover:brightness-110 border rounded-xl p-2 text-zinc-200 transition active:scale-95 cursor-pointer"
                   title="Alternar Som"
                 >
                   {muted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4" />}
@@ -821,13 +862,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           {hud.globalTheme && (
             <div
               style={{ borderColor: hud.globalTheme.accent }}
-              className="bg-zinc-950/90 border rounded-full px-3.5 py-1 shadow-xl flex items-center gap-2 text-[11px] sm:text-xs"
+              className="theme-surface backdrop-blur-md border rounded-full px-3.5 py-1 shadow-xl flex items-center gap-2 text-[11px] sm:text-xs"
             >
               <Sparkles
                 className="w-3.5 h-3.5 shrink-0"
                 style={{ color: hud.globalTheme.accent }}
               />
-              <span className="bg-amber-400 text-zinc-950 text-[9px] font-bold px-1.5 py-0.2 rounded shrink-0">
+              <span
+                className="text-zinc-950 text-[9px] font-bold px-1.5 py-0.2 rounded shrink-0"
+                style={{ backgroundColor: hud.globalTheme.accent }}
+              >
                 {hud.globalTheme.badge}
               </span>
               <span className="font-game text-white truncate">
@@ -836,7 +880,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </div>
           )}
           {isMp && activeEvent && eventRemainingSec > 0 && (
-            <div className="bg-zinc-950/90 border border-orange-400/80 rounded-full px-3.5 py-1 shadow-xl flex items-center gap-2 text-[11px] sm:text-xs">
+            <div className="theme-surface backdrop-blur-md border border-orange-400/80 rounded-full px-3.5 py-1 shadow-xl flex items-center gap-2 text-[11px] sm:text-xs">
               <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
               <span className="font-game text-orange-200 truncate">{activeEvent.name}</span>
               {activeEvent.freeAdmin && (
@@ -882,29 +926,38 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             vp.isShortLandscape ? 'top-12' : 'top-16 sm:top-20'
           } left-1/2 -translate-x-1/2 z-30 w-[92%] max-w-md px-2 pointer-events-auto`}
         >
-          <div className="bg-zinc-950/94 border-2 border-emerald-400/85 rounded-2xl p-3 sm:p-3.5 shadow-2xl text-white">
+          <div
+            className="theme-surface backdrop-blur-md border-2 border-emerald-400/85 rounded-2xl p-3 sm:p-3.5 shadow-2xl text-white"
+            style={themeUi ? { borderColor: themeUi.secondaryHex } : undefined}
+          >
             <div className="flex items-start justify-between gap-2">
               <div>
-                <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                <div
+                  className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-emerald-300"
+                  style={themeUi ? { color: themeUi.secondaryHex } : undefined}
+                >
                   Requisitos &amp; Chefão Concluídos · Fase {hud.unlockedNextPhase} Liberada
                 </div>
-                <div className="font-game text-base sm:text-lg text-amber-300 leading-tight mt-0.5">
+                <div
+                  className="font-game text-base sm:text-lg text-amber-300 leading-tight mt-0.5"
+                  style={themeUi ? { color: themeUi.accentHex } : undefined}
+                >
                   {unlockedMeta.title} ({unlockedMeta.metersLabel})
                 </div>
-                <p className="text-[11px] sm:text-xs text-zinc-300 mt-0.5">{unlockedMeta.subtitle}</p>
+                <p className="text-[11px] sm:text-xs text-zinc-200 mt-0.5">{unlockedMeta.subtitle}</p>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2 mt-2.5">
               <button
                 onClick={onAdvancePhase}
-                className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-game font-bold text-xs sm:text-sm py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
+                className="btn-arcade font-game font-bold text-xs sm:text-sm py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <span>Ir para Fase {hud.unlockedNextPhase}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
               <button
                 onClick={onDismissPhasePrompt}
-                className="bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-200 font-game text-xs sm:text-sm py-2 px-3 rounded-xl transition active:scale-95 cursor-pointer"
+                className="theme-card border hover:brightness-110 text-zinc-200 font-game text-xs sm:text-sm py-2 px-3 rounded-xl transition active:scale-95 cursor-pointer"
               >
                 Continuar nesta Fase
               </button>
@@ -916,7 +969,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* Respawn Countdown Banner in Multiplayer */}
       {isMp && hud.multiplayer.respawnTimer > 0 && (
         <div className="fixed inset-0 pointer-events-none flex items-center justify-center z-30 px-4">
-          <div className="bg-zinc-950/92 border-2 border-red-500/85 rounded-3xl px-6 py-5 text-center shadow-2xl max-w-sm">
+          <div className="theme-surface backdrop-blur-md border-2 border-red-500/85 rounded-3xl px-6 py-5 text-center shadow-2xl max-w-sm">
             <h3 className="font-game text-2xl text-red-400">Você Foi Derrotado!</h3>
             <p className="text-zinc-200 text-sm mt-1">
               Eliminado por{' '}
@@ -945,20 +998,27 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           {!chatOpen ? (
             <button
               onClick={() => setChatOpen(true)}
-              className="bg-zinc-950/90 hover:bg-zinc-900 border border-emerald-400/60 rounded-xl px-2.5 py-1.5 text-xs font-game text-emerald-300 flex items-center gap-1.5 shadow-lg cursor-pointer"
+              className="theme-surface backdrop-blur-md hover:brightness-110 border rounded-xl px-2.5 py-1.5 text-xs font-game text-emerald-300 flex items-center gap-1.5 shadow-lg cursor-pointer"
+              style={themeUi ? { color: themeUi.secondaryHex } : undefined}
             >
               <MessageSquare className="w-3.5 h-3.5" />
               <span>Chat</span>
               {unreadChat > 0 && (
-                <span className="bg-emerald-500 text-zinc-950 font-num text-[10px] font-bold px-1.5 rounded-full">
+                <span
+                  className="bg-emerald-500 text-zinc-950 font-num text-[10px] font-bold px-1.5 rounded-full"
+                  style={themeUi ? { backgroundColor: themeUi.accentHex } : undefined}
+                >
                   {unreadChat}
                 </span>
               )}
             </button>
           ) : (
-            <div className="w-56 sm:w-64 bg-zinc-950/94 border border-zinc-700/85 rounded-2xl shadow-2xl overflow-hidden flex flex-col">
-              <div className="px-3 py-1.5 border-b border-zinc-800 flex items-center justify-between bg-zinc-900/75">
-                <span className="text-[11px] font-game text-emerald-300 flex items-center gap-1.5 truncate">
+            <div className="w-56 sm:w-64 theme-surface backdrop-blur-md border rounded-2xl shadow-2xl overflow-hidden flex flex-col">
+              <div className="px-3 py-1.5 border-b border-white/10 flex items-center justify-between theme-card">
+                <span
+                  className="text-[11px] font-game text-emerald-300 flex items-center gap-1.5 truncate"
+                  style={themeUi ? { color: themeUi.secondaryHex } : undefined}
+                >
                   <MessageSquare className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">Chat · {hud.multiplayer.roomCode}</span>
                 </span>
@@ -1000,7 +1060,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   ))
                 )}
               </div>
-              <form onSubmit={submitChat} className="p-1.5 border-t border-zinc-800 flex gap-1 bg-zinc-950/90">
+              <form onSubmit={submitChat} className="p-1.5 border-t border-white/10 flex gap-1 theme-card">
                 <input
                   type="text"
                   maxLength={140}
@@ -1017,12 +1077,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       ? 'Silenciado pelo Admin'
                       : 'Mensagem...'
                   }
-                  className="flex-1 min-w-0 bg-zinc-900 border border-zinc-700 focus:border-emerald-400 rounded-lg px-2 py-1 text-[11px] text-white outline-none disabled:opacity-50"
+                  className="flex-1 min-w-0 bg-zinc-950/75 border border-zinc-700 focus:border-emerald-400 rounded-lg px-2 py-1 text-[11px] text-white outline-none disabled:opacity-50"
                 />
                 <button
                   type="submit"
                   disabled={hud.multiplayer.chatMuted || !chatInput.trim()}
-                  className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-zinc-950 rounded-lg px-2 py-1 flex items-center justify-center transition cursor-pointer"
+                  className="theme-btn-secondary border disabled:opacity-40 rounded-lg px-2 py-1 flex items-center justify-center transition cursor-pointer"
                   title="Enviar Mensagem"
                 >
                   <Send className="w-3.5 h-3.5" />
@@ -1089,9 +1149,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     : vp.isCompact
                       ? 'w-11 h-9 rounded-lg'
                       : 'w-12 h-12 rounded-xl'
-                } bg-zinc-950/92 border ${vp.isShortLandscape ? 'border' : 'border-2'} ${def.border} flex flex-col items-center justify-center text-white shadow-lg transition active:scale-95 overflow-hidden ${
+                } theme-surface backdrop-blur-md border ${vp.isShortLandscape ? 'border' : 'border-2'} ${def.border} flex flex-col items-center justify-center text-white shadow-lg transition active:scale-95 overflow-hidden ${
                   st.active ? 'ring-2 ring-amber-300/90' : ''
                 }`}
+                style={themeUi && !st.active ? { borderColor: themeUi.borderHex } : undefined}
                 title={`${def.name} (${def.keyHint})`}
               >
                 <Icon
@@ -1118,7 +1179,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
         {/* HP & Stage Bar */}
         <div
-          className={`w-full bg-zinc-950/90 border border-zinc-700/80 rounded-2xl ${
+          className={`w-full theme-surface backdrop-blur-md border rounded-2xl ${
             vp.isShortLandscape ? 'px-2.5 py-1 gap-0.5' : 'px-2.5 py-1 sm:px-3.5 sm:py-2 gap-1 sm:gap-1.5'
           } shadow-xl flex flex-col`}
         >
@@ -1134,15 +1195,25 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </div>
           </div>
           {!vp.isShortLandscape && (
-            <div className="flex justify-between items-center text-[10px] sm:text-[11px] font-semibold text-zinc-300 gap-2">
-              <span className="text-amber-300 truncate">{hud.stageName}</span>
-              <span className="text-zinc-400 shrink-0 truncate">{hud.nextStageLabel}</span>
+            <div className="flex justify-between items-center text-[10px] sm:text-[11px] font-semibold text-zinc-200 gap-2">
+              <span
+                className="text-amber-300 truncate"
+                style={themeUi ? { color: themeUi.accentHex } : undefined}
+              >
+                {hud.stageName}
+              </span>
+              <span className="text-zinc-300 shrink-0 truncate">{hud.nextStageLabel}</span>
             </div>
           )}
           <div className="w-full h-1 sm:h-1.5 bg-zinc-800 rounded-full overflow-hidden">
             <div
               className="h-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-all duration-150"
-              style={{ width: `${hud.growthPct}%` }}
+              style={{
+                width: `${hud.growthPct}%`,
+                backgroundImage: themeUi
+                  ? `linear-gradient(90deg, ${themeUi.accentHex}, ${themeUi.secondaryHex})`
+                  : undefined,
+              }}
             />
           </div>
         </div>
@@ -1268,6 +1339,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         open={weaponWheelOpen}
         currentWeaponIndex={hud.weaponIndex}
         ownerUnlocked={allowAdminWeapon}
+        globalTheme={hud.globalTheme}
         onSelectWeapon={onSelectWeapon}
         onClose={onCloseWeaponWheel}
       />

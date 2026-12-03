@@ -1,11 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { WEAPONS, type WeaponDef, type WeaponId } from '../game/types';
+import {
+  ActiveGlobalThemeState,
+  getGlobalThemeDef,
+  WEAPONS,
+  type WeaponDef,
+  type WeaponId,
+} from '../game/types';
 
 interface WeaponWheelProps {
   open: boolean;
   currentWeaponIndex: number;
   ownerUnlocked: boolean;
+  globalTheme?: ActiveGlobalThemeState | null;
   onSelectWeapon: (index: number) => void;
   onClose: () => void;
 }
@@ -325,10 +332,14 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
   open,
   currentWeaponIndex,
   ownerUnlocked,
+  globalTheme,
   onSelectWeapon,
   onClose,
 }) => {
   const wheelBoxRef = useRef<HTMLDivElement | null>(null);
+  const themeUi = globalTheme ? getGlobalThemeDef(globalTheme.id)?.ui ?? null : null;
+  const wheelAccent = themeUi?.accentHex ?? '#60b5ff';
+  const wheelSecondary = themeUi?.secondaryHex ?? '#bae6fd';
 
   const availableWeapons = useMemo<IndexedWeapon[]>(() => {
     const out: IndexedWeapon[] = [];
@@ -514,8 +525,11 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
     >
       {/* Top-Right GTA V Weapon Stats Box */}
       <div
-        className="fixed top-2.5 right-2.5 sm:top-4 sm:right-4 w-44 sm:w-56 bg-black/72 px-3 py-2.5 shadow-2xl pointer-events-none"
-        style={{ borderRadius: 0 }}
+        className="fixed top-2.5 right-2.5 sm:top-4 sm:right-4 w-44 sm:w-56 theme-surface border px-3 py-2.5 shadow-2xl pointer-events-none"
+        style={{
+          borderRadius: 0,
+          borderColor: themeUi ? wheelAccent : 'rgba(255,255,255,0.16)',
+        }}
       >
         <div className="space-y-2">
           {statRows.map((row) => (
@@ -525,8 +539,11 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
               </div>
               <div className="relative h-[7px] w-full bg-white/25 overflow-hidden">
                 <div
-                  className="h-full bg-white transition-[width] duration-150 ease-out"
-                  style={{ width: `${row.value}%` }}
+                  className="h-full transition-[width] duration-150 ease-out"
+                  style={{
+                    width: `${row.value}%`,
+                    backgroundColor: themeUi ? wheelAccent : '#ffffff',
+                  }}
                 />
                 {/* 5-segment GTA V vertical dividers */}
                 <div className="absolute inset-0 grid grid-cols-5 pointer-events-none">
@@ -553,26 +570,26 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
         >
           <defs>
             <radialGradient id="gtavSelectedWedgeGrad" cx="50%" cy="50%" r="50%">
-              <stop offset="48%" stopColor="rgba(186, 224, 255, 0.52)" />
-              <stop offset="80%" stopColor="rgba(85, 168, 248, 0.78)" />
-              <stop offset="100%" stopColor="rgba(56, 152, 248, 0.92)" />
+              <stop offset="48%" stopColor={themeUi ? `${wheelSecondary}85` : 'rgba(186, 224, 255, 0.52)'} />
+              <stop offset="80%" stopColor={themeUi ? `${wheelAccent}cc` : 'rgba(85, 168, 248, 0.78)'} />
+              <stop offset="100%" stopColor={themeUi ? `${wheelAccent}eb` : 'rgba(56, 152, 248, 0.92)'} />
             </radialGradient>
             <radialGradient id="gtavSelectedIconAura" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="rgba(224, 242, 254, 0.42)" />
-              <stop offset="60%" stopColor="rgba(96, 181, 255, 0.18)" />
-              <stop offset="100%" stopColor="rgba(96, 181, 255, 0)" />
+              <stop offset="0%" stopColor={themeUi ? `${wheelSecondary}6b` : 'rgba(224, 242, 254, 0.42)'} />
+              <stop offset="60%" stopColor={themeUi ? `${wheelAccent}30` : 'rgba(96, 181, 255, 0.18)'} />
+              <stop offset="100%" stopColor={themeUi ? `${wheelAccent}00` : 'rgba(96, 181, 255, 0)'} />
             </radialGradient>
             <radialGradient id="gtavCenterHaze" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="rgba(12, 16, 22, 0.56)" />
-              <stop offset="80%" stopColor="rgba(12, 16, 22, 0.42)" />
+              <stop offset="0%" stopColor="rgba(12, 16, 22, 0.6)" />
+              <stop offset="80%" stopColor="rgba(12, 16, 22, 0.44)" />
               <stop offset="100%" stopColor="rgba(12, 16, 22, 0.16)" />
             </radialGradient>
             <filter id="gtavSelectedWeaponGlow" x="-45%" y="-45%" width="190%" height="190%">
-              <feDropShadow dx="0" dy="0" stdDeviation="4.2" floodColor="#7dd3fc" floodOpacity="0.95" />
+              <feDropShadow dx="0" dy="0" stdDeviation="4.2" floodColor={wheelSecondary} floodOpacity="0.95" />
               <feDropShadow dx="0" dy="0" stdDeviation="1.8" floodColor="#ffffff" floodOpacity="0.85" />
             </filter>
             <filter id="gtavSelectedArcGlow" x="-30%" y="-30%" width="160%" height="160%">
-              <feDropShadow dx="0" dy="0" stdDeviation="4" floodColor="#60b5ff" floodOpacity="0.9" />
+              <feDropShadow dx="0" dy="0" stdDeviation="4" floodColor={wheelAccent} floodOpacity="0.9" />
             </filter>
           </defs>
 
@@ -611,18 +628,26 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
                     fill={
                       isSelected
                         ? 'url(#gtavSelectedWedgeGrad)'
-                        : 'rgba(78, 86, 98, 0.66)'
+                        : themeUi
+                          ? 'rgba(24, 24, 34, 0.72)'
+                          : 'rgba(78, 86, 98, 0.66)'
                     }
-                    stroke={isSelected ? 'rgba(186, 230, 253, 0.85)' : 'rgba(10, 14, 20, 0.72)'}
+                    stroke={
+                      isSelected
+                        ? themeUi
+                          ? `${wheelSecondary}d9`
+                          : 'rgba(186, 230, 253, 0.85)'
+                        : 'rgba(10, 14, 20, 0.72)'
+                    }
                     strokeWidth={isSelected ? '2.2' : '1.6'}
                   />
 
-                  {/* Outer bright GTA V blue arc on selected or equipped wedge */}
+                  {/* Outer bright GTA V accent arc on selected or equipped wedge */}
                   {(isSelected || isEquippedSlot) && (
                     <path
                       d={buildOuterArcPath(a0, a1, isSelected ? R_OUTER + 0.5 : R_OUTER - 1.5)}
                       fill="none"
-                      stroke={isSelected ? '#60b5ff' : '#2563eb'}
+                      stroke={isSelected ? wheelAccent : themeUi ? wheelSecondary : '#2563eb'}
                       strokeWidth={isSelected ? 5.5 : 3.2}
                       strokeLinecap="butt"
                       filter={isSelected ? 'url(#gtavSelectedArcGlow)' : undefined}
@@ -704,7 +729,8 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
                 type="button"
                 onClick={() => stepWithinSlot(-1)}
                 aria-label="Arma anterior na categoria"
-                className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center text-[#45a3ff] hover:text-white active:scale-90 transition cursor-pointer touch-manipulation drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]"
+                style={{ color: themeUi ? wheelAccent : '#45a3ff' }}
+                className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center hover:text-white active:scale-90 transition cursor-pointer touch-manipulation drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]"
               >
                 <ChevronLeft className="w-5 h-5 sm:w-6 sm:h-6 stroke-[3]" />
               </button>
@@ -717,14 +743,18 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
                 type="button"
                 onClick={() => stepWithinSlot(1)}
                 aria-label="Próxima arma na categoria"
-                className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center text-[#45a3ff] hover:text-white active:scale-90 transition cursor-pointer touch-manipulation drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]"
+                style={{ color: themeUi ? wheelAccent : '#45a3ff' }}
+                className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center hover:text-white active:scale-90 transition cursor-pointer touch-manipulation drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]"
               >
                 <ChevronRight className="w-5 h-5 sm:w-6 sm:h-6 stroke-[3]" />
               </button>
             </div>
 
             {specialTags.length > 0 && (
-              <div className="mt-1 text-[10px] sm:text-[11px] font-semibold text-sky-200/95 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] truncate max-w-full">
+              <div
+                className="mt-1 text-[10px] sm:text-[11px] font-semibold text-sky-200/95 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] truncate max-w-full"
+                style={themeUi ? { color: wheelSecondary } : undefined}
+              >
                 {specialTags.join(' · ')}
               </div>
             )}

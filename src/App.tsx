@@ -21,6 +21,7 @@ import {
   AuthUser,
   ChatBubbleLabel,
   FloatingLabel,
+  getGlobalThemeDef,
   GlobalAnnouncementBanner,
   GlobalThemeId,
   HudSnapshot,
@@ -211,6 +212,47 @@ export default function App() {
     meters: hud.meters,
     kills: hud.kills,
   };
+
+  const activeThemeDef = hud.globalTheme ? getGlobalThemeDef(hud.globalTheme.id) : null;
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const varNames = [
+      '--t-surface',
+      '--t-card',
+      '--t-border',
+      '--t-accent',
+      '--t-secondary',
+      '--t-btn-top',
+      '--t-btn-bot',
+      '--t-btn-border',
+      '--t-btn-shadow',
+      '--t-btn-text',
+      '--t-sec-btn-bg',
+      '--t-sec-btn-border',
+      '--t-sec-btn-text',
+      '--t-glow',
+    ];
+    if (!activeThemeDef) {
+      varNames.forEach((name) => root.style.removeProperty(name));
+      return;
+    }
+    const { ui } = activeThemeDef;
+    root.style.setProperty('--t-surface', ui.surfaceBg);
+    root.style.setProperty('--t-card', ui.cardBg);
+    root.style.setProperty('--t-border', ui.borderHex);
+    root.style.setProperty('--t-accent', ui.accentHex);
+    root.style.setProperty('--t-secondary', ui.secondaryHex);
+    root.style.setProperty('--t-btn-top', ui.btnTopHex);
+    root.style.setProperty('--t-btn-bot', ui.btnBotHex);
+    root.style.setProperty('--t-btn-border', ui.btnBorderHex);
+    root.style.setProperty('--t-btn-shadow', ui.btnShadowHex);
+    root.style.setProperty('--t-btn-text', ui.btnTextHex);
+    root.style.setProperty('--t-sec-btn-bg', ui.secondaryBtnBg);
+    root.style.setProperty('--t-sec-btn-border', ui.secondaryBtnBorder);
+    root.style.setProperty('--t-sec-btn-text', ui.secondaryBtnText);
+    root.style.setProperty('--t-glow', `${ui.accentHex}38`);
+  }, [activeThemeDef]);
 
   const fetchRanking = useCallback(async () => {
     setRankingLoading(true);
@@ -709,20 +751,51 @@ export default function App() {
       {/* Isolated WebGL Mount Container */}
       <div ref={mountRef} className="fixed inset-0 w-full h-full" />
 
+      {/* Global Theme Atmospheric Vignette Overlay */}
+      {activeThemeDef && (
+        <div
+          className="fixed inset-0 pointer-events-none z-[5] transition-opacity duration-500"
+          style={{ background: activeThemeDef.ui.vignetteCss }}
+        />
+      )}
+
       {/* Global Owner Announcement Banner (All or Special Rooms) */}
       {globalBanner && (
         <div className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-lg pointer-events-auto">
-          <div className="bg-zinc-950/95 border-2 border-amber-400 rounded-2xl px-4 py-3 shadow-2xl flex items-start gap-3">
-            <div className="w-9 h-9 rounded-xl bg-amber-400/20 border border-amber-400/60 flex items-center justify-center text-amber-300 shrink-0 mt-0.5">
+          <div
+            className="theme-surface backdrop-blur-md border-2 border-amber-400 rounded-2xl px-4 py-3 shadow-2xl flex items-start gap-3"
+            style={activeThemeDef ? { borderColor: activeThemeDef.ui.accentHex } : undefined}
+          >
+            <div
+              className="w-9 h-9 rounded-xl bg-amber-400/20 border border-amber-400/60 flex items-center justify-center text-amber-300 shrink-0 mt-0.5"
+              style={
+                activeThemeDef
+                  ? {
+                      borderColor: activeThemeDef.ui.accentHex,
+                      color: activeThemeDef.ui.accentHex,
+                    }
+                  : undefined
+              }
+            >
               <Megaphone className="w-5 h-5" />
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="bg-amber-400 text-zinc-950 text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0">
+                  <span
+                    className="bg-amber-400 text-zinc-950 text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0"
+                    style={
+                      activeThemeDef
+                        ? { backgroundColor: activeThemeDef.ui.accentHex, color: '#09090b' }
+                        : undefined
+                    }
+                  >
                     OWNER
                   </span>
-                  <span className="font-game text-sm sm:text-base text-amber-300 truncate">
+                  <span
+                    className="font-game text-sm sm:text-base text-amber-300 truncate"
+                    style={activeThemeDef ? { color: activeThemeDef.ui.accentHex } : undefined}
+                  >
                     {globalBanner.title}
                   </span>
                 </div>
@@ -889,8 +962,14 @@ export default function App() {
       {/* Phase Transition Banner */}
       {banner && (
         <div className="fixed inset-0 pointer-events-none flex items-center justify-center z-30 px-4">
-          <div className="bg-zinc-950/92 border-2 border-amber-400 rounded-3xl px-6 py-5 text-center shadow-2xl max-w-xl">
-            <h2 className="font-game text-2xl sm:text-4xl text-amber-300 tracking-wide">
+          <div
+            className="theme-surface backdrop-blur-md border-2 border-amber-400 rounded-3xl px-6 py-5 text-center shadow-2xl max-w-xl"
+            style={activeThemeDef ? { borderColor: activeThemeDef.ui.accentHex } : undefined}
+          >
+            <h2
+              className="font-game text-2xl sm:text-4xl text-amber-300 tracking-wide"
+              style={activeThemeDef ? { color: activeThemeDef.ui.accentHex } : undefined}
+            >
               {banner.title}
             </h2>
             <p className="text-zinc-200 text-xs sm:text-sm font-semibold mt-1.5">
@@ -908,13 +987,16 @@ export default function App() {
               {hud.globalTheme && (
                 <div
                   style={{ borderColor: hud.globalTheme.accent }}
-                  className="bg-zinc-950/90 border rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 text-xs flex items-center gap-1.5 shadow-lg max-w-[230px] sm:max-w-xs"
+                  className="theme-surface backdrop-blur-md border rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 text-xs flex items-center gap-1.5 shadow-lg max-w-[230px] sm:max-w-xs"
                 >
                   <Sparkles
                     className="w-3.5 h-3.5 shrink-0"
                     style={{ color: hud.globalTheme.accent }}
                   />
-                  <span className="bg-amber-400 text-zinc-950 text-[9px] font-bold px-1.5 py-0.2 rounded shrink-0">
+                  <span
+                    className="text-zinc-950 text-[9px] font-bold px-1.5 py-0.2 rounded shrink-0"
+                    style={{ backgroundColor: hud.globalTheme.accent }}
+                  >
                     {hud.globalTheme.badge}
                   </span>
                   <span className="font-game text-white truncate">
@@ -927,7 +1009,7 @@ export default function App() {
               {authUser && (
                 <button
                   onClick={handleLogout}
-                  className="bg-zinc-950/88 hover:bg-red-950/80 border border-red-500/60 rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 text-red-300 font-game text-xs sm:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer"
+                  className="theme-surface hover:bg-red-950/80 border border-red-500/60 rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 text-red-300 font-game text-xs sm:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                   <span>Deslogar</span>
@@ -935,14 +1017,24 @@ export default function App() {
               )}
               <button
                 onClick={() => setShowSkins(true)}
-                className="bg-zinc-950/88 hover:bg-zinc-900 border border-emerald-400/75 rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 text-emerald-300 font-game text-xs sm:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer"
+                className="theme-surface hover:brightness-110 border rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 font-game text-xs sm:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer text-emerald-300"
+                style={
+                  activeThemeDef
+                    ? { borderColor: activeThemeDef.ui.secondaryHex, color: activeThemeDef.ui.secondaryHex }
+                    : { borderColor: 'rgba(52, 211, 153, 0.75)' }
+                }
               >
                 <Palette className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 <span>Skins</span>
               </button>
               <button
                 onClick={() => setShowRanking(true)}
-                className="bg-zinc-950/88 hover:bg-zinc-900 border border-amber-400/75 rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 text-amber-300 font-game text-xs sm:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer"
+                className="theme-surface hover:brightness-110 border rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 font-game text-xs sm:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer text-amber-300"
+                style={
+                  activeThemeDef
+                    ? { borderColor: activeThemeDef.ui.accentHex, color: activeThemeDef.ui.accentHex }
+                    : { borderColor: 'rgba(251, 191, 36, 0.75)' }
+                }
               >
                 <Trophy className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 <span>Ranking</span>
@@ -955,7 +1047,7 @@ export default function App() {
               authUser
                 ? 'max-w-md sm:max-w-lg [@media(max-height:520px)]:max-w-2xl'
                 : 'max-w-md sm:max-w-lg'
-            } w-full bg-zinc-950/88 border border-zinc-700/80 rounded-2xl sm:rounded-3xl p-2.5 sm:p-4 [@media(max-height:520px)]:p-2 text-center shadow-2xl pointer-events-auto my-auto`}
+            } w-full theme-surface backdrop-blur-md border-2 rounded-2xl sm:rounded-3xl p-2.5 sm:p-4 [@media(max-height:520px)]:p-2 text-center pointer-events-auto my-auto`}
           >
             {/* Bespoke SVG Title Lockup */}
             <div className="[@media(max-height:520px)]:flex [@media(max-height:520px)]:items-center [@media(max-height:520px)]:justify-between [@media(max-height:520px)]:gap-3 [@media(max-height:520px)]:mb-1">
@@ -966,8 +1058,8 @@ export default function App() {
               >
                 <defs>
                   <linearGradient id="papaTitleGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-                    <stop offset="0%" stopColor="#fef08a" />
-                    <stop offset="100%" stopColor="#d97706" />
+                    <stop offset="0%" stopColor={activeThemeDef?.ui.titleTopHex ?? '#fef08a'} />
+                    <stop offset="100%" stopColor={activeThemeDef?.ui.titleBotHex ?? '#d97706'} />
                   </linearGradient>
                 </defs>
                 <text
@@ -983,19 +1075,22 @@ export default function App() {
                   PAPA-PAU 3D
                 </text>
               </svg>
-              <p className="text-emerald-300 font-semibold text-[11px] sm:text-xs mb-1.5 sm:mb-2 [@media(max-height:520px)]:mb-0 [@media(max-height:520px)]:text-right">
-                Solo 20 Fases · Arena Aberta · 59 Armas &amp; 600 Skins
+              <p
+                className="text-emerald-300 font-semibold text-[11px] sm:text-xs mb-1.5 sm:mb-2 [@media(max-height:520px)]:mb-0 [@media(max-height:520px)]:text-right"
+                style={activeThemeDef ? { color: activeThemeDef.ui.secondaryHex } : undefined}
+              >
+                {activeThemeDef?.ui.tagline ?? 'Solo 20 Fases · Arena Aberta · 59 Armas & 600 Skins'}
               </p>
             </div>
 
             {!authChecked ? (
-              <div className="bg-zinc-900/90 border border-zinc-800 rounded-2xl p-5 text-sm text-zinc-300">
+              <div className="theme-card border rounded-2xl p-5 text-sm text-zinc-300">
                 Verificando sessão salva...
               </div>
             ) : !authUser ? (
               <form
                 onSubmit={handleAuthSubmit}
-                className="bg-zinc-900/95 border border-amber-400/40 rounded-2xl p-3 sm:p-4 text-left space-y-2.5"
+                className="theme-card border rounded-2xl p-3 sm:p-4 text-left space-y-2.5"
               >
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -1007,8 +1102,13 @@ export default function App() {
                     className={`py-1.5 sm:py-2 rounded-xl font-game text-xs sm:text-sm transition cursor-pointer ${
                       authMode === 'login'
                         ? 'bg-amber-400 text-zinc-950 font-bold'
-                        : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                        : 'bg-zinc-800/80 text-zinc-300 hover:bg-zinc-700'
                     }`}
+                    style={
+                      authMode === 'login' && activeThemeDef
+                        ? { backgroundColor: activeThemeDef.ui.accentHex, color: '#09090b' }
+                        : undefined
+                    }
                   >
                     Entrar na Conta
                   </button>
@@ -1067,7 +1167,7 @@ export default function App() {
                 <button
                   type="submit"
                   disabled={authBusy}
-                  className="btn-arcade w-full py-2.5 sm:py-3 rounded-xl font-game text-sm sm:text-base text-zinc-950 font-bold tracking-wide cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
+                  className="btn-arcade w-full py-2.5 sm:py-3 rounded-xl font-game text-sm sm:text-base font-bold tracking-wide cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
                 >
                   <Lock className="w-4 h-4" />
                   <span>
@@ -1086,10 +1186,10 @@ export default function App() {
             ) : (
               <div className="space-y-1.5">
                 {/* Compact Logged Account + Skin + Room Controls (Zero-Scroll Layout) */}
-                <div className="bg-zinc-900/90 border border-emerald-500/35 rounded-2xl p-2 sm:p-2.5 text-left grid grid-cols-1 [@media(max-height:520px)]:grid-cols-2 gap-1.5">
+                <div className="theme-card border rounded-2xl p-2 sm:p-2.5 text-left grid grid-cols-1 [@media(max-height:520px)]:grid-cols-2 gap-1.5">
                   <div className="space-y-1.5">
                     <div className="grid grid-cols-2 gap-1.5">
-                      <div className="flex items-center justify-between gap-1 bg-zinc-950 border border-zinc-800 rounded-xl px-2 py-1 min-w-0">
+                      <div className="flex items-center justify-between gap-1 theme-surface border rounded-xl px-2 py-1 min-w-0">
                         <div className="flex items-center gap-1 min-w-0">
                           <UserCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                           <span className="text-xs font-bold text-white truncate">
@@ -1290,14 +1390,18 @@ export default function App() {
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     onClick={handleStart}
-                    className="btn-arcade w-full py-2 sm:py-2.5 [@media(max-height:520px)]:py-1.5 rounded-xl sm:rounded-2xl font-game text-sm sm:text-base text-zinc-950 font-bold tracking-wide cursor-pointer"
+                    className="btn-arcade w-full py-2 sm:py-2.5 [@media(max-height:520px)]:py-1.5 rounded-xl sm:rounded-2xl font-game text-sm sm:text-base font-bold tracking-wide cursor-pointer"
                   >
                     Jogar Solo
                   </button>
                   <button
                     onClick={() => handleStartMultiplayer()}
                     disabled={hud.multiplayer.connecting}
-                    className="w-full py-2 sm:py-2.5 [@media(max-height:520px)]:py-1.5 rounded-xl sm:rounded-2xl font-game text-sm sm:text-base bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-zinc-950 font-bold tracking-wide cursor-pointer shadow-lg transition active:scale-95 flex items-center justify-center gap-1.5"
+                    className={`w-full py-2 sm:py-2.5 [@media(max-height:520px)]:py-1.5 rounded-xl sm:rounded-2xl font-game text-sm sm:text-base font-bold tracking-wide cursor-pointer shadow-lg transition active:scale-95 flex items-center justify-center gap-1.5 disabled:opacity-60 ${
+                      activeThemeDef
+                        ? 'theme-btn-secondary border-2 hover:brightness-110'
+                        : 'bg-emerald-500 hover:bg-emerald-400 text-zinc-950'
+                    }`}
                   >
                     <Users className="w-4 h-4" />
                     <span>Multiplayer</span>
@@ -1307,7 +1411,7 @@ export default function App() {
             )}
           </div>
 
-          <div className="hidden sm:block [@media(max-height:520px)]:hidden bg-zinc-950/85 border border-zinc-800 rounded-xl px-4 py-1.5 text-xs text-zinc-300 text-center shrink-0">
+          <div className="hidden sm:block [@media(max-height:520px)]:hidden theme-surface backdrop-blur-md border rounded-xl px-4 py-1.5 text-xs text-zinc-200 text-center shrink-0">
             WASD Mover · Espaço / Clique Bote ou Atirar · Q E R F X Z G T Y U Habilidades · Tab/Scroll Arma · V Câmera
           </div>
         </div>
@@ -1315,8 +1419,8 @@ export default function App() {
 
       {/* Game Over Modal */}
       {hud.status === 'GAMEOVER' && (
-        <div className="fixed inset-0 bg-zinc-950/85 flex items-center justify-center p-4 z-30">
-          <div className="max-w-md w-full bg-zinc-900 border-2 border-red-500/80 rounded-3xl p-6 sm:p-8 text-center shadow-2xl">
+        <div className="fixed inset-0 bg-zinc-950/85 backdrop-blur-sm flex items-center justify-center p-4 z-30">
+          <div className="max-w-md w-full theme-surface border-2 border-red-500/80 rounded-3xl p-6 sm:p-8 text-center shadow-2xl">
             <h2 className="font-game text-3xl sm:text-4xl text-red-400 mb-1">
               Papa-Pau Parado!
             </h2>
@@ -1325,19 +1429,25 @@ export default function App() {
             </p>
 
             <div className="grid grid-cols-3 gap-2.5 mb-6">
-              <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3">
+              <div className="theme-card border rounded-2xl p-3">
                 <div className="text-[11px] text-zinc-400 font-semibold">Tamanho Máx.</div>
-                <div className="font-num text-xl font-bold text-amber-400 mt-1">
+                <div
+                  className="font-num text-xl font-bold text-amber-400 mt-1"
+                  style={activeThemeDef ? { color: activeThemeDef.ui.accentHex } : undefined}
+                >
                   {hud.meters >= 1000 ? `${Math.round(hud.meters)}m` : `${hud.meters.toFixed(1)}m`}
                 </div>
               </div>
-              <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3">
+              <div className="theme-card border rounded-2xl p-3">
                 <div className="text-[11px] text-zinc-400 font-semibold">Devorados</div>
-                <div className="font-num text-xl font-bold text-emerald-400 mt-1">
+                <div
+                  className="font-num text-xl font-bold text-emerald-400 mt-1"
+                  style={activeThemeDef ? { color: activeThemeDef.ui.secondaryHex } : undefined}
+                >
                   {hud.eaten}
                 </div>
               </div>
-              <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3">
+              <div className="theme-card border rounded-2xl p-3">
                 <div className="text-[11px] text-zinc-400 font-semibold">Eliminados</div>
                 <div className="font-num text-xl font-bold text-red-400 mt-1">
                   {hud.kills}
@@ -1348,13 +1458,13 @@ export default function App() {
             <div className="flex gap-2.5">
               <button
                 onClick={handleStart}
-                className="btn-arcade flex-1 py-3.5 rounded-2xl font-game text-xl text-zinc-950 font-bold cursor-pointer"
+                className="btn-arcade flex-1 py-3.5 rounded-2xl font-game text-xl font-bold cursor-pointer"
               >
                 Jogar de Novo
               </button>
               <button
                 onClick={() => setShowRanking(true)}
-                className="bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 px-4 rounded-2xl font-game text-sm text-amber-300 flex items-center gap-1.5"
+                className="theme-btn-secondary border-2 hover:brightness-110 px-4 rounded-2xl font-game text-sm flex items-center gap-1.5 cursor-pointer"
               >
                 <Trophy className="w-4 h-4" />
                 <span>Ranking</span>

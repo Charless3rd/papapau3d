@@ -70,13 +70,13 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   const relicDef = hud.equippedRelic ? ITEM_CATALOG[hud.equippedRelic] : null;
 
   return (
-    <div className="fixed inset-0 bg-zinc-950/80 flex items-center justify-center p-4 z-40">
-      <div className="max-w-lg w-full bg-zinc-900 border-2 border-amber-400/80 rounded-3xl p-5 sm:p-6 text-white shadow-2xl">
+    <div className="fixed inset-0 bg-zinc-950/80 backdrop-blur-sm flex items-center justify-center p-4 z-40">
+      <div className="max-w-lg w-full theme-surface backdrop-blur-md border-2 border-amber-400/80 rounded-3xl p-5 sm:p-6 text-white shadow-2xl">
         <div className="flex justify-between items-center mb-4">
           <div className="flex items-center gap-2.5">
-            <Backpack className="w-6 h-6 text-amber-300" />
+            <Backpack className="w-6 h-6 text-amber-300 theme-accent-text" />
             <div>
-              <h2 className="font-game text-xl sm:text-2xl text-amber-300 leading-none">
+              <h2 className="font-game text-xl sm:text-2xl text-amber-300 theme-accent-text leading-none">
                 Mochila do Papa-Pau
               </h2>
               <p className="text-xs text-zinc-400 mt-1">
@@ -86,7 +86,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
           </div>
           <button
             onClick={onClose}
-            className="bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 rounded-xl px-3 py-1.5 text-sm font-medium flex items-center gap-1"
+            className="theme-card hover:brightness-110 border rounded-xl px-3 py-1.5 text-sm font-medium flex items-center gap-1 cursor-pointer"
           >
             <X className="w-4 h-4" />
             <span>Fechar</span>
@@ -94,15 +94,15 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
         </div>
 
         <div className="grid grid-cols-2 gap-2.5 mb-4 text-xs">
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3">
+          <div className="theme-card border rounded-2xl p-3">
             <div className="text-zinc-400 font-semibold">Relíquia Equipada</div>
-            <div className="font-game text-sm text-emerald-300 mt-0.5">
+            <div className="font-game text-sm text-emerald-300 theme-secondary-text mt-0.5">
               {relicDef ? relicDef.name : 'Nenhuma'}
             </div>
           </div>
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3">
+          <div className="theme-card border rounded-2xl p-3">
             <div className="text-zinc-400 font-semibold">Capacidade</div>
-            <div className="font-num text-sm font-bold text-amber-300 mt-0.5">
+            <div className="font-num text-sm font-bold text-amber-300 theme-accent-text mt-0.5">
               {hud.inventory.length} / 12 Slots
             </div>
           </div>
@@ -444,8 +444,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-zinc-950/85 flex items-center justify-center p-3 sm:p-4 z-40">
-      <div className="max-w-3xl w-full max-h-[92dvh] flex flex-col bg-zinc-900 border-2 border-rose-500/80 rounded-3xl p-4 sm:p-5 text-white shadow-2xl">
+    <div className="fixed inset-0 bg-zinc-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-40">
+      <div className="max-w-3xl w-full max-h-[92dvh] flex flex-col theme-surface backdrop-blur-md border-2 border-rose-500/80 rounded-3xl p-4 sm:p-5 text-white shadow-2xl">
         <div className="flex justify-between items-center mb-3 shrink-0 gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <Crown className="w-6 h-6 text-rose-400 shrink-0" />
@@ -462,7 +462,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
           </div>
           <button
             onClick={onClose}
-            className="bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 rounded-xl px-3 py-1.5 text-sm font-medium flex items-center gap-1 shrink-0 cursor-pointer"
+            className="theme-card hover:brightness-110 border rounded-xl px-3 py-1.5 text-sm font-medium flex items-center gap-1 shrink-0 cursor-pointer"
           >
             <X className="w-4 h-4" />
             <span>Fechar</span>
@@ -470,7 +470,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
         </div>
 
         {!isAdminReady ? (
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4 space-y-3">
+          <div className="theme-card border rounded-2xl p-4 space-y-3">
             <div className="text-xs text-zinc-300 leading-relaxed">
               O nick <span className="font-bold text-amber-300">{playerNick || 'atual'}</span> não
               está na lista de Admins comuns. Somente um <strong className="text-amber-300">Owner (Dono)</strong> pode
@@ -860,15 +860,15 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-zinc-950/85 flex items-center justify-center p-3 sm:p-4 z-40">
-      <div className="max-w-3xl w-full max-h-[92dvh] flex flex-col bg-zinc-900 border-2 border-amber-400/90 rounded-3xl p-4 sm:p-5 text-white shadow-2xl">
+    <div className="fixed inset-0 bg-zinc-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-40">
+      <div className="max-w-3xl w-full max-h-[92dvh] flex flex-col theme-surface backdrop-blur-md border-2 border-amber-400/90 rounded-3xl p-4 sm:p-5 text-white shadow-2xl">
         <div className="flex justify-between items-center mb-3 shrink-0 gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-amber-400/20 border border-amber-400/70 flex items-center justify-center shrink-0">
-              <Crown className="w-5 h-5 text-amber-300" />
+              <Crown className="w-5 h-5 text-amber-300 theme-accent-text" />
             </div>
             <div className="min-w-0">
-              <h2 className="font-game text-lg sm:text-2xl text-amber-300 leading-none truncate">
+              <h2 className="font-game text-lg sm:text-2xl text-amber-300 theme-accent-text leading-none truncate">
                 Painel Owner · 140 Opções Supremas
               </h2>
               <p className="text-[11px] text-zinc-400 mt-1 truncate">
@@ -880,7 +880,7 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
           </div>
           <button
             onClick={onClose}
-            className="bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 rounded-xl px-3 py-1.5 text-sm font-medium flex items-center gap-1 shrink-0 cursor-pointer"
+            className="theme-card hover:brightness-110 border rounded-xl px-3 py-1.5 text-sm font-medium flex items-center gap-1 shrink-0 cursor-pointer"
           >
             <X className="w-4 h-4" />
             <span>Fechar</span>
@@ -888,7 +888,7 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
         </div>
 
         {!isOwnerReady ? (
-          <div className="bg-zinc-950 border border-amber-400/40 rounded-2xl p-4 space-y-3">
+          <div className="theme-card border rounded-2xl p-4 space-y-3">
             <div className="text-xs text-zinc-200 leading-relaxed">
               A conta <span className="font-bold text-amber-300">{playerNick || 'atual'}</span> não
               está registrada como <strong className="text-amber-300">Owner (Dono)</strong>. Peça a um
@@ -1364,13 +1364,13 @@ export const RankingModal: React.FC<RankingModalProps> = ({
           .sort((a, b) => b.games - a.games || b.seconds - a.seconds);
 
   return (
-    <div className="fixed inset-0 bg-zinc-950/85 flex items-center justify-center p-4 z-50">
-      <div className="max-w-md w-full max-h-[88vh] flex flex-col bg-zinc-900 border-2 border-amber-400/80 rounded-3xl p-5 text-white shadow-2xl">
+    <div className="fixed inset-0 bg-zinc-950/85 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+      <div className="max-w-md w-full max-h-[88vh] flex flex-col theme-surface backdrop-blur-md border-2 border-amber-400/80 rounded-3xl p-5 text-white shadow-2xl">
         <div className="flex justify-between items-center mb-3 gap-2">
           <div className="flex items-center gap-2.5">
-            <Trophy className="w-6 h-6 text-amber-300" />
+            <Trophy className="w-6 h-6 text-amber-300 theme-accent-text" />
             <div>
-              <h2 className="font-game text-xl sm:text-2xl text-amber-300 leading-none">
+              <h2 className="font-game text-xl sm:text-2xl text-amber-300 theme-accent-text leading-none">
                 Ranking Automático
               </h2>
               <p className="text-[11px] text-zinc-400 mt-0.5">
@@ -1382,14 +1382,14 @@ export const RankingModal: React.FC<RankingModalProps> = ({
             <button
               onClick={onRefresh}
               disabled={loading}
-              className="bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 border border-zinc-600 rounded-xl p-2 text-amber-300 transition"
+              className="theme-card hover:brightness-110 disabled:opacity-50 border rounded-xl p-2 text-amber-300 theme-accent-text transition cursor-pointer"
               title="Atualizar Ranking"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
             <button
               onClick={onClose}
-              className="bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 rounded-xl px-3 py-1.5 text-sm font-medium flex items-center gap-1"
+              className="theme-card hover:brightness-110 border rounded-xl px-3 py-1.5 text-sm font-medium flex items-center gap-1 cursor-pointer"
             >
               <X className="w-4 h-4" />
               <span>Fechar</span>
@@ -1851,18 +1851,18 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 bg-zinc-950/85 flex items-center justify-center p-3 sm:p-4 z-50">
-      <div className="max-w-4xl w-full max-h-[92dvh] flex flex-col bg-zinc-900 border-2 border-amber-400/80 rounded-3xl p-4 sm:p-5 text-white shadow-2xl">
+    <div className="fixed inset-0 bg-zinc-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-50">
+      <div className="max-w-4xl w-full max-h-[92dvh] flex flex-col theme-surface backdrop-blur-md border-2 border-amber-400/80 rounded-3xl p-4 sm:p-5 text-white shadow-2xl">
         <div className="flex justify-between items-center mb-2.5 shrink-0 gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Palette className="w-6 h-6 text-amber-300 shrink-0" />
+            <Palette className="w-6 h-6 text-amber-300 theme-accent-text shrink-0" />
             <div className="min-w-0">
-              <h2 className="font-game text-lg sm:text-2xl text-amber-300 leading-none truncate">
+              <h2 className="font-game text-lg sm:text-2xl text-amber-300 theme-accent-text leading-none truncate">
                 Menu de Skins 3D ({SKIN_CATALOG.length} Skins)
               </h2>
               <p className="text-[11px] sm:text-xs text-zinc-400 mt-1 truncate">
                 Todas as {SKIN_CATALOG.length} skins liberadas · Equipada:{' '}
-                <span className="text-emerald-300 font-semibold">{equippedSkin?.name ?? 'Clássico'}</span>
+                <span className="text-emerald-300 theme-secondary-text font-semibold">{equippedSkin?.name ?? 'Clássico'}</span>
               </p>
             </div>
           </div>
@@ -1870,7 +1870,7 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
             <button
               type="button"
               onClick={jumpToEquipped}
-              className="bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/60 text-emerald-200 rounded-xl px-2.5 py-1.5 text-xs font-semibold cursor-pointer hidden sm:inline-flex items-center gap-1"
+              className="theme-btn-secondary border rounded-xl px-2.5 py-1.5 text-xs font-semibold cursor-pointer hidden sm:inline-flex items-center gap-1 hover:brightness-110"
               title="Localizar skin equipada"
             >
               <Check className="w-3.5 h-3.5" />
@@ -1878,7 +1878,7 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
             </button>
             <button
               onClick={onClose}
-              className="bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 rounded-xl px-3 py-1.5 text-sm font-medium flex items-center gap-1 cursor-pointer"
+              className="theme-card hover:brightness-110 border rounded-xl px-3 py-1.5 text-sm font-medium flex items-center gap-1 cursor-pointer"
             >
               <X className="w-4 h-4" />
               <span>Fechar</span>
@@ -2015,13 +2015,13 @@ export const PublicRoomsModal: React.FC<PublicRoomsModalProps> = ({
   });
 
   return (
-    <div className="fixed inset-0 bg-zinc-950/85 flex items-center justify-center p-3 sm:p-4 z-50">
-      <div className="max-w-2xl w-full max-h-[90dvh] flex flex-col bg-zinc-900 border-2 border-emerald-400/80 rounded-3xl p-4 sm:p-6 text-white shadow-2xl">
+    <div className="fixed inset-0 bg-zinc-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-50">
+      <div className="max-w-2xl w-full max-h-[90dvh] flex flex-col theme-surface backdrop-blur-md border-2 border-emerald-400/80 rounded-3xl p-4 sm:p-6 text-white shadow-2xl">
         <div className="flex justify-between items-center mb-3 gap-2 shrink-0">
           <div className="flex items-center gap-2.5">
-            <Globe className="w-6 h-6 text-emerald-400 shrink-0" />
+            <Globe className="w-6 h-6 text-emerald-400 theme-secondary-text shrink-0" />
             <div>
-              <h2 className="font-game text-xl sm:text-2xl text-emerald-300 leading-none">
+              <h2 className="font-game text-xl sm:text-2xl text-emerald-300 theme-secondary-text leading-none">
                 Salas Públicas ({rooms.length})
               </h2>
               <p className="text-xs text-zinc-400 mt-1">
@@ -2033,14 +2033,14 @@ export const PublicRoomsModal: React.FC<PublicRoomsModalProps> = ({
             <button
               onClick={onRefresh}
               disabled={loading}
-              className="bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 border border-zinc-600 rounded-xl p-2 text-emerald-300 transition cursor-pointer"
+              className="theme-card hover:brightness-110 disabled:opacity-50 border rounded-xl p-2 text-emerald-300 theme-secondary-text transition cursor-pointer"
               title="Atualizar Lista"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
             <button
               onClick={onClose}
-              className="bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 rounded-xl px-3 py-1.5 text-sm font-medium flex items-center gap-1 cursor-pointer"
+              className="theme-card hover:brightness-110 border rounded-xl px-3 py-1.5 text-sm font-medium flex items-center gap-1 cursor-pointer"
             >
               <X className="w-4 h-4" />
               <span>Fechar</span>
@@ -2322,15 +2322,15 @@ export const AdminAbuseModal: React.FC<AdminAbuseModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 bg-zinc-950/85 flex items-center justify-center p-3 sm:p-4 z-50">
-      <div className="max-w-4xl w-full max-h-[92dvh] flex flex-col bg-zinc-900 border-2 border-orange-500/90 rounded-3xl p-4 sm:p-5 text-white shadow-2xl">
+    <div className="fixed inset-0 bg-zinc-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-50">
+      <div className="max-w-4xl w-full max-h-[92dvh] flex flex-col theme-surface backdrop-blur-md border-2 border-orange-500/90 rounded-3xl p-4 sm:p-5 text-white shadow-2xl">
         <div className="flex justify-between items-center mb-3 shrink-0 gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-orange-500/20 border border-orange-400/80 flex items-center justify-center shrink-0">
-              <Flame className="w-5 h-5 text-orange-300" />
+              <Flame className="w-5 h-5 text-orange-300 theme-accent-text" />
             </div>
             <div className="min-w-0">
-              <h2 className="font-game text-lg sm:text-2xl text-orange-300 leading-none truncate">
+              <h2 className="font-game text-lg sm:text-2xl text-orange-300 theme-accent-text leading-none truncate">
                 Admin Abuse · Temas, Eventos &amp; Anúncios
               </h2>
               <p className="text-[11px] text-zinc-400 mt-1 truncate">
@@ -2357,7 +2357,7 @@ export const AdminAbuseModal: React.FC<AdminAbuseModalProps> = ({
             )}
             <button
               onClick={onClose}
-              className="bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 rounded-xl px-3 py-1.5 text-sm font-medium flex items-center gap-1 cursor-pointer"
+              className="theme-card hover:brightness-110 border rounded-xl px-3 py-1.5 text-sm font-medium flex items-center gap-1 cursor-pointer"
             >
               <X className="w-4 h-4" />
               <span>Fechar</span>
