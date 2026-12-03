@@ -1,21 +1,28 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Backpack,
   Bot,
   Camera,
+  ChevronDown,
+  ChevronUp,
   Crosshair,
   Crown,
   Flame,
+  Globe,
   HeartPulse,
+  Lock,
   LogOut,
   Magnet,
+  Menu,
+  MessageSquare,
   Moon,
   Music,
   Orbit,
   Palette,
   Radio,
   Rocket,
+  Send,
   Shield,
   Skull,
   Sparkles,
@@ -25,18 +32,24 @@ import {
   VolumeX,
   Waves,
   Wind,
+  X,
   Zap,
 } from 'lucide-react';
-import { HudSnapshot, PHASE_META, SkillSlot, WEAPONS } from '../game/types';
+import { HudSnapshot, PHASE_META, REGULAR_WEAPON_MAX_INDEX, SkillSlot, WEAPONS } from '../game/types';
+import { WeaponWheel } from './WeaponWheel';
 
 interface GameHUDProps {
   hud: HudSnapshot;
   muted: boolean;
   musicOn: boolean;
+  weaponWheelOpen: boolean;
+  onToggleWeaponWheel: () => void;
+  onCloseWeaponWheel: () => void;
   onToggleMute: () => void;
   onToggleMusic: () => void;
   onToggleCamera: () => void;
   onCycleWeapon: () => void;
+  onSelectWeapon: (index: number) => void;
   onOpenInventory: () => void;
   onOpenSkins: () => void;
   onOpenAdmin: () => void;
@@ -46,7 +59,16 @@ interface GameHUDProps {
   onDismissPhasePrompt: () => void;
   onOpenPhasePrompt: () => void;
   onDashOrFire: () => void;
-  onTouchMove: (dx: number, dy: number, active: boolean, firing?: boolean) => void;
+  onSendChat: (text: string) => void;
+  onTouchMove: (
+    dx: number,
+    dy: number,
+    active: boolean,
+    firing?: boolean,
+    aimDx?: number,
+    aimDy?: number,
+    aimActive?: boolean,
+  ) => void;
 }
 
 function formatMeters(m: number): string {
@@ -54,14 +76,51 @@ function formatMeters(m: number): string {
   return `${m.toFixed(1)}m`;
 }
 
+function useViewportInfo() {
+  const getInfo = () => {
+    const w = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const h = typeof window !== 'undefined' ? window.innerHeight : 720;
+    const isLandscape = w > h;
+    const isCompact = w < 1024 || h < 580;
+    const isShortLandscape = isLandscape && h < 520;
+    const hasTouch =
+      typeof window !== 'undefined' &&
+      ('ontouchstart' in window ||
+        navigator.maxTouchPoints > 0 ||
+        Boolean(window.matchMedia?.('(pointer: coarse)')?.matches) ||
+        Boolean(window.matchMedia?.('(any-pointer: coarse)')?.matches));
+    const isTouchDevice = hasTouch || w < 1024;
+    const isTablet = isTouchDevice && w >= 768;
+    return { w, h, isLandscape, isCompact, isShortLandscape, isTouchDevice, isTablet };
+  };
+
+  const [vp, setVp] = useState(getInfo);
+
+  useEffect(() => {
+    const onResize = () => setVp(getInfo());
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
+  }, []);
+
+  return vp;
+}
+
 export const GameHUD: React.FC<GameHUDProps> = ({
   hud,
   muted,
   musicOn,
+  weaponWheelOpen,
+  onToggleWeaponWheel,
+  onCloseWeaponWheel,
   onToggleMute,
   onToggleMusic,
   onToggleCamera,
   onCycleWeapon,
+  onSelectWeapon,
   onOpenInventory,
   onOpenSkins,
   onOpenAdmin,
@@ -71,39 +130,104 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onDismissPhasePrompt,
   onOpenPhasePrompt,
   onDashOrFire,
+  onSendChat,
   onTouchMove,
 }) => {
+  const vp = useViewportInfo();
+
   const joyRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
-  const touchIdRef = useRef<number | null>(null);
+  const moveTouchIdRef = useRef<number | null>(null);
+  const moveActiveRef = useRef(false);
+  const moveVecRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
 
+  const aimPadRef = useRef<HTMLDivElement | null>(null);
+  const aimKnobRef = useRef<HTMLDivElement | null>(null);
+  const aimTouchIdRef = useRef<number | null>(null);
+  const aimActiveRef = useRef(false);
+  const aimVecRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [roomCardExpanded, setRoomCardExpanded] = useState(() => !vp.isCompact);
+  const [chatOpen, setChatOpen] = useState(() => !vp.isCompact && !vp.isTouchDevice);
+  const [unreadChat, setUnreadChat] = useState(0);
+  const lastSeenChatCountRef = useRef(hud.multiplayer.chatMessages.length);
+  const [chatInput, setChatInput] = useState('');
+
+  const isMp = hud.multiplayer.mode === 'multiplayer';
   const totalInv = hud.inventory.reduce((sum, item) => sum + item.qty, 0);
-  const isArmed = hud.phase >= 2;
-  const maxWeapons = hud.adminUnlocked ? WEAPONS.length : 6;
+  const isArmed = hud.weaponsUnlocked;
+  const maxWeapons = hud.adminUnlocked ? WEAPONS.length : REGULAR_WEAPON_MAX_INDEX + 1;
   const phaseMeta = PHASE_META[hud.phase];
 
-  const primaryValue =
-    hud.phase >= 3
+  // Track unread chat messages when collapsed on mobile
+  useEffect(() => {
+    const count = hud.multiplayer.chatMessages.length;
+    if (chatOpen) {
+      lastSeenChatCountRef.current = count;
+      setUnreadChat(0);
+    } else if (count > lastSeenChatCountRef.current) {
+      setUnreadChat((prev) => prev + (count - lastSeenChatCountRef.current));
+      lastSeenChatCountRef.current = count;
+    } else if (count < lastSeenChatCountRef.current) {
+      lastSeenChatCountRef.current = count;
+      setUnreadChat(0);
+    }
+  }, [hud.multiplayer.chatMessages.length, chatOpen]);
+
+  useEffect(() => {
+    if (chatScrollRef.current) {
+      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+    }
+  }, [hud.multiplayer.chatMessages.length, chatOpen]);
+
+  const submitChat = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = chatInput.trim();
+    if (!clean) return;
+    onSendChat(clean);
+    setChatInput('');
+  };
+
+  const primaryValue = isMp
+    ? formatMeters(hud.meters)
+    : hud.phase >= 3
       ? formatMeters(hud.meters)
       : hud.phase === 2
         ? `${hud.kills} / ${hud.phase2Goal}`
         : `${hud.meters.toFixed(1)}m`;
 
-  const primaryLabel =
-    hud.phase >= 3
+  const primaryLabel = isMp
+    ? 'Arena Aberta MP'
+    : hud.phase >= 3
       ? `Fase ${hud.phase}: ${phaseMeta.title}`
       : hud.phase === 2
         ? 'Inimigos Armados'
         : 'Tamanho 3D';
 
-  const secondaryText =
-    hud.phase >= 3
+  const secondaryText = isMp
+    ? `${hud.kills} eliminados · ${hud.eaten} devorados`
+    : hud.phase >= 3
       ? phaseMeta.objectiveMode === 'boss_rush' && hud.boss.active
         ? `${hud.furyMultiplier.toFixed(1)}x Fúria · Chefão na Arena`
         : `${hud.furyMultiplier.toFixed(1)}x Fúria · ${hud.phaseProgress}/${hud.phaseGoal} ${hud.phaseObjectiveLabel}`
       : hud.phase === 2
         ? `${hud.kills} eliminados`
         : `${hud.eaten} devorados`;
+
+  const pushTouchState = () => {
+    onTouchMove(
+      moveVecRef.current.dx,
+      moveVecRef.current.dy,
+      moveActiveRef.current,
+      aimActiveRef.current && isArmed,
+      aimVecRef.current.dx,
+      aimVecRef.current.dy,
+      aimActiveRef.current,
+    );
+  };
 
   const handleJoystick = (clientX: number, clientY: number) => {
     const zone = joyRef.current;
@@ -121,13 +245,48 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       dy = (dy / dist) * maxDist;
     }
     knob.style.transform = `translate(${dx}px, ${dy}px)`;
-    onTouchMove(dx / maxDist, dy / maxDist, true);
+    moveActiveRef.current = true;
+    moveVecRef.current = { dx: dx / maxDist, dy: dy / maxDist };
+    pushTouchState();
   };
 
   const resetJoystick = () => {
-    touchIdRef.current = null;
+    moveTouchIdRef.current = null;
+    moveActiveRef.current = false;
+    moveVecRef.current = { dx: 0, dy: 0 };
     if (knobRef.current) knobRef.current.style.transform = 'translate(0px, 0px)';
-    onTouchMove(0, 0, false);
+    pushTouchState();
+  };
+
+  const handleAimPad = (clientX: number, clientY: number) => {
+    const pad = aimPadRef.current;
+    const knob = aimKnobRef.current;
+    if (!pad) return;
+    const rect = pad.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxDist = rect.width / 2 - 14;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxDist) {
+      dx = (dx / dist) * maxDist;
+      dy = (dy / dist) * maxDist;
+    }
+    if (knob) knob.style.transform = `translate(${dx}px, ${dy}px)`;
+    aimActiveRef.current = true;
+    if (dist > 6) {
+      aimVecRef.current = { dx: dx / maxDist, dy: dy / maxDist };
+    }
+    pushTouchState();
+  };
+
+  const resetAimPad = () => {
+    aimTouchIdRef.current = null;
+    aimActiveRef.current = false;
+    aimVecRef.current = { dx: 0, dy: 0 };
+    if (aimKnobRef.current) aimKnobRef.current.style.transform = 'translate(0px, 0px)';
+    pushTouchState();
   };
 
   const skillDefs = isArmed
@@ -156,183 +315,396 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         { slot: 's10' as const, keyHint: 'U/0', name: 'Rugido', icon: Volume2, border: 'border-rose-400/80', text: 'text-rose-300' },
       ];
 
-  const unlockedMeta = hud.unlockedNextPhase ? PHASE_META[hud.unlockedNextPhase] : null;
-  const isAdminWeapon = hud.weaponIndex === 6;
+  const unlockedMeta = !isMp && hud.unlockedNextPhase ? PHASE_META[hud.unlockedNextPhase] : null;
+  const isAdminWeapon = Boolean(WEAPONS[hud.weaponIndex]?.adminOnly);
 
   return (
     <>
       {/* Top Perimeter Bar */}
-      <div className="fixed top-0 left-0 w-full p-3 sm:p-4 flex justify-between items-start gap-2 pointer-events-none z-20">
-        <div className="flex flex-col gap-1.5">
-          <div className="bg-zinc-950/90 border border-zinc-700/80 rounded-2xl px-3.5 py-2 shadow-xl flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center text-amber-300">
-              {hud.phase === 2 ? <Skull className="w-5 h-5" /> : <Crown className="w-5 h-5" />}
+      <div
+        className={`fixed top-0 left-0 w-full ${
+          vp.isShortLandscape ? 'p-1.5 px-2.5' : 'p-2.5 sm:p-4'
+        } flex justify-between items-start gap-2 pointer-events-none z-20`}
+      >
+        {/* Top-Left: Size / Kills + Room Badge + Mobile Chat Toggle */}
+        <div className="flex flex-col gap-1 min-w-0 max-w-[50vw] sm:max-w-none">
+          <div
+            className={`bg-zinc-950/90 border border-zinc-700/80 rounded-2xl ${
+              vp.isShortLandscape ? 'px-2 py-1 gap-1.5' : 'px-2.5 py-1.5 sm:px-3.5 sm:py-2 gap-2 sm:gap-3'
+            } shadow-xl flex items-center`}
+          >
+            <div
+              className={`${
+                vp.isShortLandscape ? 'w-6 h-6' : 'w-7 h-7 sm:w-9 sm:h-9'
+              } rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center text-amber-300 shrink-0`}
+            >
+              {!isMp && hud.phase === 2 ? <Skull className="w-3.5 h-3.5 sm:w-5 sm:h-5" /> : <Crown className="w-3.5 h-3.5 sm:w-5 sm:h-5" />}
             </div>
-            <div>
-              <div className="text-[11px] text-zinc-400 font-semibold leading-tight">{primaryLabel}</div>
-              <div className="font-num text-xl sm:text-2xl font-bold text-amber-300 leading-none">
+            <div className="min-w-0">
+              <div className="text-[10px] sm:text-[11px] text-zinc-400 font-semibold leading-tight truncate">
+                {primaryLabel}
+              </div>
+              <div
+                className={`font-num ${
+                  vp.isShortLandscape ? 'text-sm' : 'text-base sm:text-2xl'
+                } font-bold text-amber-300 leading-none`}
+              >
                 {primaryValue}
               </div>
             </div>
           </div>
 
-          <div className="bg-zinc-950/90 border border-zinc-800 rounded-xl px-3 py-1 text-xs text-zinc-300 font-medium font-num">
-            {secondaryText}
-          </div>
+          {!vp.isShortLandscape && (
+            <div className="bg-zinc-950/90 border border-zinc-800 rounded-xl px-2.5 py-0.5 text-[10px] sm:text-xs text-zinc-300 font-medium font-num truncate">
+              {secondaryText}
+            </div>
+          )}
 
-          {hud.unlockedNextPhase !== null && (
+          {!isMp && hud.unlockedNextPhase !== null && (
             <button
               onClick={onOpenPhasePrompt}
-              className="pointer-events-auto bg-emerald-950/95 hover:bg-emerald-900 border border-emerald-400/85 rounded-xl px-3 py-1.5 text-xs font-game text-emerald-200 flex items-center justify-between gap-2 shadow-lg transition active:scale-95 cursor-pointer"
+              className="pointer-events-auto bg-emerald-950/95 hover:bg-emerald-900 border border-emerald-400/85 rounded-xl px-2.5 py-1 text-[10px] sm:text-xs font-game text-emerald-200 flex items-center justify-between gap-2 shadow-lg transition active:scale-95 cursor-pointer"
             >
-              <span>Fase {hud.unlockedNextPhase} Liberada</span>
-              <ArrowRight className="w-3.5 h-3.5 text-emerald-300" />
+              <span className="truncate">Fase {hud.unlockedNextPhase} Liberada</span>
+              <ArrowRight className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
             </button>
           )}
 
-          {hud.multiplayer.mode === 'multiplayer' && (
-            <div className="bg-zinc-950/88 border border-emerald-500/45 rounded-xl px-2.5 py-1.5 text-[11px] text-zinc-200 shadow-lg w-52 sm:w-56">
-              <div className="flex items-center justify-between text-emerald-300 font-bold mb-1">
-                <span className="flex items-center gap-1">
-                  <Users className="w-3.5 h-3.5" />
-                  <span>Sala {hud.multiplayer.roomCode}</span>
-                </span>
-                <span className="font-num text-zinc-300">
-                  {hud.multiplayer.playersOnline} online
-                </span>
-              </div>
-              <div className="space-y-0.5">
-                {hud.multiplayer.leaderboard.slice(0, 5).map((p, idx) => {
-                  const isMe = p.id === hud.multiplayer.playerId;
-                  return (
-                    <div
-                      key={p.id}
-                      className={`flex items-center justify-between gap-1.5 px-1.5 py-0.5 rounded ${
-                        isMe ? 'bg-amber-500/15 text-amber-200 font-bold' : 'text-zinc-300'
-                      }`}
-                    >
-                      <span className="flex items-center gap-1.5 truncate">
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: p.colorCss }}
-                        />
-                        <span className="truncate">
-                          {idx + 1}. {p.name}
-                        </span>
-                      </span>
-                      <span className="font-num shrink-0 text-[10px] text-zinc-400">
-                        {formatMeters(p.meters)} · {p.kills}k
-                      </span>
+          {isMp && (
+            <div className="flex flex-col gap-1 pointer-events-auto">
+              <div className="bg-zinc-950/90 border border-emerald-500/45 rounded-xl px-2.5 py-1 text-[11px] text-zinc-200 shadow-lg w-fit max-w-[48vw] sm:w-56">
+                <button
+                  type="button"
+                  onClick={() => setRoomCardExpanded((v) => !v)}
+                  className="w-full flex items-center justify-between gap-2 text-emerald-300 font-bold cursor-pointer"
+                >
+                  <span className="flex items-center gap-1 truncate">
+                    {hud.multiplayer.visibility === 'private' ? (
+                      <Lock className="w-3 h-3 text-amber-300 shrink-0" />
+                    ) : (
+                      <Globe className="w-3 h-3 text-emerald-400 shrink-0" />
+                    )}
+                    <span className="truncate">Sala {hud.multiplayer.roomCode}</span>
+                  </span>
+                  <span className="font-num text-zinc-300 flex items-center gap-1 shrink-0">
+                    <span>{hud.multiplayer.playersOnline}</span>
+                    {roomCardExpanded ? (
+                      <ChevronUp className="w-3 h-3" />
+                    ) : (
+                      <ChevronDown className="w-3 h-3" />
+                    )}
+                  </span>
+                </button>
+
+                {roomCardExpanded && (
+                  <>
+                    <div className="space-y-0.5 mt-1 pt-1 border-t border-zinc-800/80">
+                      {(() => {
+                        const normalPlayers = hud.multiplayer.leaderboard.filter((p) => !p.isAdmin);
+                        if (normalPlayers.length === 0) {
+                          return (
+                            <div className="text-[10px] text-zinc-500 px-1 py-0.5">
+                              Apenas admins na sala (fora do ranking)
+                            </div>
+                          );
+                        }
+                        return normalPlayers.slice(0, vp.isCompact ? 3 : 5).map((p, idx) => {
+                          const isMe = p.id === hud.multiplayer.playerId;
+                          return (
+                            <div
+                              key={p.id}
+                              className={`flex items-center justify-between gap-1.5 px-1.5 py-0.5 rounded ${
+                                isMe ? 'bg-amber-500/15 text-amber-200 font-bold' : 'text-zinc-300'
+                              }`}
+                            >
+                              <span className="flex items-center gap-1.5 truncate">
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: p.colorCss }}
+                                />
+                                <span className="truncate">
+                                  {idx + 1}. {p.name}
+                                </span>
+                              </span>
+                              <span className="font-num shrink-0 text-[10px] text-zinc-400">
+                                {formatMeters(p.meters)} · {p.kills}k
+                              </span>
+                            </div>
+                          );
+                        });
+                      })()}
                     </div>
-                  );
-                })}
+                    {(!hud.multiplayer.pvpEnabled ||
+                      hud.multiplayer.damageMult > 1 ||
+                      hud.multiplayer.speedArena ||
+                      hud.multiplayer.lowGravity ||
+                      hud.multiplayer.vampirePvp ||
+                      hud.multiplayer.chatMutedAll) && (
+                      <div className="flex flex-wrap gap-1 mt-1.5 pt-1 border-t border-zinc-800">
+                        {!hud.multiplayer.pvpEnabled && (
+                          <span className="bg-sky-500/20 border border-sky-400/50 text-sky-300 text-[9px] font-bold px-1.5 py-0.5 rounded">
+                            TRÉGUA
+                          </span>
+                        )}
+                        {hud.multiplayer.damageMult > 1 && (
+                          <span className="bg-red-500/20 border border-red-400/50 text-red-300 text-[9px] font-bold px-1.5 py-0.5 rounded">
+                            {hud.multiplayer.damageMult}x DANO
+                          </span>
+                        )}
+                        {hud.multiplayer.speedArena && (
+                          <span className="bg-amber-500/20 border border-amber-400/50 text-amber-300 text-[9px] font-bold px-1.5 py-0.5 rounded">
+                            TURBO
+                          </span>
+                        )}
+                        {hud.multiplayer.lowGravity && (
+                          <span className="bg-indigo-500/20 border border-indigo-400/50 text-indigo-300 text-[9px] font-bold px-1.5 py-0.5 rounded">
+                            GRAV.
+                          </span>
+                        )}
+                        {hud.multiplayer.vampirePvp && (
+                          <span className="bg-rose-500/20 border border-rose-400/50 text-rose-300 text-[9px] font-bold px-1.5 py-0.5 rounded">
+                            VAMPIRO
+                          </span>
+                        )}
+                        {hud.multiplayer.chatMutedAll && (
+                          <span className="bg-zinc-800 border border-zinc-600 text-zinc-300 text-[9px] font-bold px-1.5 py-0.5 rounded">
+                            MUDO
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
-              {(!hud.multiplayer.pvpEnabled || hud.multiplayer.damageMult > 1) && (
-                <div className="flex flex-wrap gap-1 mt-1.5 pt-1 border-t border-zinc-800">
-                  {!hud.multiplayer.pvpEnabled && (
-                    <span className="bg-sky-500/20 border border-sky-400/50 text-sky-300 text-[10px] font-bold px-1.5 py-0.5 rounded">
-                      TRÉGUA (SEM PVP)
+
+              {(vp.isCompact || vp.isTouchDevice) && !chatOpen && (
+                <button
+                  onClick={() => setChatOpen(true)}
+                  className="w-fit bg-zinc-950/90 hover:bg-zinc-900 border border-emerald-400/60 rounded-xl px-2.5 py-1 text-[11px] font-game text-emerald-300 flex items-center gap-1.5 shadow-lg cursor-pointer"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>Chat</span>
+                  {unreadChat > 0 && (
+                    <span className="bg-emerald-500 text-zinc-950 font-num text-[10px] font-bold px-1.5 rounded-full">
+                      {unreadChat}
                     </span>
                   )}
-                  {hud.multiplayer.damageMult > 1 && (
-                    <span className="bg-red-500/20 border border-red-400/50 text-red-300 text-[10px] font-bold px-1.5 py-0.5 rounded">
-                      CAOS {hud.multiplayer.damageMult}x DANO
-                    </span>
-                  )}
-                </div>
+                </button>
               )}
             </div>
           )}
         </div>
 
-        <div className="flex flex-col items-end gap-1.5">
-          <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto flex-wrap justify-end">
+        {/* Top-Right: Weapon Switcher + Desktop Controls OR Compact Mobile Menu */}
+        <div className="flex flex-col items-end gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 pointer-events-auto justify-end relative">
             {isArmed && (
-              <button
-                onClick={onCycleWeapon}
-                className={`rounded-xl px-3 py-2 font-game text-xs sm:text-sm flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 border ${
-                  isAdminWeapon
-                    ? 'bg-rose-600/30 hover:bg-rose-600/45 border-rose-400 text-rose-200'
-                    : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/75 text-amber-200'
-                }`}
-                title="Trocar Arma (Tab / C / Roda do Mouse)"
-              >
-                <Crosshair className="w-4 h-4" />
-                <span>({hud.weaponIndex + 1}/{maxWeapons}) {hud.weaponName}</span>
-              </button>
+              <div className="relative flex items-center">
+                <button
+                  type="button"
+                  onClick={onToggleWeaponWheel}
+                  className={`rounded-l-xl ${
+                    vp.isCompact ? 'px-2 py-1.5 text-[11px]' : 'px-3 py-2 text-xs sm:text-sm'
+                  } font-game flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 border cursor-pointer ${
+                    isAdminWeapon
+                      ? 'bg-rose-600/30 hover:bg-rose-600/45 border-rose-400 text-rose-200'
+                      : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/75 text-amber-200'
+                  }`}
+                  title="Abrir Roda de Armas (Tab)"
+                >
+                  <Crosshair className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                  <span className="max-w-[92px] sm:max-w-[155px] lg:max-w-none truncate">
+                    {vp.isCompact
+                      ? `${hud.weaponIndex + 1}/${maxWeapons} ${hud.weaponName}`
+                      : `(${hud.weaponIndex + 1}/${maxWeapons}) ${hud.weaponName}`}
+                  </span>
+                  {!vp.isTouchDevice && (
+                    <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-zinc-950/75 text-[10px] font-num text-amber-300 border border-amber-400/30">
+                      TAB
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={onCycleWeapon}
+                  className={`rounded-r-xl ${
+                    vp.isCompact ? 'px-2 py-1.5 text-[10px]' : 'px-2.5 py-2 text-xs'
+                  } border border-l-0 font-num font-bold transition active:scale-95 cursor-pointer ${
+                    isAdminWeapon
+                      ? 'bg-rose-600/30 hover:bg-rose-600/45 border-rose-400 text-rose-200'
+                      : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/75 text-amber-200'
+                  }`}
+                  title="Próxima Arma (C / Roda do Mouse)"
+                >
+                  &gt;
+                </button>
+              </div>
             )}
 
-            <button
-              onClick={onToggleCamera}
-              className="bg-zinc-950/90 hover:bg-zinc-800 border border-sky-400/60 rounded-xl px-2.5 py-2 text-sky-200 font-game text-xs flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0"
-              title="Alternar Câmera (V)"
-            >
-              <Camera className="w-4 h-4" />
-              <span className="hidden sm:inline">{hud.cameraMode === 'chase' ? '3D Perto' : 'Tática'}</span>
-            </button>
+            {vp.isCompact ? (
+              <div className="relative">
+                <button
+                  onClick={() => setMobileMenuOpen((v) => !v)}
+                  className="bg-zinc-950/90 hover:bg-zinc-800 border border-zinc-600 rounded-xl px-2.5 py-1.5 text-white font-game text-xs flex items-center gap-1.5 shadow-lg active:scale-95"
+                  title="Abrir Menu de Opções"
+                >
+                  {mobileMenuOpen ? <X className="w-4 h-4 text-amber-300" /> : <Menu className="w-4 h-4 text-amber-300" />}
+                  <span>Menu</span>
+                </button>
 
-            <button
-              onClick={onOpenInventory}
-              className="bg-zinc-950/90 hover:bg-zinc-800 border border-amber-400/70 rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0"
-              title="Mochila (I)"
-            >
-              <Backpack className="w-4 h-4 text-amber-300" />
-              <span className="hidden sm:inline font-game text-xs text-amber-300">Mochila</span>
-              <span className="font-num text-xs font-bold text-amber-200">{totalInv}</span>
-            </button>
+                {mobileMenuOpen && (
+                  <div className="absolute right-0 top-10 w-48 bg-zinc-950/96 border-2 border-zinc-700 rounded-2xl p-2 shadow-2xl z-40 flex flex-col gap-1.5">
+                    <button
+                      onClick={() => {
+                        onToggleCamera();
+                        setMobileMenuOpen(false);
+                      }}
+                      className="w-full bg-zinc-900 hover:bg-zinc-800 border border-sky-400/50 rounded-xl px-2.5 py-1.5 text-sky-200 font-game text-xs flex items-center gap-2"
+                    >
+                      <Camera className="w-4 h-4 shrink-0" />
+                      <span>Câmera: {hud.cameraMode === 'chase' ? 'Perto' : 'Tática'}</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        onOpenInventory();
+                        setMobileMenuOpen(false);
+                      }}
+                      className="w-full bg-zinc-900 hover:bg-zinc-800 border border-amber-400/60 rounded-xl px-2.5 py-1.5 text-amber-200 font-game text-xs flex items-center justify-between"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Backpack className="w-4 h-4 text-amber-300" />
+                        <span>Mochila</span>
+                      </span>
+                      <span className="font-num font-bold">{totalInv}</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        onOpenSkins();
+                        setMobileMenuOpen(false);
+                      }}
+                      className="w-full bg-zinc-900 hover:bg-zinc-800 border border-emerald-400/60 rounded-xl px-2.5 py-1.5 text-emerald-200 font-game text-xs flex items-center gap-2"
+                    >
+                      <Palette className="w-4 h-4 text-emerald-300" />
+                      <span>600 Skins 3D</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        onOpenAdmin();
+                        setMobileMenuOpen(false);
+                      }}
+                      className="w-full bg-zinc-900 hover:bg-zinc-800 border border-rose-400/60 rounded-xl px-2.5 py-1.5 text-rose-200 font-game text-xs flex items-center gap-2"
+                    >
+                      <Crown className="w-4 h-4 text-rose-400" />
+                      <span>Painel Admin</span>
+                    </button>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        onClick={onToggleMusic}
+                        className={`border rounded-xl py-1.5 text-xs font-game flex items-center justify-center gap-1 ${
+                          musicOn ? 'bg-emerald-950/60 border-emerald-400/60 text-emerald-300' : 'bg-zinc-900 border-zinc-700 text-zinc-400'
+                        }`}
+                      >
+                        <Music className="w-3.5 h-3.5" />
+                        <span>Música</span>
+                      </button>
+                      <button
+                        onClick={onToggleMute}
+                        className="bg-zinc-900 border border-zinc-700 rounded-xl py-1.5 text-xs font-game text-zinc-200 flex items-center justify-center gap-1"
+                      >
+                        {muted ? <VolumeX className="w-3.5 h-3.5 text-red-400" /> : <Volume2 className="w-3.5 h-3.5" />}
+                        <span>Som</span>
+                      </button>
+                    </div>
+                    {onLeaveRoom && (
+                      <button
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          onLeaveRoom();
+                        }}
+                        className="w-full bg-red-950/70 hover:bg-red-900 border border-red-500/60 rounded-xl px-2.5 py-1.5 text-red-200 font-game text-xs flex items-center justify-center gap-1.5"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        <span>{isMp ? 'Sair da Sala' : 'Voltar ao Menu'}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
+                <button
+                  onClick={onToggleCamera}
+                  className="bg-zinc-950/90 hover:bg-zinc-800 border border-sky-400/60 rounded-xl px-2.5 py-2 text-sky-200 font-game text-xs flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0"
+                  title="Alternar Câmera (V)"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>{hud.cameraMode === 'chase' ? '3D Perto' : 'Tática'}</span>
+                </button>
 
-            <button
-              onClick={onOpenSkins}
-              className="bg-zinc-950/90 hover:bg-zinc-800 border border-emerald-400/70 rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0"
-              title="Trocar Skin 3D"
-            >
-              <Palette className="w-4 h-4 text-emerald-300" />
-              <span className="hidden sm:inline font-game text-xs text-emerald-300">Skins</span>
-            </button>
+                <button
+                  onClick={onOpenInventory}
+                  className="bg-zinc-950/90 hover:bg-zinc-800 border border-amber-400/70 rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0"
+                  title="Mochila (I)"
+                >
+                  <Backpack className="w-4 h-4 text-amber-300" />
+                  <span className="font-game text-xs text-amber-300">Mochila</span>
+                  <span className="font-num text-xs font-bold text-amber-200">{totalInv}</span>
+                </button>
 
-            <button
-              onClick={onOpenAdmin}
-              className={`bg-zinc-950/90 hover:bg-zinc-800 border rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 ${
-                hud.adminUnlocked ? 'border-rose-400 shadow-[0_0_10px_rgba(244,63,94,0.35)]' : 'border-rose-500/75'
-              }`}
-              title="Painel Admin"
-            >
-              <Crown className="w-4 h-4 text-rose-400" />
-              <span className="hidden sm:inline font-game text-xs text-rose-300">Admin</span>
-            </button>
+                <button
+                  onClick={onOpenSkins}
+                  className="bg-zinc-950/90 hover:bg-zinc-800 border border-emerald-400/70 rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0"
+                  title="Trocar Skin 3D"
+                >
+                  <Palette className="w-4 h-4 text-emerald-300" />
+                  <span className="font-game text-xs text-emerald-300">Skins</span>
+                </button>
 
-            {onLeaveRoom && (
-              <button
-                onClick={onLeaveRoom}
-                className="bg-zinc-950/90 hover:bg-red-950/90 border border-red-500/70 rounded-xl px-2.5 py-2 text-red-300 font-game text-xs flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0"
-                title={hud.multiplayer.mode === 'multiplayer' ? 'Sair da Sala' : 'Voltar ao Menu'}
-              >
-                <LogOut className="w-4 h-4" />
-                <span className="hidden sm:inline">{hud.multiplayer.mode === 'multiplayer' ? 'Sair' : 'Menu'}</span>
-              </button>
+                <button
+                  onClick={onOpenAdmin}
+                  className={`bg-zinc-950/90 hover:bg-zinc-800 border rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 ${
+                    hud.adminUnlocked ? 'border-rose-400 shadow-[0_0_10px_rgba(244,63,94,0.35)]' : 'border-rose-500/75'
+                  }`}
+                  title="Painel Admin"
+                >
+                  <Crown className="w-4 h-4 text-rose-400" />
+                  <span className="font-game text-xs text-rose-300">Admin</span>
+                </button>
+
+                {onLeaveRoom && (
+                  <button
+                    onClick={onLeaveRoom}
+                    className="bg-zinc-950/90 hover:bg-red-950/90 border border-red-500/70 rounded-xl px-2.5 py-2 text-red-300 font-game text-xs flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0"
+                    title={isMp ? 'Sair da Sala' : 'Voltar ao Menu'}
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>{isMp ? 'Sair' : 'Menu'}</span>
+                  </button>
+                )}
+
+                <button
+                  onClick={onToggleMusic}
+                  className={`bg-zinc-950/90 hover:bg-zinc-800 border rounded-xl p-2 transition active:scale-95 ${
+                    musicOn ? 'border-emerald-400/70 text-emerald-300' : 'border-zinc-700 text-zinc-500'
+                  }`}
+                  title="Alternar Música"
+                >
+                  <Music className="w-4 h-4" />
+                </button>
+
+                <button
+                  onClick={onToggleMute}
+                  className="bg-zinc-950/90 hover:bg-zinc-800 border border-zinc-700 rounded-xl p-2 text-zinc-200 transition active:scale-95"
+                  title="Alternar Som"
+                >
+                  {muted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4" />}
+                </button>
+              </>
             )}
-
-            <button
-              onClick={onToggleMusic}
-              className={`bg-zinc-950/90 hover:bg-zinc-800 border rounded-xl p-2 transition active:scale-95 ${
-                musicOn ? 'border-emerald-400/70 text-emerald-300' : 'border-zinc-700 text-zinc-500'
-              }`}
-              title="Alternar Música"
-            >
-              <Music className="w-4 h-4" />
-            </button>
-
-            <button
-              onClick={onToggleMute}
-              className="bg-zinc-950/90 hover:bg-zinc-800 border border-zinc-700 rounded-xl p-2 text-zinc-200 transition active:scale-95"
-              title="Alternar Som"
-            >
-              {muted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4" />}
-            </button>
           </div>
 
-          {hud.multiplayer.mode === 'multiplayer' && hud.multiplayer.killFeed.length > 0 && (
-            <div className="hidden sm:flex flex-col items-end gap-1 max-w-[240px]">
+          {isMp && hud.multiplayer.killFeed.length > 0 && !vp.isCompact && (
+            <div className="flex flex-col items-end gap-1 max-w-[240px]">
               {hud.multiplayer.killFeed.slice(0, 4).map((ev) => (
                 <div
                   key={ev.id}
@@ -347,22 +719,26 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       </div>
 
-      {/* Optional Phase Advancement Choice Banner */}
-      {hud.phasePromptOpen && hud.unlockedNextPhase !== null && unlockedMeta && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-30 w-[92%] max-w-md px-2 pointer-events-auto">
-          <div className="bg-zinc-950/94 border-2 border-emerald-400/85 rounded-2xl p-3.5 shadow-2xl text-white">
+      {/* Optional Phase Advancement Choice Banner (Solo Only) */}
+      {!isMp && hud.phasePromptOpen && hud.unlockedNextPhase !== null && unlockedMeta && (
+        <div
+          className={`fixed ${
+            vp.isShortLandscape ? 'top-12' : 'top-16 sm:top-20'
+          } left-1/2 -translate-x-1/2 z-30 w-[92%] max-w-md px-2 pointer-events-auto`}
+        >
+          <div className="bg-zinc-950/94 border-2 border-emerald-400/85 rounded-2xl p-3 sm:p-3.5 shadow-2xl text-white">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
-                  Requisitos Alcançados · Fase {hud.unlockedNextPhase} Liberada
+                <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                  Requisitos &amp; Chefão Concluídos · Fase {hud.unlockedNextPhase} Liberada
                 </div>
-                <div className="font-game text-lg text-amber-300 leading-tight mt-0.5">
+                <div className="font-game text-base sm:text-lg text-amber-300 leading-tight mt-0.5">
                   {unlockedMeta.title} ({unlockedMeta.metersLabel})
                 </div>
-                <p className="text-xs text-zinc-300 mt-0.5">{unlockedMeta.subtitle}</p>
+                <p className="text-[11px] sm:text-xs text-zinc-300 mt-0.5">{unlockedMeta.subtitle}</p>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2 mt-3">
+            <div className="grid grid-cols-2 gap-2 mt-2.5">
               <button
                 onClick={onAdvancePhase}
                 className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-game font-bold text-xs sm:text-sm py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
@@ -382,7 +758,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       )}
 
       {/* Respawn Countdown Banner in Multiplayer */}
-      {hud.multiplayer.mode === 'multiplayer' && hud.multiplayer.respawnTimer > 0 && (
+      {isMp && hud.multiplayer.respawnTimer > 0 && (
         <div className="fixed inset-0 pointer-events-none flex items-center justify-center z-30 px-4">
           <div className="bg-zinc-950/92 border-2 border-red-500/85 rounded-3xl px-6 py-5 text-center shadow-2xl max-w-sm">
             <h3 className="font-game text-2xl text-red-400">Você Foi Derrotado!</h3>
@@ -399,17 +775,121 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {/* Bottom Dock: Boss HP + 10 Skills + Player HP/Stage */}
-      <div className="fixed bottom-2.5 left-1/2 -translate-x-1/2 w-[96%] max-w-xl z-20 flex flex-col items-center gap-1.5 pointer-events-none">
+      {/* Multiplayer Live Chat Panel (Bottom-Left Desktop, Non-Overlapping Overlay on Touch/Mobile) */}
+      {isMp && ((!vp.isCompact && !vp.isTouchDevice) || chatOpen) && (
+        <div
+          className={`fixed z-25 pointer-events-auto ${
+            vp.isCompact || vp.isTouchDevice
+              ? vp.isShortLandscape
+                ? 'left-2 top-12'
+                : 'left-2.5 top-28'
+              : 'left-3 bottom-3'
+          }`}
+        >
+          {!chatOpen ? (
+            <button
+              onClick={() => setChatOpen(true)}
+              className="bg-zinc-950/90 hover:bg-zinc-900 border border-emerald-400/60 rounded-xl px-2.5 py-1.5 text-xs font-game text-emerald-300 flex items-center gap-1.5 shadow-lg cursor-pointer"
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>Chat</span>
+              {unreadChat > 0 && (
+                <span className="bg-emerald-500 text-zinc-950 font-num text-[10px] font-bold px-1.5 rounded-full">
+                  {unreadChat}
+                </span>
+              )}
+            </button>
+          ) : (
+            <div className="w-56 sm:w-64 bg-zinc-950/94 border border-zinc-700/85 rounded-2xl shadow-2xl overflow-hidden flex flex-col">
+              <div className="px-3 py-1.5 border-b border-zinc-800 flex items-center justify-between bg-zinc-900/75">
+                <span className="text-[11px] font-game text-emerald-300 flex items-center gap-1.5 truncate">
+                  <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Chat · {hud.multiplayer.roomCode}</span>
+                </span>
+                <button
+                  onClick={() => setChatOpen(false)}
+                  className="text-zinc-400 hover:text-white cursor-pointer"
+                  title="Minimizar Chat"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div
+                ref={chatScrollRef}
+                className={`${
+                  vp.isShortLandscape ? 'h-20' : 'h-28 lg:h-36'
+                } overflow-y-auto px-2.5 py-1.5 space-y-1 text-[11px] leading-snug`}
+              >
+                {hud.multiplayer.chatMessages.length === 0 ? (
+                  <div className="text-zinc-500 text-[10px]">
+                    Nenhuma mensagem ainda. Diga olá para a sala!
+                  </div>
+                ) : (
+                  hud.multiplayer.chatMessages.map((msg) => (
+                    <div key={msg.id} className="break-words">
+                      {msg.isAdmin && (
+                        <span className="bg-rose-500/25 border border-rose-400/60 text-rose-300 text-[9px] font-bold px-1 py-0.2 rounded mr-1">
+                          ADMIN
+                        </span>
+                      )}
+                      <span style={{ color: msg.colorCss }} className="font-bold mr-1">
+                        {msg.name}:
+                      </span>
+                      <span className="text-zinc-200">{msg.text}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+              <form onSubmit={submitChat} className="p-1.5 border-t border-zinc-800 flex gap-1 bg-zinc-950/90">
+                <input
+                  type="text"
+                  maxLength={140}
+                  disabled={hud.multiplayer.chatMuted}
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      (e.target as HTMLInputElement).blur();
+                    }
+                  }}
+                  placeholder={
+                    hud.multiplayer.chatMuted
+                      ? 'Silenciado pelo Admin'
+                      : 'Mensagem...'
+                  }
+                  className="flex-1 min-w-0 bg-zinc-900 border border-zinc-700 focus:border-emerald-400 rounded-lg px-2 py-1 text-[11px] text-white outline-none disabled:opacity-50"
+                />
+                <button
+                  type="submit"
+                  disabled={hud.multiplayer.chatMuted || !chatInput.trim()}
+                  className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-zinc-950 rounded-lg px-2 py-1 flex items-center justify-center transition cursor-pointer"
+                  title="Enviar Mensagem"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                </button>
+              </form>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Bottom Dock: Boss HP + 10 Skills (Non-Scrollable Grid) + Player HP/Stage */}
+      <div
+        className={`fixed ${
+          vp.isShortLandscape
+            ? 'bottom-1 w-auto max-w-[calc(100vw-11.5rem)]'
+            : 'bottom-1.5 sm:bottom-2.5 w-[95%] max-w-md sm:max-w-xl'
+        } left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1 sm:gap-1.5 pointer-events-none`}
+      >
         {hud.boss.active && (
-          <div className="w-full bg-red-950/92 border-2 border-red-500/90 rounded-2xl px-3.5 py-2 shadow-xl">
-            <div className="flex justify-between items-center text-xs font-bold text-red-100 mb-1">
+          <div className="w-full bg-red-950/92 border-2 border-red-500/90 rounded-2xl px-3 py-1 sm:px-3.5 sm:py-2 shadow-xl">
+            <div className="flex justify-between items-center text-[10px] sm:text-xs font-bold text-red-100 mb-0.5 sm:mb-1">
               <span className="truncate">{hud.boss.name}</span>
               <span className="font-num shrink-0 ml-2">
                 {hud.boss.hp} / {hud.boss.maxHp}
               </span>
             </div>
-            <div className="w-full h-2.5 bg-zinc-950 rounded-full overflow-hidden">
+            <div className="w-full h-1.5 sm:h-2.5 bg-zinc-950 rounded-full overflow-hidden">
               <div
                 className="h-full bg-gradient-to-r from-red-500 to-amber-400 transition-all duration-150"
                 style={{ width: `${Math.max(0, (hud.boss.hp / hud.boss.maxHp) * 100)}%` }}
@@ -418,8 +898,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         )}
 
-        {/* 10 Skills Dock (5x2 on mobile, 10x1 on sm+) */}
-        <div className="grid grid-cols-5 sm:grid-cols-10 gap-1 sm:gap-1.5 pointer-events-auto">
+        {/* 10 Skills Dock (5x2 on Narrow Portrait, 10x1 on Landscape/Desktop — Zero Scrolling) */}
+        <div
+          className={
+            vp.isCompact && !vp.isLandscape
+              ? 'grid grid-cols-5 gap-1 pointer-events-auto'
+              : vp.isShortLandscape
+                ? 'grid grid-cols-10 gap-0.5 pointer-events-auto'
+                : 'grid grid-cols-10 gap-1 sm:gap-1.5 pointer-events-auto'
+          }
+        >
           {skillDefs.map((def) => {
             const st = hud.skills[def.slot] ?? {
               cd: 0,
@@ -435,17 +923,31 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <button
                 key={def.slot}
                 onClick={() => onUseSkill(def.slot)}
-                className={`relative w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-zinc-950/92 border-2 ${def.border} flex flex-col items-center justify-center text-white shadow-lg transition active:scale-95 overflow-hidden ${
+                className={`relative shrink-0 ${
+                  vp.isShortLandscape
+                    ? 'w-7 h-7 sm:w-8 sm:h-8 rounded-md'
+                    : vp.isCompact
+                      ? 'w-11 h-9 rounded-lg'
+                      : 'w-12 h-12 rounded-xl'
+                } bg-zinc-950/92 border ${vp.isShortLandscape ? 'border' : 'border-2'} ${def.border} flex flex-col items-center justify-center text-white shadow-lg transition active:scale-95 overflow-hidden ${
                   st.active ? 'ring-2 ring-amber-300/90' : ''
                 }`}
                 title={`${def.name} (${def.keyHint})`}
               >
-                <Icon className={`w-4 h-4 ${def.text}`} />
-                <span className={`text-[9px] font-bold font-num leading-none mt-0.5 ${def.text}`}>
+                <Icon
+                  className={`${
+                    vp.isShortLandscape ? 'w-3 h-3' : vp.isCompact ? 'w-3.5 h-3.5' : 'w-4 h-4'
+                  } ${def.text}`}
+                />
+                <span
+                  className={`${
+                    vp.isShortLandscape ? 'text-[7px]' : 'text-[8px] sm:text-[9px]'
+                  } font-bold font-num leading-none mt-0.5 ${def.text}`}
+                >
                   {def.keyHint}
                 </span>
                 {(locked || onCd) && (
-                  <div className="absolute inset-0 bg-zinc-950/85 flex items-center justify-center text-[10px] font-bold font-num text-amber-300">
+                  <div className="absolute inset-0 bg-zinc-950/85 flex items-center justify-center text-[8px] sm:text-[10px] font-bold font-num text-amber-300">
                     {locked ? `${st.unlockMeters}m` : `${st.cd.toFixed(1)}s`}
                   </div>
                 )}
@@ -455,23 +957,29 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
 
         {/* HP & Stage Bar */}
-        <div className="w-full bg-zinc-950/90 border border-zinc-700/80 rounded-2xl px-3.5 py-2 shadow-xl flex flex-col gap-1.5">
-          <div className="flex items-center gap-2.5">
-            <span className="text-xs font-bold font-num text-red-400 w-16 truncate">
+        <div
+          className={`w-full bg-zinc-950/90 border border-zinc-700/80 rounded-2xl ${
+            vp.isShortLandscape ? 'px-2.5 py-1 gap-0.5' : 'px-2.5 py-1 sm:px-3.5 sm:py-2 gap-1 sm:gap-1.5'
+          } shadow-xl flex flex-col`}
+        >
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] sm:text-xs font-bold font-num text-red-400 w-12 sm:w-16 truncate">
               HP {hud.hp}
             </span>
-            <div className="flex-1 h-2.5 bg-zinc-800 rounded-full overflow-hidden">
+            <div className="flex-1 h-2 sm:h-2.5 bg-zinc-800 rounded-full overflow-hidden">
               <div
                 className="h-full bg-gradient-to-r from-red-600 to-emerald-400 transition-all duration-150"
                 style={{ width: `${Math.max(0, (hud.hp / hud.maxHp) * 100)}%` }}
               />
             </div>
           </div>
-          <div className="flex justify-between items-center text-[11px] font-semibold text-zinc-300 gap-2">
-            <span className="text-amber-300 truncate">{hud.stageName}</span>
-            <span className="text-zinc-400 shrink-0 truncate">{hud.nextStageLabel}</span>
-          </div>
-          <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+          {!vp.isShortLandscape && (
+            <div className="flex justify-between items-center text-[10px] sm:text-[11px] font-semibold text-zinc-300 gap-2">
+              <span className="text-amber-300 truncate">{hud.stageName}</span>
+              <span className="text-zinc-400 shrink-0 truncate">{hud.nextStageLabel}</span>
+            </div>
+          )}
+          <div className="w-full h-1 sm:h-1.5 bg-zinc-800 rounded-full overflow-hidden">
             <div
               className="h-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-all duration-150"
               style={{ width: `${hud.growthPct}%` }}
@@ -480,48 +988,131 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       </div>
 
-      {/* Mobile Touch Controls (< lg) */}
-      <div className="fixed bottom-36 left-0 w-full px-5 flex justify-between items-end z-20 pointer-events-none lg:hidden">
+      {/* Touch Controls (Visible on ALL touch devices including tablets >= 1024px, or compact viewports) */}
+      {(vp.isTouchDevice || vp.isCompact) && (
         <div
-          ref={joyRef}
-          onTouchStart={(e) => {
-            e.preventDefault();
-            const t = e.changedTouches[0];
-            touchIdRef.current = t.identifier;
-            handleJoystick(t.clientX, t.clientY);
-          }}
-          onTouchMove={(e) => {
-            e.preventDefault();
-            for (const t of Array.from(e.changedTouches)) {
-              if (t.identifier === touchIdRef.current) handleJoystick(t.clientX, t.clientY);
-            }
-          }}
-          onTouchEnd={resetJoystick}
-          onTouchCancel={resetJoystick}
-          className="w-28 h-28 rounded-full bg-zinc-900/60 border-2 border-zinc-400/35 relative pointer-events-auto flex items-center justify-center shadow-lg"
+          className={`fixed ${
+            vp.isShortLandscape
+              ? 'bottom-1.5 px-2'
+              : vp.isTablet && vp.isLandscape
+                ? hud.boss.active
+                  ? 'bottom-6 px-5'
+                  : 'bottom-4 px-5'
+                : hud.boss.active
+                  ? 'bottom-44 px-3'
+                  : 'bottom-36 px-3'
+          } left-0 w-full flex justify-between items-end z-20 pointer-events-none`}
         >
+          {/* Left Movement Joystick */}
           <div
-            ref={knobRef}
-            className="w-11 h-11 rounded-full bg-zinc-200/90 border-2 border-white shadow-md"
-          />
-        </div>
+            ref={joyRef}
+            onTouchStart={(e) => {
+              e.preventDefault();
+              const t = e.changedTouches[0];
+              moveTouchIdRef.current = t.identifier;
+              handleJoystick(t.clientX, t.clientY);
+            }}
+            onTouchMove={(e) => {
+              e.preventDefault();
+              for (const t of Array.from(e.changedTouches)) {
+                if (t.identifier === moveTouchIdRef.current) handleJoystick(t.clientX, t.clientY);
+              }
+            }}
+            onTouchEnd={(e) => {
+              for (const t of Array.from(e.changedTouches)) {
+                if (t.identifier === moveTouchIdRef.current) resetJoystick();
+              }
+            }}
+            onTouchCancel={resetJoystick}
+            className={`${
+              vp.isShortLandscape ? 'w-20 h-20' : vp.isTablet ? 'w-28 h-28' : 'w-24 h-24'
+            } rounded-full bg-zinc-900/65 border-2 border-zinc-400/40 relative pointer-events-auto flex items-center justify-center shadow-lg touch-none`}
+          >
+            <div
+              ref={knobRef}
+              className={`${
+                vp.isShortLandscape ? 'w-8 h-8' : vp.isTablet ? 'w-12 h-12' : 'w-10 h-10'
+              } rounded-full bg-zinc-200/90 border-2 border-white shadow-md pointer-events-none`}
+            />
+          </div>
 
-        <button
-          onTouchStart={(e) => {
-            e.preventDefault();
-            if (isArmed) onTouchMove(0, 0, false, true);
-            onDashOrFire();
-          }}
-          onTouchEnd={() => {
-            if (isArmed) onTouchMove(0, 0, false, false);
-          }}
-          onClick={onDashOrFire}
-          className="w-20 h-20 rounded-full bg-red-700/90 border-2 border-red-300 pointer-events-auto flex flex-col items-center justify-center text-white font-game shadow-xl active:scale-95"
-        >
-          {isArmed ? <Crosshair className="w-6 h-6" /> : <Zap className="w-6 h-6" />}
-          <span className="text-[11px] font-bold mt-0.5">{isArmed ? 'ATIRAR' : 'BOTE'}</span>
-        </button>
-      </div>
+          {/* Right Dual-Action Pad + Weapon Wheel Trigger */}
+          <div className="flex flex-col items-end gap-1.5 pointer-events-auto">
+            {isArmed && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onToggleWeaponWheel}
+                  className="bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400 text-amber-200 font-game text-[10px] sm:text-xs px-2.5 py-1 rounded-full shadow flex items-center gap-1 active:scale-95 touch-manipulation"
+                >
+                  <Crosshair className="w-3 h-3" />
+                  <span>Roda</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onCycleWeapon}
+                  className="bg-zinc-950/90 border border-zinc-600 text-zinc-200 font-game text-[10px] sm:text-xs px-2 py-1 rounded-full shadow active:scale-95 touch-manipulation"
+                >
+                  Próx.
+                </button>
+              </div>
+            )}
+            <div
+              ref={aimPadRef}
+              onTouchStart={(e) => {
+                e.preventDefault();
+                const t = e.changedTouches[0];
+                aimTouchIdRef.current = t.identifier;
+                handleAimPad(t.clientX, t.clientY);
+                if (!isArmed) {
+                  onDashOrFire();
+                }
+              }}
+              onTouchMove={(e) => {
+                e.preventDefault();
+                for (const t of Array.from(e.changedTouches)) {
+                  if (t.identifier === aimTouchIdRef.current) handleAimPad(t.clientX, t.clientY);
+                }
+              }}
+              onTouchEnd={(e) => {
+                for (const t of Array.from(e.changedTouches)) {
+                  if (t.identifier === aimTouchIdRef.current) resetAimPad();
+                }
+              }}
+              onTouchCancel={resetAimPad}
+              onClick={() => {
+                if (!aimActiveRef.current) onDashOrFire();
+              }}
+              className={`${
+                vp.isShortLandscape ? 'w-20 h-20' : vp.isTablet ? 'w-28 h-28' : 'w-24 h-24'
+              } rounded-full bg-red-700/80 border-2 border-red-300/90 relative flex items-center justify-center shadow-xl touch-none select-none`}
+            >
+              <div
+                ref={aimKnobRef}
+                className={`${
+                  vp.isShortLandscape ? 'w-10 h-10' : vp.isTablet ? 'w-14 h-14' : 'w-12 h-12'
+                } rounded-full bg-red-500/90 border-2 border-white/90 shadow flex flex-col items-center justify-center text-white font-game pointer-events-none`}
+              >
+                {isArmed ? <Crosshair className="w-4 h-4" /> : <Zap className="w-4 h-4" />}
+                <span className="text-[8px] sm:text-[9px] font-bold leading-none mt-0.5">
+                  {isArmed ? 'MIRAR' : 'BOTE'}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* GTA V Radial Weapon Wheel */}
+      <WeaponWheel
+        open={weaponWheelOpen}
+        currentWeaponIndex={hud.weaponIndex}
+        adminUnlocked={hud.adminUnlocked}
+        onSelectWeapon={onSelectWeapon}
+        onClose={onCloseWeaponWheel}
+      />
     </>
   );
 };
+
+

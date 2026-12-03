@@ -1,0 +1,58 @@
+{
+  "users": {
+    "ver_829590": {
+      "nick": "ver_829590",
+      "nickKey": "ver_829590",
+      "salt": "b23e72ac541f8faf46e694e051db03c4",
+      "hash": "4184ea2cad90db9962078b7d79b53810ca9dd06f4e05a6649539b44157831c1737340f19e9ad8ccf91bb4565a9c613eda03b75d67161fe8020b89397a00bff9c",
+      "createdAt": 1796300829681
+    },
+    "ver_839070": {
+      "nick": "ver_839070",
+      "nickKey": "ver_839070",
+      "salt": "42421f5d1c29a5b6f4e385c673f51eb5",
+      "hash": "f7076341d3f45e9c811c346e38536e1504cb27c81c021dc597df921351d8c3fbddc9088f2b3c8d1debe833d2d52120b4a7f984a8095fc5ac2d40b3fb6fb97f85",
+      "createdAt": 1796300839130
+    },
+    "ver_863296": {
+      "nick": "ver_863296",
+      "nickKey": "ver_863296",
+      "salt": "c3cdbd41b728d2f7e1adfc367a568dcc",
+      "hash": "4133430ce3a15d939beb8cacda00f2e705b5a8d7d2e26c83ad809682fb4de71643b07a4a256b13ab282a787c432b9cb56f3cefd69a19a7afb698c8e5e17aa736",
+      "createdAt": 1796300863345
+    },
+    "ver_889159": {
+      "nick": "ver_889159",
+      "nickKey": "ver_889159",
+      "salt": "8ab54cf1058cb5d7e0c25eb2a332c22a",
+      "hash": "4aa499c0f9256fb921fbe48727282e498eb88de09e6f8247e496558ff0ab91fe6dc50cfeb87a764eefe3755fc291f59378b3664607a8c577b5e08d751ace34dd",
+      "createdAt": 1796300889216
+    }
+  },
+  "adminNicks": [
+    "ver_829590"
+  ],
+  "sessions": {
+    "5ce5b2ac23b45a687050a1c390fbd60c06006dea3893b39cf1c3d6cc652d70d5": {
+      "tokenHash": "5ce5b2ac23b45a687050a1c390fbd60c06006dea3893b39cf1c3d6cc652d70d5",
+      "nickKey": "ver_829590",
+      "expiresAt": 1798892829682
+    },
+    "4ba472910644b58f258f42097b3eb5ed5b1ccb5088318831c81d2808a2ed4db1": {
+      "tokenHash": "4ba472910644b58f258f42097b3eb5ed5b1ccb5088318831c81d2808a2ed4db1",
+      "nickKey": "ver_839070",
+      "expiresAt": 1798892839130
+    },
+    "c9cf689d3e0197c75cd0830aa368accab69e26e9f1c3252f5964332277966929": {
+      "tokenHash": "c9cf689d3e0197c75cd0830aa368accab69e26e9f1c3252f5964332277966929",
+      "nickKey": "ver_863296",
+      "expiresAt": 1798892863345
+    },
+    "ac209ef8231fadc682e4a2465e7a4293ee3faa5f9c82d6cbc4e4b2dbeebd19ab": {
+      "tokenHash": "ac209ef8231fadc682e4a2465e7a4293ee3faa5f9c82d6cbc4e4b2dbeebd19ab",
+      "nickKey": "ver_889159",
+      "expiresAt": 1798892889216
+    }
+  },
+  "ranking": {}
+}

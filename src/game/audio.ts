@@ -1,4 +1,7 @@
+import { WEAPONS, type WeaponDef } from './weapons';
+
 const THEME_BGM_PATH = '/assets/aistudio/musicafundo_cabc1a06.ogg';
+const WEAPON_BY_ID = new Map<string, WeaponDef>(WEAPONS.map((w) => [w.id, w]));
 
 export class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -137,36 +140,64 @@ export class SoundEngine {
       osc.frequency.setValueAtTime(type === 'overdrive' ? 260 : 180, now);
       osc.frequency.exponentialRampToValueAtTime(type === 'overdrive' ? 980 : 760, now + 0.28);
     } else if (type.startsWith('shoot')) {
-      osc.type = type === 'shoot_plasma' ? 'sine' : 'square';
-      const startFreq =
-        type === 'shoot_rocket'
-          ? 170
-          : type === 'shoot_admin_minigun'
-            ? 580
-            : type === 'shoot_micro_smg'
-              ? 520
-              : type === 'shoot_minigun'
-                ? 410
-                : type === 'shoot_plasma'
-                  ? 840
-                  : 340;
-      const endFreq = type === 'shoot_plasma' ? 240 : 75;
-      osc.frequency.setValueAtTime(startFreq, now);
-      osc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.09);
+      const weaponId = type.slice('shoot_'.length);
+      const w = WEAPON_BY_ID.get(weaponId);
+      const isRapid =
+        w?.category === 'smgs' ||
+        w?.category === 'lmgs' ||
+        Boolean(w?.spinBarrels) ||
+        weaponId === 'pistola_automatica';
+      if (weaponId === 'up_n_atomizer' || w?.emp || w?.id === 'canhao_eletrico') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(w?.id === 'up_n_atomizer' ? 980 : 860, now);
+        osc.frequency.exponentialRampToValueAtTime(190, now + 0.11);
+      } else if (w?.firework) {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(420, now);
+        osc.frequency.exponentialRampToValueAtTime(1120, now + 0.11);
+      } else if (w?.explosive) {
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(175, now);
+        osc.frequency.exponentialRampToValueAtTime(52, now + 0.13);
+      } else if (w?.category === 'snipers' || weaponId === 'pistola_precisao') {
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(760, now);
+        osc.frequency.exponentialRampToValueAtTime(110, now + 0.11);
+      } else if (w?.category === 'shotguns') {
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(220, now);
+        osc.frequency.exponentialRampToValueAtTime(60, now + 0.12);
+      } else if (w?.adminOnly) {
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(580, now);
+        osc.frequency.exponentialRampToValueAtTime(95, now + 0.08);
+      } else if (w?.category === 'pistols') {
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(430, now);
+        osc.frequency.exponentialRampToValueAtTime(110, now + 0.08);
+      } else {
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(isRapid ? 480 : 350, now);
+        osc.frequency.exponentialRampToValueAtTime(85, now + 0.085);
+      }
+      gain.gain.setValueAtTime(isRapid ? 0.068 : 0.125, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.13);
+      return;
     } else {
       osc.type = 'square';
       osc.frequency.setValueAtTime(110, now);
       osc.frequency.exponentialRampToValueAtTime(290, now + 0.3);
     }
-    gain.gain.setValueAtTime(
-      type === 'shoot_micro_smg' || type === 'shoot_minigun' || type === 'shoot_admin_minigun' ? 0.07 : 0.13,
-      now,
-    );
-    gain.gain.exponentialRampToValueAtTime(0.001, now + (type.startsWith('shoot') ? 0.11 : 0.42));
+    gain.gain.setValueAtTime(0.13, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
     osc.connect(gain);
     gain.connect(this.ctx.destination);
     osc.start(now);
-    osc.stop(now + (type.startsWith('shoot') ? 0.12 : 0.44));
+    osc.stop(now + 0.44);
   }
 
   public playHit(): void {

@@ -2,10 +2,13 @@ import type {
   AdminMpAction,
   AdminRoomSettings,
   GamePhase,
+  GlobalAnnouncementBanner,
   ItemId,
+  NetChatMessage,
   NetLootState,
   NetPlayerState,
   NetProjectileEvent,
+  RoomVisibility,
   SkinId,
 } from './types';
 
@@ -16,17 +19,23 @@ export interface RoomJoinedPayload {
   spawn: { x: number; z: number };
   players: NetPlayerState[];
   loots: NetLootState[];
+  chatHistory?: NetChatMessage[];
+  chatMuted?: boolean;
   settings?: AdminRoomSettings;
 }
 
 export interface AdminSyncPayload {
   meters?: number;
-  phase?: GamePhase;
   hp?: number;
   x?: number;
   z?: number;
   godMode?: boolean;
   resetCooldowns?: boolean;
+  weaponIndex?: number;
+  shieldActive?: boolean;
+  stripShield?: boolean;
+  frozenMs?: number;
+  meteorStorm?: Array<{ x: number; z: number }>;
 }
 
 export interface NetCallbacks {
@@ -40,6 +49,8 @@ export interface NetCallbacks {
   onLootGranted: (itemId: ItemId, x: number, z: number) => void;
   onSkillFx: (playerId: string, slot: string, x: number, z: number, tx: number, tz: number, colorHex: number) => void;
   onAdminAnnounce: (title: string, text: string, byName: string) => void;
+  onGlobalAnnounce: (banner: GlobalAnnouncementBanner) => void;
+  onKicked: (reason: string) => void;
   onAdminSync: (data: AdminSyncPayload) => void;
   onRoomReset: (data: {
     worldSeed: number;
@@ -47,6 +58,9 @@ export interface NetCallbacks {
     players: NetPlayerState[];
     settings: AdminRoomSettings;
   }) => void;
+  onChatMessage: (message: NetChatMessage) => void;
+  onChatCleared: () => void;
+  onMuteState: (muted: boolean) => void;
   onFeed: (id: string, text: string, color: string) => void;
   onError: (message: string) => void;
   onConnectionChange: (connected: boolean, connecting: boolean) => void;
@@ -59,6 +73,8 @@ export class MultiplayerClient {
   private roomCode = 'ARENA1';
   private playerName = 'Papa-Pau';
   private skinId: SkinId = 'papa_pau';
+  private visibility: RoomVisibility = 'public';
+  private roomTitle = '';
   private reconnectTimer: number | null = null;
   private reconnectAttempts = 0;
   private openedOnce = false;
@@ -67,12 +83,20 @@ export class MultiplayerClient {
     this.callbacks = callbacks;
   }
 
-  public connect(roomCode: string, playerName: string, skinId: SkinId = 'papa_pau'): void {
+  public connect(
+    roomCode: string,
+    playerName: string,
+    skinId: SkinId = 'papa_pau',
+    visibility: RoomVisibility = 'public',
+    roomTitle = '',
+  ): void {
     this.disconnect();
     this.active = true;
     this.roomCode = roomCode.trim().toUpperCase() || 'ARENA1';
     this.playerName = playerName.trim() || 'Papa-Pau';
     this.skinId = skinId;
+    this.visibility = visibility;
+    this.roomTitle = roomTitle.trim();
     this.reconnectAttempts = 0;
     this.openedOnce = false;
     this.openSocket();
@@ -123,6 +147,8 @@ export class MultiplayerClient {
         roomCode: this.roomCode,
         name: this.playerName,
         skinId: this.skinId,
+        visibility: this.visibility,
+        roomTitle: this.roomTitle,
       });
     };
 
@@ -206,6 +232,21 @@ export class MultiplayerClient {
             String(msg.byName || 'Admin'),
           );
           break;
+        case 'net:global_announce':
+          this.callbacks.onGlobalAnnounce({
+            id: String(msg.id || Date.now()),
+            title: String(msg.title || 'ANÚNCIO GLOBAL'),
+            text: String(msg.text || ''),
+            byName: String(msg.byName || 'Admin'),
+            ts: Number(msg.ts || Date.now()),
+          });
+          break;
+        case 'room:kicked': {
+          const reason = String(msg.reason || 'Você foi expulso da sala pelo Admin.');
+          this.disconnect();
+          this.callbacks.onKicked(reason);
+          break;
+        }
         case 'net:admin_sync':
           this.callbacks.onAdminSync(msg as unknown as AdminSyncPayload);
           break;
@@ -214,8 +255,26 @@ export class MultiplayerClient {
             worldSeed: Number(msg.worldSeed),
             loots: (msg.loots as NetLootState[]) || [],
             players: (msg.players as NetPlayerState[]) || [],
-            settings: (msg.settings as AdminRoomSettings) || { pvpEnabled: true, damageMult: 1 },
+            settings: (msg.settings as AdminRoomSettings) || {
+              pvpEnabled: true,
+              damageMult: 1,
+              speedArena: false,
+              lowGravity: false,
+              vampirePvp: false,
+              chatMutedAll: false,
+            },
           });
+          break;
+        case 'chat:message':
+          if (msg.message && typeof msg.message === 'object') {
+            this.callbacks.onChatMessage(msg.message as NetChatMessage);
+          }
+          break;
+        case 'chat:cleared':
+          this.callbacks.onChatCleared();
+          break;
+        case 'chat:muted':
+          this.callbacks.onMuteState(Boolean(msg.muted));
           break;
         case 'room:feed':
           this.callbacks.onFeed(
@@ -230,10 +289,15 @@ export class MultiplayerClient {
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       if (this.ws !== ws) return;
       this.ws = null;
       this.callbacks.onConnectionChange(false, false);
+      if (ev.code === 4000) {
+        this.active = false;
+        this.callbacks.onKicked('Você foi expulso da sala pelo Admin.');
+        return;
+      }
       if (this.active && !this.openedOnce && this.reconnectAttempts >= 2) {
         this.active = false;
         this.callbacks.onError(
@@ -308,6 +372,10 @@ export class MultiplayerClient {
 
   public sendClaimLoot(lootId: string): void {
     this.send({ type: 'loot:claim', lootId });
+  }
+
+  public sendChat(text: string): void {
+    this.send({ type: 'chat:send', text });
   }
 
   public sendAdminAction(adminKey: string, payload: AdminMpAction): void {
