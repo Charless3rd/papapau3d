@@ -61,6 +61,7 @@ interface GameHUDProps {
   onOpenPhasePrompt: () => void;
   onDashOrFire: () => void;
   onSendChat: (text: string) => void;
+  onClearNetError?: () => void;
   onTouchMove: (
     dx: number,
     dy: number,
@@ -133,6 +134,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onOpenPhasePrompt,
   onDashOrFire,
   onSendChat,
+  onClearNetError,
   onTouchMove,
 }) => {
   const vp = useViewportInfo();
@@ -161,7 +163,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const isMp = hud.multiplayer.mode === 'multiplayer';
   const totalInv = hud.inventory.reduce((sum, item) => sum + item.qty, 0);
   const isArmed = hud.weaponsUnlocked;
-  const maxWeapons = hud.ownerUnlocked ? WEAPONS.length : REGULAR_WEAPON_MAX_INDEX + 1;
+  const allowAdminWeapon = hud.ownerUnlocked || Boolean(hud.lentAdminMinigun);
+  const maxWeapons = allowAdminWeapon ? WEAPONS.length : REGULAR_WEAPON_MAX_INDEX + 1;
   const phaseMeta = PHASE_META[hud.phase];
 
   // Track unread chat messages when collapsed on mobile
@@ -526,7 +529,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       ? 'bg-rose-600/30 hover:bg-rose-600/45 border-rose-400 text-rose-200'
                       : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/75 text-amber-200'
                   }`}
-                  title="Abrir Roda de Armas (Tab)"
+                  title="Segurar TAB para Roda · Toque rápido alterna arma"
                 >
                   <Crosshair className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                   <span className="max-w-[92px] sm:max-w-[155px] lg:max-w-none truncate">
@@ -755,6 +758,29 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           )}
         </div>
       </div>
+
+      {/* Multiplayer Server Rejection / Status Toast */}
+      {isMp && hud.multiplayer.error && (
+        <div
+          className={`fixed ${
+            vp.isShortLandscape ? 'top-11' : 'top-14 sm:top-18'
+          } left-1/2 -translate-x-1/2 z-30 w-[90%] max-w-md pointer-events-auto`}
+        >
+          <div className="bg-red-950/92 border border-red-500/80 rounded-xl px-3 py-2 text-xs text-red-100 font-semibold shadow-2xl flex items-center justify-between gap-2">
+            <span>{hud.multiplayer.error}</span>
+            {onClearNetError && (
+              <button
+                type="button"
+                onClick={onClearNetError}
+                className="text-red-300 hover:text-white cursor-pointer shrink-0"
+                title="Fechar aviso"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Optional Phase Advancement Choice Banner (Solo Only) */}
       {!isMp && hud.phasePromptOpen && hud.unlockedNextPhase !== null && unlockedMeta && (
@@ -1148,7 +1174,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       <WeaponWheel
         open={weaponWheelOpen}
         currentWeaponIndex={hud.weaponIndex}
-        ownerUnlocked={hud.ownerUnlocked}
+        ownerUnlocked={allowAdminWeapon}
         onSelectWeapon={onSelectWeapon}
         onClose={onCloseWeaponWheel}
       />

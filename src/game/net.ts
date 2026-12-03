@@ -42,6 +42,7 @@ export interface AdminSyncPayload {
   fxConfetti?: boolean;
   fxPulse?: boolean;
   meteorStorm?: Array<{ x: number; z: number }>;
+  lentAdminMinigun?: boolean;
 }
 
 export interface NetCallbacks {
@@ -85,9 +86,14 @@ export class MultiplayerClient {
   private reconnectTimer: number | null = null;
   private reconnectAttempts = 0;
   private openedOnce = false;
+  private authToken = '';
 
   constructor(callbacks: NetCallbacks) {
     this.callbacks = callbacks;
+  }
+
+  public setAuthToken(token: string): void {
+    this.authToken = token.trim();
   }
 
   public connect(
@@ -159,6 +165,7 @@ export class MultiplayerClient {
         visibility: this.visibility,
         roomTitle: this.roomTitle,
         roomTier: this.roomTier,
+        ...(this.authToken ? { authToken: this.authToken } : {}),
       });
     };
 
@@ -396,6 +403,7 @@ export class MultiplayerClient {
       type: 'admin:action',
       ...(adminKey ? { adminKey } : {}),
       ...(ownerKey ? { ownerKey } : {}),
+      ...(this.authToken ? { authToken: this.authToken } : {}),
       ...payload,
     });
   }

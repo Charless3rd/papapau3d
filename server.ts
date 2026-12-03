@@ -135,6 +135,7 @@ interface ServerPlayer {
   furyActive: boolean;
   shieldActive: boolean;
   godMode: boolean;
+  lentAdminMinigun?: boolean;
   alive: boolean;
   respawnAt: number;
   frozenUntil: number;
@@ -386,15 +387,13 @@ function parseCookies(cookieHeader: string | undefined): Record<string, string> 
   return out;
 }
 
-function getSessionUserFromCookieHeader(cookieHeader: string | undefined): {
+function getSessionUserFromToken(token: unknown): {
   nick: string;
   nickKey: string;
   isAdmin: boolean;
   isOwner: boolean;
 } | null {
-  const cookies = parseCookies(cookieHeader);
-  const token = cookies[SESSION_COOKIE];
-  if (!token || token.length < 16) return null;
+  if (typeof token !== 'string' || token.length < 16) return null;
   const tokenHash = sha256Hex(token);
   const sess = accountStore.sessions[tokenHash];
   if (!sess || sess.expiresAt <= Date.now()) {
@@ -413,6 +412,36 @@ function getSessionUserFromCookieHeader(cookieHeader: string | undefined): {
     isAdmin: isOwner || isNickAdmin(user.nickKey),
     isOwner,
   };
+}
+
+function getBearerTokenFromHeader(authHeader: string | undefined): string | null {
+  if (!authHeader) return null;
+  const m = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+  return m ? m[1].trim() : null;
+}
+
+function getSessionUserFromCookieHeader(cookieHeader: string | undefined): {
+  nick: string;
+  nickKey: string;
+  isAdmin: boolean;
+  isOwner: boolean;
+} | null {
+  const cookies = parseCookies(cookieHeader);
+  return getSessionUserFromToken(cookies[SESSION_COOKIE]);
+}
+
+function getSessionUserFromRequest(req: Request): {
+  nick: string;
+  nickKey: string;
+  isAdmin: boolean;
+  isOwner: boolean;
+} | null {
+  const bearer = getBearerTokenFromHeader(req.headers.authorization);
+  if (bearer) {
+    const byBearer = getSessionUserFromToken(bearer);
+    if (byBearer) return byBearer;
+  }
+  return getSessionUserFromCookieHeader(req.headers.cookie);
 }
 
 function isHttpsRequest(req: Request): boolean {
@@ -676,7 +705,7 @@ async function startServer(): Promise<void> {
       res.status(403).json({ error: 'Requisição bloqueada.' });
       return;
     }
-    const user = getSessionUserFromCookieHeader(req.headers.cookie);
+    const user = getSessionUserFromRequest(req);
     if (!user) {
       res.status(401).json({ error: 'Sessão necessária.' });
       return;
@@ -708,7 +737,7 @@ async function startServer(): Promise<void> {
 
   // Persistent Browser Account Auth Endpoints
   app.get('/api/auth/me', (req, res) => {
-    const user = getSessionUserFromCookieHeader(req.headers.cookie);
+    const user = getSessionUserFromRequest(req);
     const hasAnyAdmin = getEffectiveAdminList().length > 0;
     const hasAnyOwner = getEffectiveOwnerList().length > 0;
     if (!user) {
@@ -777,6 +806,7 @@ async function startServer(): Promise<void> {
 
     res.status(201).json({
       user: { nick, isAdmin: isNickAdmin(nickKey), isOwner: isNickOwner(nickKey) },
+      sessionToken: rawToken,
     });
   });
 
@@ -805,6 +835,7 @@ async function startServer(): Promise<void> {
 
     res.json({
       user: { nick: user.nick, isAdmin: isNickAdmin(user.nickKey), isOwner: isNickOwner(user.nickKey) },
+      sessionToken: rawToken,
     });
   });
 
@@ -814,7 +845,7 @@ async function startServer(): Promise<void> {
       return;
     }
     const cookies = parseCookies(req.headers.cookie);
-    const token = cookies[SESSION_COOKIE];
+    const token = getBearerTokenFromHeader(req.headers.authorization) || cookies[SESSION_COOKIE];
     if (token) {
       delete accountStore.sessions[sha256Hex(token)];
       saveStore();
@@ -824,7 +855,7 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/api/admin/list', (req, res) => {
-    const user = getSessionUserFromCookieHeader(req.headers.cookie);
+    const user = getSessionUserFromRequest(req);
     if (!user || !user.isAdmin) {
       res.status(403).json({ error: 'Acesso restrito a administradores.' });
       return;
@@ -837,7 +868,7 @@ async function startServer(): Promise<void> {
       res.status(403).json({ error: 'Requisição bloqueada.' });
       return;
     }
-    const user = getSessionUserFromCookieHeader(req.headers.cookie);
+    const user = getSessionUserFromRequest(req);
     if (!user) {
       res.status(401).json({ error: 'Faça login primeiro.' });
       return;
@@ -875,7 +906,7 @@ async function startServer(): Promise<void> {
       res.status(403).json({ error: 'Requisição bloqueada.' });
       return;
     }
-    const user = getSessionUserFromCookieHeader(req.headers.cookie);
+    const user = getSessionUserFromRequest(req);
     if (!user || !user.isAdmin) {
       res.status(403).json({ error: 'Acesso restrito a administradores.' });
       return;
@@ -916,7 +947,7 @@ async function startServer(): Promise<void> {
 
   // Owner Management & Owner-Only Global Announcements
   app.get('/api/owner/list', (req, res) => {
-    const user = getSessionUserFromCookieHeader(req.headers.cookie);
+    const user = getSessionUserFromRequest(req);
     if (!user || !user.isOwner) {
       res.status(403).json({ error: 'Acesso exclusivo para Owners.' });
       return;
@@ -932,7 +963,7 @@ async function startServer(): Promise<void> {
       res.status(403).json({ error: 'Requisição bloqueada.' });
       return;
     }
-    const user = getSessionUserFromCookieHeader(req.headers.cookie);
+    const user = getSessionUserFromRequest(req);
     if (!user) {
       res.status(401).json({ error: 'Faça login primeiro.' });
       return;
@@ -975,7 +1006,7 @@ async function startServer(): Promise<void> {
       res.status(403).json({ error: 'Requisição bloqueada.' });
       return;
     }
-    const user = getSessionUserFromCookieHeader(req.headers.cookie);
+    const user = getSessionUserFromRequest(req);
     if (!user || !user.isOwner) {
       res.status(403).json({ error: 'Acesso exclusivo para Owners.' });
       return;
@@ -1029,7 +1060,7 @@ async function startServer(): Promise<void> {
       res.status(403).json({ error: 'Requisição bloqueada.' });
       return;
     }
-    const user = getSessionUserFromCookieHeader(req.headers.cookie);
+    const user = getSessionUserFromRequest(req);
     const envOwnerPass = process.env.OWNER_PASSWORD || '';
     const supplied = typeof req.body?.ownerKey === 'string' ? req.body.ownerKey.trim() : '';
     const hasOwnerPass =
@@ -1204,12 +1235,18 @@ async function startServer(): Promise<void> {
 
       if (msg.type === 'room:join') {
         removeSocketFromRoom(ws);
+        const tokenUser = getSessionUserFromToken(msg.authToken);
+        if (tokenUser) {
+          meta.authedNick = tokenUser.nick;
+          meta.isAdmin = tokenUser.isAdmin;
+          meta.isOwner = tokenUser.isOwner;
+        }
         const displayName = meta.authedNick || sanitizeName(msg.name);
         const nickKey = normalizeNickKey(displayName);
         const freshOwner = Boolean(meta.authedNick && isNickOwner(normalizeNickKey(meta.authedNick)));
-        const ownerFlag = meta.isOwner || freshOwner || isNickOwner(nickKey);
+        const ownerFlag = meta.isOwner || freshOwner;
         const freshAdmin = Boolean(meta.authedNick && isNickAdmin(normalizeNickKey(meta.authedNick)));
-        const adminFlag = ownerFlag || meta.isAdmin || freshAdmin || isNickAdmin(nickKey);
+        const adminFlag = ownerFlag || meta.isAdmin || freshAdmin;
 
         const requestedVis = msg.visibility === 'private' ? 'private' : 'public';
         const requestedTitle = sanitizeRoomTitle(msg.roomTitle);
@@ -1279,6 +1316,7 @@ async function startServer(): Promise<void> {
           furyActive: false,
           shieldActive: false,
           godMode: false,
+          lentAdminMinigun: false,
           alive: true,
           respawnAt: 0,
           frozenUntil: 0,
@@ -1374,8 +1412,8 @@ async function startServer(): Promise<void> {
         actor.aimAngle = clamp(Number(msg.aimAngle), -Math.PI * 2, Math.PI * 2);
         actor.walkSpeed = frozenNow ? 0 : clamp(Number(msg.walkSpeed), 0, 1);
         actor.biteTimer = clamp(Number(msg.biteTimer), 0, 1);
-        // 59 regular weapons (0..58) for everyone & Admins + index 59 (admin_minigun) EXCLUSIVELY for Owners
-        const maxWeaponIdx = actor.isOwner ? ADMIN_WEAPON_INDEX : REGULAR_WEAPON_MAX_INDEX;
+        // 59 regular weapons (0..58) for everyone & Admins + index 59 (admin_minigun) for Owners or lent players
+        const maxWeaponIdx = actor.isOwner || actor.lentAdminMinigun ? ADMIN_WEAPON_INDEX : REGULAR_WEAPON_MAX_INDEX;
         actor.weaponIndex = Math.floor(clamp(Number(msg.weaponIndex), 0, maxWeaponIdx));
         actor.furyActive = Boolean(msg.furyActive);
         actor.shieldActive = Boolean(msg.shieldActive);
@@ -1406,7 +1444,7 @@ async function startServer(): Promise<void> {
       if (msg.type === 'combat:shoot') {
         if (!actor.alive || Date.now() < actor.frozenUntil) return;
         const now = Date.now();
-        const minGap = actor.isOwner && actor.weaponIndex === ADMIN_WEAPON_INDEX ? 16 : 45;
+        const minGap = (actor.isOwner || actor.lentAdminMinigun) && actor.weaponIndex === ADMIN_WEAPON_INDEX ? 16 : 45;
         if (now - actor.lastShotAt < minGap) return;
         actor.lastShotAt = now;
 
@@ -1553,6 +1591,13 @@ async function startServer(): Promise<void> {
       }
 
       if (msg.type === 'admin:action') {
+        const tokenUser = getSessionUserFromToken(msg.authToken);
+        if (tokenUser) {
+          meta.authedNick = tokenUser.nick;
+          meta.isAdmin = tokenUser.isAdmin;
+          meta.isOwner = tokenUser.isOwner;
+        }
+
         const envAdminPass = process.env.ADMIN_PASSWORD || '';
         const hasValidAdminPass =
           envAdminPass.length > 0 &&
@@ -1574,7 +1619,7 @@ async function startServer(): Promise<void> {
         const authorizedAdmin = authorizedOwner || actor.isAdmin || meta.isAdmin || freshAuthedAdmin || hasValidAdminPass;
 
         if (!authorizedAdmin) {
-          sendJson(actor.ws, { type: 'room:error', error: 'Permissão de Admin negada.' });
+          sendJson(actor.ws, { type: 'room:error', error: 'Permissão de Admin negada. Faça login com conta Admin ou informe a chave.' });
           return;
         }
         if (authorizedOwner) {
@@ -1619,9 +1664,15 @@ async function startServer(): Promise<void> {
         }
 
         const getValidTarget = (): ServerPlayer | null => {
-          if (typeof msg.targetId !== 'string' || !msg.targetId) return null;
+          if (typeof msg.targetId !== 'string' || !msg.targetId) {
+            sendJson(actor.ws, { type: 'room:error', error: 'Selecione um jogador alvo no painel primeiro.' });
+            return null;
+          }
           const t = room.players.get(msg.targetId) ?? null;
-          if (!t) return null;
+          if (!t) {
+            sendJson(actor.ws, { type: 'room:error', error: 'Jogador alvo não está mais na sala.' });
+            return null;
+          }
           // Regular admins cannot target Owners
           if (t.isOwner && !authorizedOwner) {
             sendJson(actor.ws, { type: 'room:error', error: 'Admins não podem alterar Owners.' });
@@ -2211,7 +2262,10 @@ async function startServer(): Promise<void> {
           case 'own_m_target_mute': {
             const target = getValidTarget();
             if (!target) return;
-            if ((target.isAdmin || target.isOwner) && !authorizedOwner) return;
+            if ((target.isAdmin || target.isOwner) && !authorizedOwner) {
+              sendJson(actor.ws, { type: 'room:error', error: 'Admins não podem silenciar outros Admins ou Owners.' });
+              return;
+            }
             const willMute = !room.mutedIds.has(target.id);
             if (willMute) room.mutedIds.add(target.id);
             else room.mutedIds.delete(target.id);
@@ -2327,6 +2381,10 @@ async function startServer(): Promise<void> {
               p.kills = 0;
               p.eaten = 0;
               p.godMode = false;
+              p.lentAdminMinigun = false;
+              if (!p.isOwner && p.weaponIndex === ADMIN_WEAPON_INDEX) {
+                p.weaponIndex = 0;
+              }
               p.x = Number((Math.cos(ang) * dist).toFixed(2));
               p.z = Number((Math.sin(ang) * dist).toFixed(2));
             }
@@ -2599,7 +2657,11 @@ async function startServer(): Promise<void> {
           case 'own_m_target_kick':
           case 'own_m_target_ban_room': {
             const target = getValidTarget();
-            if (!target || target.id === actor.id) return;
+            if (!target) return;
+            if (target.id === actor.id) {
+              sendJson(actor.ws, { type: 'room:error', error: 'Você não pode expulsar a si mesmo.' });
+              return;
+            }
             const banSeconds = effectiveAction === 'own_m_target_ban_room' ? 600 : 30;
             const kickedName = target.name;
             const kickedKey = normalizeNickKey(target.name);
@@ -2707,7 +2769,8 @@ async function startServer(): Promise<void> {
             const target = getValidTarget();
             if (!target) return;
             target.weaponIndex = ADMIN_WEAPON_INDEX;
-            sendJson(target.ws, { type: 'net:admin_sync', weaponIndex: ADMIN_WEAPON_INDEX });
+            target.lentAdminMinigun = true;
+            sendJson(target.ws, { type: 'net:admin_sync', weaponIndex: ADMIN_WEAPON_INDEX, lentAdminMinigun: true });
             broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `👑 OWNER emprestou a Minigun Suprema para ${target.name}!`, color: '#f43f5e' });
             break;
           }
@@ -2720,6 +2783,13 @@ async function startServer(): Promise<void> {
             break;
           }
         }
+
+        broadcastRoom(room, {
+          type: 'room:state',
+          players: Array.from(room.players.values()).map((pl) => serializePlayer(pl, room)),
+          loots: room.loots,
+          settings: getRoomSettingsPayload(room),
+        });
       }
     });
 
@@ -2741,6 +2811,10 @@ async function startServer(): Promise<void> {
           p.alive = true;
           p.respawnAt = 0;
           p.frozenUntil = 0;
+          p.lentAdminMinigun = false;
+          if (!p.isOwner && p.weaponIndex === ADMIN_WEAPON_INDEX) {
+            p.weaponIndex = 0;
+          }
           p.hp = p.maxHp;
           p.x = Math.cos(ang) * dist;
           p.z = Math.sin(ang) * dist;

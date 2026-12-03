@@ -30,6 +30,7 @@ import {
   OWNER_SOLO_OPTIONS,
   PanelOptionDef,
 } from '../game/panelActions';
+import { getAuthHeaders } from '../game/sessionToken';
 import {
   GamePhase,
   HudSnapshot,
@@ -391,6 +392,7 @@ interface AdminModalProps {
   onRunSoloAction: (actionId: string) => void;
   onRunMpAction: (actionId: string, targetId?: string) => void;
   onSetSize: (meters: number) => void;
+  onClearNetError?: () => void;
 }
 
 export const AdminModal: React.FC<AdminModalProps> = ({
@@ -404,6 +406,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   onRunSoloAction,
   onRunMpAction,
   onSetSize,
+  onClearNetError,
 }) => {
   const isMp = hud.multiplayer.mode === 'multiplayer';
   const isAdminReady = unlocked || hud.adminUnlocked;
@@ -425,6 +428,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     try {
       const res = await fetch(`${serverBase}/api/admin/list`, {
         credentials: 'include',
+        headers: getAuthHeaders(),
       });
       if (!res.ok) return;
       const data = await res.json();
@@ -466,10 +470,10 @@ export const AdminModal: React.FC<AdminModalProps> = ({
       const res = await fetch(`${serverBase}/api/admin/list`, {
         method: 'POST',
         credentials: 'include',
-        headers: {
+        headers: getAuthHeaders({
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
-        },
+        }),
         body: JSON.stringify({ action, nick: clean }),
       });
       const data = await res.json();
@@ -568,10 +572,21 @@ export const AdminModal: React.FC<AdminModalProps> = ({
               </button>
             </div>
 
+            {isMp && hud.multiplayer.error && (
+              <div className="mb-2 bg-red-950/85 border border-red-500/75 rounded-xl px-3 py-1.5 text-xs text-red-200 font-semibold flex items-center justify-between shrink-0 gap-2">
+                <span>{hud.multiplayer.error}</span>
+                {onClearNetError && (
+                  <button onClick={onClearNetError} className="text-red-300 hover:text-white cursor-pointer shrink-0">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+
             {feedback && (
               <div className="mb-2 bg-zinc-950 border border-emerald-500/50 rounded-xl px-3 py-1.5 text-xs text-emerald-300 font-semibold flex items-center justify-between shrink-0">
                 <span>{feedback}</span>
-                <button onClick={() => setFeedback(null)} className="text-zinc-400 hover:text-white">
+                <button onClick={() => setFeedback(null)} className="text-zinc-400 hover:text-white cursor-pointer">
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -713,6 +728,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     <div className="flex flex-wrap gap-1.5">
                       {hud.multiplayer.leaderboard.map((p) => {
                         const isOwnerTarget = Boolean(p.isOwner);
+                        const isMe = p.id === hud.multiplayer.playerId;
                         const selected = selectedTargetId === p.id;
                         return (
                           <button
@@ -731,6 +747,11 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                               style={{ backgroundColor: p.colorCss }}
                             />
                             <span>{p.name}</span>
+                            {isMe && (
+                              <span className="text-[9px] font-bold text-sky-300 bg-sky-500/20 px-1 rounded">
+                                Você
+                              </span>
+                            )}
                             <span className="font-num text-[10px] text-zinc-400">
                               {p.meters.toFixed(0)}m
                             </span>
@@ -751,6 +772,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     accent="emerald"
                     hasTargetSelected={Boolean(selectedTargetId)}
                     onTrigger={(opt) => {
+                      onClearNetError?.();
                       onRunMpAction(opt.id, selectedTargetId || undefined);
                       setFeedback(`Admin MP: ${opt.label}`);
                     }}
@@ -778,6 +800,7 @@ interface OwnerModalProps {
   onSetSize: (meters: number) => void;
   onJumpPhase: (phase: GamePhase) => void;
   onRoomAnnounce: (text: string) => void;
+  onClearNetError?: () => void;
 }
 
 const ALL_PHASES: GamePhase[] = [
@@ -797,6 +820,7 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
   onSetSize,
   onJumpPhase,
   onRoomAnnounce,
+  onClearNetError,
 }) => {
   const isMp = hud.multiplayer.mode === 'multiplayer';
   const isOwnerReady = unlocked || hud.ownerUnlocked;
@@ -834,8 +858,8 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
     if (!isOwnerReady) return;
     try {
       const [resOwners, resAdmins] = await Promise.all([
-        fetch(`${serverBase}/api/owner/list`, { credentials: 'include' }),
-        fetch(`${serverBase}/api/admin/list`, { credentials: 'include' }),
+        fetch(`${serverBase}/api/owner/list`, { credentials: 'include', headers: getAuthHeaders() }),
+        fetch(`${serverBase}/api/admin/list`, { credentials: 'include', headers: getAuthHeaders() }),
       ]);
       if (resOwners.ok) {
         const d1 = await resOwners.json();
@@ -880,10 +904,10 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
       const res = await fetch(`${serverBase}/api/owner/list`, {
         method: 'POST',
         credentials: 'include',
-        headers: {
+        headers: getAuthHeaders({
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
-        },
+        }),
         body: JSON.stringify({ action, nick: clean }),
       });
       const data = await res.json();
@@ -907,10 +931,10 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
       const res = await fetch(`${serverBase}/api/admin/list`, {
         method: 'POST',
         credentials: 'include',
-        headers: {
+        headers: getAuthHeaders({
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
-        },
+        }),
         body: JSON.stringify({ action, nick: clean }),
       });
       const data = await res.json();
@@ -935,10 +959,10 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
       const res = await fetch(`${serverBase}/api/owner/global-announce`, {
         method: 'POST',
         credentials: 'include',
-        headers: {
+        headers: getAuthHeaders({
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
-        },
+        }),
         body: JSON.stringify({
           title: globalTitle.trim() || 'COMUNICADO DOS DONOS',
           text: clean,
@@ -1057,10 +1081,21 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
               </button>
             </div>
 
+            {isMp && hud.multiplayer.error && (
+              <div className="mb-2 bg-red-950/85 border border-red-500/75 rounded-xl px-3 py-1.5 text-xs text-red-200 font-semibold flex items-center justify-between shrink-0 gap-2">
+                <span>{hud.multiplayer.error}</span>
+                {onClearNetError && (
+                  <button onClick={onClearNetError} className="text-red-300 hover:text-white cursor-pointer shrink-0">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+
             {feedback && (
               <div className="mb-2 bg-zinc-950 border border-amber-400/60 rounded-xl px-3 py-1.5 text-xs text-amber-200 font-semibold flex items-center justify-between shrink-0">
                 <span>{feedback}</span>
-                <button onClick={() => setFeedback(null)} className="text-zinc-400 hover:text-white">
+                <button onClick={() => setFeedback(null)} className="text-zinc-400 hover:text-white cursor-pointer">
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -1434,6 +1469,7 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {hud.multiplayer.leaderboard.map((p) => {
+                        const isMe = p.id === hud.multiplayer.playerId;
                         const selected = selectedTargetId === p.id;
                         return (
                           <button
@@ -1451,6 +1487,11 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
                               style={{ backgroundColor: p.colorCss }}
                             />
                             <span>{p.name}</span>
+                            {isMe && (
+                              <span className="text-[9px] font-bold text-sky-300 bg-sky-500/20 px-1 rounded">
+                                Você
+                              </span>
+                            )}
                             <span className="font-num text-[10px] text-zinc-400">
                               {p.meters.toFixed(0)}m
                             </span>
@@ -1476,6 +1517,7 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
                     accent="amber"
                     hasTargetSelected={Boolean(selectedTargetId)}
                     onTrigger={(opt) => {
+                      onClearNetError?.();
                       onRunMpAction(opt.id, selectedTargetId || undefined);
                       setFeedback(`Owner MP: ${opt.label}`);
                     }}

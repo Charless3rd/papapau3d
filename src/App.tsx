@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { PapaPau3DEngine } from './game/engine';
+import { getAuthHeaders, getStoredSessionToken, setStoredSessionToken } from './game/sessionToken';
 import {
   AuthUser,
   ChatBubbleLabel,
@@ -226,6 +227,7 @@ export default function App() {
     try {
       const res = await fetch(`${SERVER_BASE}/api/auth/me`, {
         credentials: 'include',
+        headers: getAuthHeaders(),
       });
       if (!res.ok) {
         setAuthChecked(true);
@@ -240,6 +242,8 @@ export default function App() {
         engineRef.current?.setAdminUnlocked(Boolean(user.isAdmin));
         engineRef.current?.setOwnerUnlocked(Boolean(user.isOwner));
       } else {
+        setStoredSessionToken(null);
+        engineRef.current?.setAuthToken('');
         setAdminUnlocked(false);
         setOwnerUnlocked(false);
         engineRef.current?.setAdminUnlocked(false);
@@ -289,6 +293,12 @@ export default function App() {
           return next;
         });
       },
+      onSetWeaponWheelOpen: (open) => {
+        if (open) {
+          engineRef.current?.clearInputHeldState();
+        }
+        setWeaponWheelOpen(open);
+      },
       onGlobalAnnounce: (ev) => {
         setGlobalBanner(ev);
         if (globalBannerTimerRef.current) {
@@ -301,6 +311,10 @@ export default function App() {
       },
     });
     engineRef.current = engine;
+    const savedToken = getStoredSessionToken();
+    if (savedToken) {
+      engine.setAuthToken(savedToken);
+    }
     engine.setSkin(selectedSkin);
     refreshAuth();
     fetchRanking();
@@ -367,10 +381,10 @@ export default function App() {
           method: 'POST',
           credentials: 'include',
           keepalive,
-          headers: {
+          headers: getAuthHeaders({
             'Content-Type': 'application/json',
             'X-Requested-With': 'XMLHttpRequest',
-          },
+          }),
           body: JSON.stringify({
             meters: Number(latest.meters.toFixed(1)),
             kills: latest.kills,
@@ -453,6 +467,10 @@ export default function App() {
         return;
       }
       const user = data.user as AuthUser;
+      if (typeof data.sessionToken === 'string' && data.sessionToken) {
+        setStoredSessionToken(data.sessionToken);
+        engineRef.current?.setAuthToken(data.sessionToken);
+      }
       setAuthUser(user);
       setAdminUnlocked(Boolean(user.isAdmin));
       setOwnerUnlocked(Boolean(user.isOwner));
@@ -472,13 +490,17 @@ export default function App() {
       await fetch(`${SERVER_BASE}/api/auth/logout`, {
         method: 'POST',
         credentials: 'include',
-        headers: {
+        headers: getAuthHeaders({
           'X-Requested-With': 'XMLHttpRequest',
-        },
+        }),
       });
     } catch {
       // Clear local session state even if offline
     }
+    setStoredSessionToken(null);
+    engineRef.current?.setAuthToken('');
+    engineRef.current?.setAdminKey('');
+    engineRef.current?.setOwnerKey('');
     setAuthUser(null);
     setAdminUnlocked(false);
     setOwnerUnlocked(false);
@@ -493,16 +515,19 @@ export default function App() {
       const res = await fetch(`${SERVER_BASE}/api/admin/claim`, {
         method: 'POST',
         credentials: 'include',
-        headers: {
+        headers: getAuthHeaders({
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
-        },
+        }),
         body: JSON.stringify({ password }),
       });
       const data = await res.json();
       if (!res.ok || !data.isAdmin) {
         engineRef.current?.sound.playHit();
         return { ok: false, error: data.error || 'Acesso negado.' };
+      }
+      if (password.trim()) {
+        engineRef.current?.setAdminKey(password.trim());
       }
       await refreshAuth();
       await fetchRanking();
@@ -518,10 +543,10 @@ export default function App() {
       const res = await fetch(`${SERVER_BASE}/api/owner/claim`, {
         method: 'POST',
         credentials: 'include',
-        headers: {
+        headers: getAuthHeaders({
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
-        },
+        }),
         body: JSON.stringify({ password }),
       });
       const data = await res.json();
@@ -788,6 +813,7 @@ export default function App() {
           onOpenPhasePrompt={() => engineRef.current?.openPhasePrompt()}
           onDashOrFire={() => engineRef.current?.triggerDash()}
           onSendChat={(text) => engineRef.current?.sendChatMessage(text)}
+          onClearNetError={() => engineRef.current?.clearNetError()}
           onTouchMove={(dx, dy, active, firing, aimDx, aimDy, aimActive) =>
             engineRef.current?.setTouchInput(dx, dy, active, firing, aimDx, aimDy, aimActive)
           }
@@ -1268,6 +1294,7 @@ export default function App() {
             engineRef.current?.runMpPanelAction('admin', actionId, targetId)
           }
           onSetSize={(m) => engineRef.current?.setAdminSize(m)}
+          onClearNetError={() => engineRef.current?.clearNetError()}
         />
       )}
 
@@ -1292,6 +1319,7 @@ export default function App() {
           onRoomAnnounce={(text) =>
             engineRef.current?.adminTriggerAction({ action: 'announce', text })
           }
+          onClearNetError={() => engineRef.current?.clearNetError()}
         />
       )}
 

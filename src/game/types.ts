@@ -330,6 +330,7 @@ export interface HudSnapshot {
   speedBoost: boolean;
   adminUnlocked: boolean;
   ownerUnlocked: boolean;
+  lentAdminMinigun?: boolean;
   panelToggles: Record<string, boolean>;
   superDamage: boolean;
   megaMagnet: boolean;
