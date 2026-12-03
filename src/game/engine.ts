@@ -5181,6 +5181,16 @@ export class PapaPau3DEngine {
       proclamacao: { bg: 0x09193b, fog: 0x122b5c, dens: 0.0023, sky: 0x93c5fd, gnd: 0x1e3a8a, key: 0xfef08a, label: 'Proclamação da República' },
       verao_praia: { bg: 0x0369a1, fog: 0x38bdf8, dens: 0.0014, sky: 0xe0f2fe, gnd: 0xca8a04, key: 0xfef9c3, label: 'Verão Tropical' },
       sakura_primavera: { bg: 0x2b1238, fog: 0x4a1d5e, dens: 0.0023, sky: 0xfbcfe8, gnd: 0x3b0764, key: 0xf9a8d4, label: 'Primavera & Sakura' },
+      era_dinossauros: { bg: 0x1a1409, fog: 0x2e210e, dens: 0.0028, sky: 0xfdba74, gnd: 0x14532d, key: 0xfde047, label: 'Era dos Dinossauros' },
+      faroeste_sertanejo: { bg: 0x3d190b, fog: 0x5c2710, dens: 0.0022, sky: 0xfdba74, gnd: 0x7c2d12, key: 0xfef08a, label: 'Faroeste & Sertão' },
+      piratas_cayo: { bg: 0x062436, fog: 0x0c3d59, dens: 0.0019, sky: 0x5eead4, gnd: 0x0f766e, key: 0xfef9c3, label: 'Invasão Pirata' },
+      apocalipse_zumbi: { bg: 0x101c08, fog: 0x1b300c, dens: 0.0044, sky: 0xa3e635, gnd: 0x1a2e05, key: 0xd9f99d, label: 'Apocalipse Zumbi' },
+      reino_doce: { bg: 0x2b0e26, fog: 0x45173c, dens: 0.0021, sky: 0xfbcfe8, gnd: 0x701a75, key: 0xfef08a, label: 'Reino Doce' },
+      olimpiadas_ouro: { bg: 0x091938, fog: 0x112a5c, dens: 0.0020, sky: 0xfef08a, gnd: 0x7c2d12, key: 0xffffff, label: 'Olimpíadas da Arena' },
+      invasao_alien: { bg: 0x080624, fog: 0x120d45, dens: 0.0026, sky: 0x4ade80, gnd: 0x1e1b4b, key: 0x86efac, label: 'Invasão Alienígena' },
+      mundo_gelo: { bg: 0x09243d, fog: 0x144169, dens: 0.0024, sky: 0xe0f2fe, gnd: 0x0284c7, key: 0xf0f9ff, label: 'Era do Gelo Ártica' },
+      samurai_dojo: { bg: 0x21060b, fog: 0x3b0b12, dens: 0.0029, sky: 0xfca5a5, gnd: 0x450a0a, key: 0xfde68a, label: 'Honra Samurai' },
+      velho_egito: { bg: 0x2b1a07, fog: 0x472c0c, dens: 0.0022, sky: 0xfde047, gnd: 0x78350f, key: 0xfef08a, label: 'Império do Egito' },
     };
     const t = map[theme] ?? map.night;
     this.currentEventTheme = theme;
@@ -5536,7 +5546,14 @@ export class PapaPau3DEngine {
       floorMat.emissiveIntensity = 0;
     }
     floorMat.color.setHex(def.floorTintHex);
-    floorMat.roughness = def.id === 'verao_praia' ? 0.55 : def.id === 'cyberpunk_futuro' ? 0.42 : 0.76;
+    floorMat.roughness =
+      def.id === 'verao_praia'
+        ? 0.55
+        : def.id === 'mundo_gelo'
+          ? 0.28
+          : def.id === 'cyberpunk_futuro' || def.id === 'invasao_alien'
+            ? 0.42
+            : 0.76;
     floorMat.needsUpdate = true;
 
     outerMat.color.setHex(def.world.outerGroundHex);
@@ -6088,6 +6105,394 @@ export class PapaPau3DEngine {
         lantern.position.set(2.6, 4.4, 0.8);
         g.add(trunk, c1, c2, c3, lantern);
         this.thematicAnimatedMeshes.push({ mesh: lantern, kind: 'bob', baseY: 4.4, phase: idx });
+        this.thematicPropsGroup.add(g);
+      });
+      return;
+    }
+
+    if (themeId === 'era_dinossauros') {
+      const rockMat = new THREE.MeshStandardMaterial({ color: 0x44403c, roughness: 0.92 });
+      const lavaMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+      const amberMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.45, roughness: 0.25 });
+
+      spots.forEach((sp, idx) => {
+        const g = new THREE.Group();
+        g.position.set(sp.x, 0, sp.z);
+        g.rotation.y = sp.rot;
+        g.scale.setScalar(sp.sc);
+
+        if (idx % 2 === 0) {
+          // Mini Volcano Vent with Glowing Magma Rim
+          const cone = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 4.4, 7.2, 9), rockMat);
+          cone.position.y = 3.6;
+          const magma = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.45, 0.5, 9), lavaMat);
+          magma.position.y = 7.15;
+          const plume = new THREE.Mesh(new THREE.ConeGeometry(1.2, 3.2, 7), lavaMat);
+          plume.position.y = 8.9;
+          g.add(cone, magma, plume);
+          this.thematicAnimatedMeshes.push({ mesh: plume, kind: 'flicker', baseY: 8.9, phase: idx });
+        } else {
+          // Prehistoric Amber Crystal Cluster
+          const base = new THREE.Mesh(new THREE.DodecahedronGeometry(2.1, 0), rockMat);
+          base.position.y = 1.0;
+          const shard = new THREE.Mesh(new THREE.OctahedronGeometry(2.4, 0), amberMat);
+          shard.scale.set(0.75, 1.85, 0.75);
+          shard.position.y = 4.6;
+          const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.95, 0), lavaMat);
+          orb.position.y = 9.2;
+          g.add(base, shard, orb);
+          this.thematicAnimatedMeshes.push({ mesh: orb, kind: 'bob', baseY: 9.2, phase: idx });
+        }
+        this.thematicPropsGroup.add(g);
+      });
+      return;
+    }
+
+    if (themeId === 'faroeste_sertanejo') {
+      const cactusMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.78 });
+      const woodMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.9 });
+      const vaneMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45 });
+
+      spots.forEach((sp, idx) => {
+        const g = new THREE.Group();
+        g.position.set(sp.x, 0, sp.z);
+        g.rotation.y = sp.rot;
+        g.scale.setScalar(sp.sc);
+
+        if (idx % 3 !== 2) {
+          // Tall Saguaro Cactus
+          const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.05, 8.8, 8), cactusMat);
+          stem.position.y = 4.4;
+          const armL = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.6, 3.4, 7), cactusMat);
+          armL.position.set(-1.7, 5.2, 0);
+          armL.rotation.z = 0.25;
+          const armR = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.6, 2.8, 7), cactusMat);
+          armR.position.set(1.6, 4.4, 0);
+          armR.rotation.z = -0.25;
+          g.add(stem, armL, armR);
+        } else {
+          // Wooden Desert Windmill Tower
+          const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 2.1, 10.5, 4), woodMat);
+          tower.position.y = 5.25;
+          const hub = new THREE.Group();
+          hub.position.set(0, 9.8, 1.15);
+          for (let v = 0; v < 4; v++) {
+            const blade = new THREE.Mesh(new THREE.BoxGeometry(0.8, 4.4, 0.18), vaneMat);
+            blade.rotation.z = (Math.PI / 2) * v;
+            hub.add(blade);
+          }
+          g.add(tower, hub);
+          this.thematicAnimatedMeshes.push({ mesh: hub, kind: 'spin', baseY: 9.8, phase: idx });
+        }
+        this.thematicPropsGroup.add(g);
+      });
+      return;
+    }
+
+    if (themeId === 'piratas_cayo') {
+      const woodMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 });
+      const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.25, metalness: 0.8 });
+      const flagMat = new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.7 });
+      const emblemMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+
+      spots.forEach((sp, idx) => {
+        const g = new THREE.Group();
+        g.position.set(sp.x, 0, sp.z);
+        g.rotation.y = sp.rot;
+        g.scale.setScalar(sp.sc);
+
+        if (idx % 2 === 0) {
+          // Giant Treasure Chest overflowing with Gold
+          const chest = new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.4, 3.0), woodMat);
+          chest.position.y = 1.2;
+          const trim = new THREE.Mesh(new THREE.BoxGeometry(4.55, 0.45, 3.15), goldMat);
+          trim.position.y = 2.1;
+          const goldMound = new THREE.Mesh(new THREE.SphereGeometry(1.6, 10, 8), goldMat);
+          goldMound.scale.set(1.25, 0.55, 0.8);
+          goldMound.position.y = 2.55;
+          const coin = new THREE.Mesh(new THREE.OctahedronGeometry(0.9, 0), emblemMat);
+          coin.position.y = 4.6;
+          g.add(chest, trim, goldMound, coin);
+          this.thematicAnimatedMeshes.push({ mesh: coin, kind: 'bob', baseY: 4.6, phase: idx });
+        } else {
+          // Tall Pirate Mast & Black Flag
+          const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.58, 13, 8), woodMat);
+          mast.position.y = 6.5;
+          const yard = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 5.2, 6), woodMat);
+          yard.rotation.z = Math.PI / 2;
+          yard.position.y = 10.6;
+          const flag = new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.6, 0.2), flagMat);
+          flag.position.set(2.3, 11.4, 0);
+          const skull = new THREE.Mesh(new THREE.SphereGeometry(0.65, 8, 8), emblemMat);
+          skull.position.set(2.3, 11.4, 0.16);
+          g.add(mast, yard, flag, skull);
+        }
+        this.thematicPropsGroup.add(g);
+      });
+      return;
+    }
+
+    if (themeId === 'apocalipse_zumbi') {
+      const barrelMat = new THREE.MeshStandardMaterial({ color: 0x365314, roughness: 0.5, metalness: 0.4 });
+      const toxicMat = new THREE.MeshBasicMaterial({ color: 0xa3e635 });
+      const metalMat = new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.4, metalness: 0.7 });
+      const sirenMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+
+      spots.forEach((sp, idx) => {
+        const g = new THREE.Group();
+        g.position.set(sp.x, 0, sp.z);
+        g.rotation.y = sp.rot;
+        g.scale.setScalar(sp.sc);
+
+        if (idx % 2 === 0) {
+          // Radioactive Barrel Stack + Spill Pool
+          const pool = new THREE.Mesh(new THREE.CircleGeometry(3.5, 14), toxicMat);
+          pool.rotation.x = -Math.PI / 2;
+          pool.position.y = 0.08;
+          const b1 = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 3.0, 10), barrelMat);
+          b1.position.set(-0.9, 1.5, 0);
+          const b2 = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 3.0, 10), barrelMat);
+          b2.position.set(1.1, 1.5, 0.5);
+          const glowOrb = new THREE.Mesh(new THREE.SphereGeometry(0.8, 8, 8), toxicMat);
+          glowOrb.position.set(0, 4.2, 0.2);
+          g.add(pool, b1, b2, glowOrb);
+          this.thematicAnimatedMeshes.push({ mesh: glowOrb, kind: 'bob', baseY: 4.2, phase: idx });
+        } else {
+          // Quarantine Beacon Tower
+          const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.3, 10, 6), metalMat);
+          tower.position.y = 5;
+          const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(1.25, 0), sirenMat);
+          beacon.position.y = 11.2;
+          g.add(tower, beacon);
+          this.thematicAnimatedMeshes.push({ mesh: beacon, kind: 'flicker', baseY: 11.2, phase: idx });
+        }
+        this.thematicPropsGroup.add(g);
+      });
+      return;
+    }
+
+    if (themeId === 'reino_doce') {
+      const baseMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.7 });
+      const frostMats = [
+        new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.4 }),
+        new THREE.MeshStandardMaterial({ color: 0x5eead4, roughness: 0.4 }),
+        new THREE.MeshStandardMaterial({ color: 0xfde047, roughness: 0.4 }),
+      ];
+      const cherryMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+      const whiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 });
+
+      spots.forEach((sp, idx) => {
+        const g = new THREE.Group();
+        g.position.set(sp.x, 0, sp.z);
+        g.rotation.y = sp.rot;
+        g.scale.setScalar(sp.sc);
+
+        if (idx % 2 === 0) {
+          // Giant Frosted Cupcake with Cherry
+          const cup = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 1.9, 3.0, 12), baseMat);
+          cup.position.y = 1.5;
+          const icing = new THREE.Mesh(new THREE.SphereGeometry(2.65, 12, 10), frostMats[idx % frostMats.length]);
+          icing.scale.set(1.05, 0.75, 1.05);
+          icing.position.y = 3.4;
+          const cherry = new THREE.Mesh(new THREE.SphereGeometry(0.85, 10, 8), cherryMat);
+          cherry.position.y = 5.65;
+          g.add(cup, icing, cherry);
+          this.thematicAnimatedMeshes.push({ mesh: cherry, kind: 'bob', baseY: 5.65, phase: idx });
+        } else {
+          // Striped Candy Pole + Spinning Mint Candy
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 8.5, 10), whiteMat);
+          pole.position.y = 4.25;
+          const candy = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 0.85, 16), frostMats[(idx + 1) % frostMats.length]);
+          candy.rotation.x = Math.PI / 2;
+          candy.position.y = 9.8;
+          g.add(pole, candy);
+          this.thematicAnimatedMeshes.push({ mesh: candy, kind: 'spin', baseY: 9.8, phase: idx });
+        }
+        this.thematicPropsGroup.add(g);
+      });
+      return;
+    }
+
+    if (themeId === 'olimpiadas_ouro') {
+      const marbleMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
+      const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.25, metalness: 0.8 });
+      const flameMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+      const ringColors = [0x2563eb, 0xfacc15, 0x16a34a, 0xdc2626];
+
+      spots.forEach((sp, idx) => {
+        const g = new THREE.Group();
+        g.position.set(sp.x, 0, sp.z);
+        g.rotation.y = sp.rot;
+        g.scale.setScalar(sp.sc);
+
+        if (idx % 2 === 0) {
+          // Blazing Olympic Cauldron Monument
+          const ped = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 2.4, 6.2, 10), marbleMat);
+          ped.position.y = 3.1;
+          const bowl = new THREE.Mesh(new THREE.ConeGeometry(2.6, 2.1, 12), goldMat);
+          bowl.rotation.x = Math.PI;
+          bowl.position.y = 7.2;
+          const flame = new THREE.Mesh(new THREE.ConeGeometry(1.55, 3.8, 8), flameMat);
+          flame.position.y = 9.4;
+          g.add(ped, bowl, flame);
+          this.thematicAnimatedMeshes.push({ mesh: flame, kind: 'flicker', baseY: 9.4, phase: idx });
+        } else {
+          // Golden Triumph Ring Pillar
+          const col = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.4, 6.8, 10), marbleMat);
+          col.position.y = 3.4;
+          const ring = new THREE.Mesh(
+            new THREE.TorusGeometry(2.35, 0.36, 8, 22),
+            new THREE.MeshBasicMaterial({ color: ringColors[idx % ringColors.length] }),
+          );
+          ring.position.y = 9.6;
+          g.add(col, ring);
+          this.thematicAnimatedMeshes.push({ mesh: ring, kind: 'spin', baseY: 9.6, phase: idx });
+        }
+        this.thematicPropsGroup.add(g);
+      });
+      return;
+    }
+
+    if (themeId === 'invasao_alien') {
+      const hullMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.28, metalness: 0.85 });
+      const domeMat = new THREE.MeshBasicMaterial({ color: 0x4ade80 });
+      const beamMat = new THREE.MeshBasicMaterial({ color: 0x86efac, transparent: true, opacity: 0.24 });
+      const pylonMat = new THREE.MeshStandardMaterial({ color: 0x312e81, roughness: 0.35, metalness: 0.65 });
+
+      spots.forEach((sp, idx) => {
+        const g = new THREE.Group();
+        g.position.set(sp.x, 0, sp.z);
+        g.rotation.y = sp.rot;
+        g.scale.setScalar(sp.sc);
+
+        if (idx % 2 === 0) {
+          // Hovering UFO + Green Tractor Beam
+          const beam = new THREE.Mesh(new THREE.ConeGeometry(3.4, 11.5, 14, 1, true), beamMat);
+          beam.position.y = 5.75;
+          const saucer = new THREE.Group();
+          saucer.position.y = 11.6;
+          const disc = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 4.4, 1.1, 16), hullMat);
+          const dome = new THREE.Mesh(new THREE.SphereGeometry(1.9, 12, 10), domeMat);
+          dome.position.y = 0.7;
+          saucer.add(disc, dome);
+          g.add(beam, saucer);
+          this.thematicAnimatedMeshes.push({ mesh: saucer, kind: 'bob', baseY: 11.6, phase: idx });
+        } else {
+          // Alien Plasma Crystal Pylon
+          const pylon = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.8, 8.5, 6), pylonMat);
+          pylon.position.y = 4.25;
+          const core = new THREE.Mesh(new THREE.OctahedronGeometry(1.5, 0), domeMat);
+          core.position.y = 10.6;
+          g.add(pylon, core);
+          this.thematicAnimatedMeshes.push({ mesh: core, kind: 'spin', baseY: 10.6, phase: idx });
+        }
+        this.thematicPropsGroup.add(g);
+      });
+      return;
+    }
+
+    if (themeId === 'mundo_gelo') {
+      const iceMat = new THREE.MeshStandardMaterial({ color: 0xbae6fd, emissive: 0x0284c7, emissiveIntensity: 0.25, roughness: 0.18, metalness: 0.2 });
+      const snowMat = new THREE.MeshStandardMaterial({ color: 0xf0f9ff, roughness: 0.55 });
+      const auroraMat = new THREE.MeshBasicMaterial({ color: 0x2dd4bf });
+
+      spots.forEach((sp, idx) => {
+        const g = new THREE.Group();
+        g.position.set(sp.x, 0, sp.z);
+        g.rotation.y = sp.rot;
+        g.scale.setScalar(sp.sc);
+
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 4.4, 0.7, 8), snowMat);
+        base.position.y = 0.35;
+        const spire1 = new THREE.Mesh(new THREE.ConeGeometry(2.6, 10.5, 5), iceMat);
+        spire1.position.y = 5.4;
+        const spire2 = new THREE.Mesh(new THREE.ConeGeometry(1.5, 6.8, 5), iceMat);
+        spire2.position.set(1.9, 3.6, 0.8);
+        spire2.rotation.z = -0.22;
+        const shard = new THREE.Mesh(new THREE.OctahedronGeometry(1.1, 0), auroraMat);
+        shard.position.y = 12.2;
+        g.add(base, spire1, spire2, shard);
+        this.thematicAnimatedMeshes.push({ mesh: shard, kind: 'bob', baseY: 12.2, phase: idx });
+        this.thematicPropsGroup.add(g);
+      });
+      return;
+    }
+
+    if (themeId === 'samurai_dojo') {
+      const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 });
+      const darkMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.6 });
+      const stoneMat = new THREE.MeshStandardMaterial({ color: 0x52525b, roughness: 0.85 });
+      const goldFlameMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+
+      spots.forEach((sp, idx) => {
+        const g = new THREE.Group();
+        g.position.set(sp.x, 0, sp.z);
+        g.rotation.y = sp.rot;
+        g.scale.setScalar(sp.sc);
+
+        if (idx % 2 === 0) {
+          // Vermilion Torii Gate
+          const pL = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.65, 9.2, 8), redMat);
+          pL.position.set(-2.9, 4.6, 0);
+          const pR = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.65, 9.2, 8), redMat);
+          pR.position.set(2.9, 4.6, 0);
+          const beam1 = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.85, 0.9), darkMat);
+          beam1.position.y = 9.4;
+          const beam2 = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.65, 0.7), redMat);
+          beam2.position.y = 7.7;
+          const seal = new THREE.Mesh(new THREE.OctahedronGeometry(0.9, 0), goldFlameMat);
+          seal.position.y = 11.1;
+          g.add(pL, pR, beam1, beam2, seal);
+          this.thematicAnimatedMeshes.push({ mesh: seal, kind: 'spin', baseY: 11.1, phase: idx });
+        } else {
+          // Dojo Stone Lantern
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 1.0, 5.2, 6), stoneMat);
+          post.position.y = 2.6;
+          const light = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.8, 1.5), goldFlameMat);
+          light.position.y = 6.1;
+          const roof = new THREE.Mesh(new THREE.ConeGeometry(2.4, 1.5, 4), darkMat);
+          roof.position.y = 7.7;
+          g.add(post, light, roof);
+          this.thematicAnimatedMeshes.push({ mesh: light, kind: 'flicker', baseY: 6.1, phase: idx });
+        }
+        this.thematicPropsGroup.add(g);
+      });
+      return;
+    }
+
+    if (themeId === 'velho_egito') {
+      const sandMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.75 });
+      const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.25, metalness: 0.8 });
+      const lapisMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+
+      spots.forEach((sp, idx) => {
+        const g = new THREE.Group();
+        g.position.set(sp.x, 0, sp.z);
+        g.rotation.y = sp.rot;
+        g.scale.setScalar(sp.sc);
+
+        if (idx % 2 === 0) {
+          // Golden-Capped Pyramid
+          const body = new THREE.Mesh(new THREE.ConeGeometry(4.6, 7.6, 4), sandMat);
+          body.position.y = 3.8;
+          const cap = new THREE.Mesh(new THREE.ConeGeometry(1.55, 2.5, 4), goldMat);
+          cap.position.y = 6.5;
+          const eye = new THREE.Mesh(new THREE.OctahedronGeometry(0.95, 0), lapisMat);
+          eye.position.y = 9.4;
+          g.add(body, cap, eye);
+          this.thematicAnimatedMeshes.push({ mesh: eye, kind: 'bob', baseY: 9.4, phase: idx });
+        } else {
+          // Pharaoh Hieroglyph Obelisk
+          const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 1.55, 9.6, 4), sandMat);
+          shaft.position.y = 4.8;
+          const tip = new THREE.Mesh(new THREE.ConeGeometry(0.88, 2.0, 4), goldMat);
+          tip.position.y = 10.6;
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(1.75, 0.2, 8, 16), lapisMat);
+          ring.rotation.x = Math.PI / 2;
+          ring.position.y = 7.4;
+          g.add(shaft, tip, ring);
+          this.thematicAnimatedMeshes.push({ mesh: ring, kind: 'spin', baseY: 7.4, phase: idx });
+        }
         this.thematicPropsGroup.add(g);
       });
       return;
@@ -10251,7 +10656,10 @@ export class PapaPau3DEngine {
       themeId === 'copa' ||
       themeId === 'dia_criancas' ||
       themeId === 'pascoa' ||
-      themeId === 'proclamacao';
+      themeId === 'proclamacao' ||
+      themeId === 'olimpiadas_ouro' ||
+      themeId === 'velho_egito' ||
+      themeId === 'reino_doce';
 
     if (hasFireworks && !this.netActiveEvent) {
       this.thematicFireworkTimer -= dt;
@@ -10262,9 +10670,11 @@ export class PapaPau3DEngine {
         const isBrazilTheme = themeId === 'independencia' || themeId === 'copa' || themeId === 'proclamacao';
         const fwPalette = isBrazilTheme
           ? [0x22c55e, 0xfacc15, 0x3b82f6, 0xffffff]
-          : themeId === 'pascoa'
-            ? [0xf472b6, 0xa7f3d0, 0xfde047, 0x38bdf8]
-            : [0xfacc15, 0x38bdf8, 0xf472b6, 0x34d399, 0xa855f7];
+          : themeId === 'pascoa' || themeId === 'reino_doce'
+            ? [0xf472b6, 0x5eead4, 0xfde047, 0x38bdf8]
+            : themeId === 'olimpiadas_ouro' || themeId === 'velho_egito'
+              ? [0xfacc15, 0xfef08a, 0x38bdf8, 0xf59e0b]
+              : [0xfacc15, 0x38bdf8, 0xf472b6, 0x34d399, 0xa855f7];
         const fwColor = fwPalette[Math.floor(Math.random() * fwPalette.length)];
         this.createParticles(fxX, 22 + Math.random() * 14, fxZ, fwColor, 14, 22);
       }

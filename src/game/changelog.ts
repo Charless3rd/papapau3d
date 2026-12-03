@@ -1,0 +1,68 @@
+export type ChangelogCategory = 'Todas' | 'Temas' | 'Combate' | 'Mundo 3D' | 'Sistema';
+
+export interface ChangelogEntry {
+  version: string;
+  date: string;
+  area: Exclude<ChangelogCategory, 'Todas'>;
+  title: string;
+  details: string;
+}
+
+export const CHANGELOG_CATEGORIES: ChangelogCategory[] = [
+  'Todas',
+  'Temas',
+  'Combate',
+  'Mundo 3D',
+  'Sistema',
+];
+
+export const GAME_CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '2.6.0',
+    date: '03/12',
+    area: 'Temas',
+    title: '+10 Novos Temas Globais & Changelog',
+    details:
+      'Adicionados Era dos Dinossauros, Faroeste, Piratas, Apocalipse Zumbi, Reino Doce, Olimpíadas, Invasão Alien, Era do Gelo, Samurai e Egito com pisos, céus e props 3D exclusivos.',
+  },
+  {
+    version: '2.5.0',
+    date: '02/12',
+    area: 'Temas',
+    title: '16 Temas Globais Full-UI & Mundo 3D',
+    details:
+      'Temas ativados pelo Owner agora transformam menus, HUD, roda de armas, modais, chão procedural, árvores e monumentos 3D em tempo real.',
+  },
+  {
+    version: '2.4.0',
+    date: '01/12',
+    area: 'Sistema',
+    title: 'Admin Abuse & Anúncio Global',
+    details:
+      'Painel Admin Abuse com eventos sincronizados por sala, ativação instantânea de temas globais e banner de anúncio para salas normais ou especiais.',
+  },
+  {
+    version: '2.3.0',
+    date: '30/11',
+    area: 'Combate',
+    title: '59 Armas Pesadas & Roda GTA V',
+    details:
+      'Seleção radial rápida no Tab com arsenal completo da Fase 2+, incluindo Railgun, Up-n-Atomizer, Mísseis Guiados e Minigun Owner.',
+  },
+  {
+    version: '2.2.0',
+    date: '29/11',
+    area: 'Mundo 3D',
+    title: 'Campanha 20 Fases & Chefões 3D',
+    details:
+      'Progressão até 500m com biomas próprios, Corvo dos Lakers #67, Exu Bolinha Supremo e Zeus Olimpo.',
+  },
+  {
+    version: '2.1.0',
+    date: '28/11',
+    area: 'Mundo 3D',
+    title: '600 Skins 3D & Arena Aberta PvP',
+    details:
+      'Catálogo de 600 skins personalizadas, salas públicas/privadas com chat em bolhas acima da cabeça e ranking persistente.',
+  },
+];

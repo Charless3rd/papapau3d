@@ -1006,6 +1006,287 @@ export function createThematicFloorTextures(
     ctx.strokeRect(128, 128, 256, 256);
     ectx.strokeRect(128, 128, 256, 256);
     hasEmissive = true;
+  } else if (themeId === 'era_dinossauros') {
+    ctx.fillStyle = '#14331b';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 240; i++) {
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(34, 197, 94, 0.22)' : i % 3 === 1 ? 'rgba(101, 163, 13, 0.2)' : 'rgba(63, 46, 33, 0.42)';
+      ctx.beginPath();
+      ctx.ellipse(rnd() * 512, rnd() * 512, 12 + rnd() * 28, 8 + rnd() * 18, rnd() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Glowing magma fissures & prehistoric amber flecks
+    for (let i = 0; i < 14; i++) {
+      let x = rnd() * 512;
+      let y = rnd() * 512;
+      ctx.beginPath();
+      ectx.beginPath();
+      ctx.moveTo(x, y);
+      ectx.moveTo(x, y);
+      for (let s = 0; s < 4; s++) {
+        x += (rnd() - 0.5) * 86;
+        y += (rnd() - 0.5) * 86;
+        ctx.lineTo(x, y);
+        ectx.lineTo(x, y);
+      }
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ectx.strokeStyle = '#fb923c';
+      ectx.lineWidth = 3.5;
+      ectx.stroke();
+    }
+    hasEmissive = true;
+  } else if (themeId === 'faroeste_sertanejo') {
+    ctx.fillStyle = '#9a4a24';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 260; i++) {
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(194, 65, 12, 0.35)' : i % 3 === 1 ? 'rgba(217, 119, 6, 0.25)' : 'rgba(120, 53, 15, 0.35)';
+      ctx.beginPath();
+      ctx.ellipse(rnd() * 512, rnd() * 512, 14 + rnd() * 34, 6 + rnd() * 14, rnd() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Sun-baked wagon ruts & cracked desert clay lines
+    ctx.strokeStyle = 'rgba(67, 20, 7, 0.55)';
+    ctx.lineWidth = 4;
+    for (let x = 96; x < 512; x += 256) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x + 12, 512);
+      ctx.moveTo(x + 64, 0);
+      ctx.lineTo(x + 76, 512);
+      ctx.stroke();
+    }
+  } else if (themeId === 'piratas_cayo') {
+    ctx.fillStyle = '#5c3317';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let y = 0; y < 512; y += 32) {
+      ctx.fillStyle = (y / 32) % 2 === 0 ? '#6e3f1d' : '#542e14';
+      ctx.fillRect(0, y, 512, 30);
+      ctx.fillStyle = 'rgba(24, 12, 4, 0.45)';
+      ctx.fillRect(0, y + 30, 512, 2);
+    }
+    // Golden compass rose emblem in center
+    ctx.strokeStyle = '#facc15';
+    ectx.strokeStyle = '#eab308';
+    ctx.lineWidth = 4;
+    ectx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(256, 256, 78, 0, Math.PI * 2);
+    ctx.stroke();
+    ectx.beginPath();
+    ectx.arc(256, 256, 78, 0, Math.PI * 2);
+    ectx.stroke();
+    for (let k = 0; k < 8; k++) {
+      const a = (Math.PI * 2 * k) / 8;
+      ctx.beginPath();
+      ctx.moveTo(256, 256);
+      ctx.lineTo(256 + Math.cos(a) * 92, 256 + Math.sin(a) * 92);
+      ctx.stroke();
+    }
+    hasEmissive = true;
+  } else if (themeId === 'apocalipse_zumbi') {
+    ctx.fillStyle = '#1f291c';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let y = 0; y < 512; y += 64) {
+      for (let x = 0; x < 512; x += 64) {
+        ctx.fillStyle = ((x + y) / 64) % 2 === 0 ? '#263322' : '#1b2418';
+        ctx.fillRect(x + 2, y + 2, 60, 60);
+      }
+    }
+    // Hazard stripes & radioactive fissures
+    for (let x = 0; x < 512; x += 32) {
+      ctx.fillStyle = (x / 32) % 2 === 0 ? '#eab308' : '#18181b';
+      ctx.fillRect(x, 0, 32, 18);
+    }
+    for (let i = 0; i < 16; i++) {
+      let x = rnd() * 512;
+      let y = rnd() * 512;
+      ctx.beginPath();
+      ectx.beginPath();
+      ctx.moveTo(x, y);
+      ectx.moveTo(x, y);
+      for (let s = 0; s < 4; s++) {
+        x += (rnd() - 0.5) * 76;
+        y += (rnd() - 0.5) * 76;
+        ctx.lineTo(x, y);
+        ectx.lineTo(x, y);
+      }
+      ctx.strokeStyle = '#84cc16';
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+      ectx.strokeStyle = '#a3e635';
+      ectx.lineWidth = 3.5;
+      ectx.stroke();
+    }
+    hasEmissive = true;
+  } else if (themeId === 'reino_doce') {
+    ctx.fillStyle = '#f3d19c';
+    ctx.fillRect(0, 0, 512, 512);
+    ctx.strokeStyle = '#d99b52';
+    ctx.lineWidth = 5;
+    for (let p = 0; p < 512; p += 64) {
+      ctx.beginPath();
+      ctx.moveTo(p, 0);
+      ctx.lineTo(p, 512);
+      ctx.moveTo(0, p);
+      ctx.lineTo(512, p);
+      ctx.stroke();
+    }
+    const frostCols = ['#f472b6', '#5eead4', '#fde047', '#c084fc'];
+    for (let i = 0; i < 12; i++) {
+      const fx = 64 + rnd() * 384;
+      const fy = 64 + rnd() * 384;
+      ctx.fillStyle = frostCols[i % frostCols.length];
+      ctx.beginPath();
+      ctx.arc(fx, fy, 26 + rnd() * 22, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (let i = 0; i < 220; i++) {
+      ctx.fillStyle = frostCols[i % frostCols.length];
+      ctx.fillRect(rnd() * 512, rnd() * 512, 8, 3);
+    }
+  } else if (themeId === 'olimpiadas_ouro') {
+    ctx.fillStyle = '#b93822';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let y = 0; y < 512; y += 64) {
+      ctx.fillStyle = (y / 64) % 2 === 0 ? '#c2410c' : '#9a3412';
+      ctx.fillRect(0, y, 512, 60);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(0, y + 60, 512, 4);
+    }
+    // Golden center laurel & Olympic rings
+    const ringCols = ['#2563eb', '#facc15', '#18181b', '#16a34a', '#dc2626'];
+    for (let r = 0; r < 5; r++) {
+      const rx = 148 + r * 54;
+      const ry = r % 2 === 0 ? 240 : 272;
+      ctx.strokeStyle = ringCols[r];
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.arc(rx, ry, 28, 0, Math.PI * 2);
+      ctx.stroke();
+      ectx.strokeStyle = '#facc15';
+      ectx.lineWidth = 3;
+      ectx.beginPath();
+      ectx.arc(rx, ry, 28, 0, Math.PI * 2);
+      ectx.stroke();
+    }
+    hasEmissive = true;
+  } else if (themeId === 'invasao_alien') {
+    ctx.fillStyle = '#110d30';
+    ctx.fillRect(0, 0, 512, 512);
+    ctx.strokeStyle = '#4ade80';
+    ectx.strokeStyle = '#4ade80';
+    ctx.lineWidth = 3;
+    ectx.lineWidth = 3;
+    [64, 128, 196].forEach((r) => {
+      ctx.beginPath();
+      ctx.arc(256, 256, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ectx.beginPath();
+      ectx.arc(256, 256, r, 0, Math.PI * 2);
+      ectx.stroke();
+    });
+    for (let c = 0; c < 4; c++) {
+      const a = (Math.PI / 2) * c + Math.PI / 4;
+      const cx = 256 + Math.cos(a) * 170;
+      const cy = 256 + Math.sin(a) * 170;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 28, 0, Math.PI * 2);
+      ctx.stroke();
+      ectx.strokeStyle = '#c084fc';
+      ectx.beginPath();
+      ectx.arc(cx, cy, 28, 0, Math.PI * 2);
+      ectx.stroke();
+    }
+    hasEmissive = true;
+  } else if (themeId === 'mundo_gelo') {
+    ctx.fillStyle = '#bae6fd';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 120; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(240, 249, 255, 0.55)' : 'rgba(56, 189, 248, 0.32)';
+      ctx.beginPath();
+      ctx.moveTo(rnd() * 512, rnd() * 512);
+      ctx.lineTo(rnd() * 512, rnd() * 512);
+      ctx.lineTo(rnd() * 512, rnd() * 512);
+      ctx.closePath();
+      ctx.fill();
+    }
+    for (let i = 0; i < 18; i++) {
+      let x = rnd() * 512;
+      let y = rnd() * 512;
+      ctx.beginPath();
+      ectx.beginPath();
+      ctx.moveTo(x, y);
+      ectx.moveTo(x, y);
+      for (let s = 0; s < 4; s++) {
+        x += (rnd() - 0.5) * 90;
+        y += (rnd() - 0.5) * 90;
+        ctx.lineTo(x, y);
+        ectx.lineTo(x, y);
+      }
+      ctx.strokeStyle = '#0284c7';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ectx.strokeStyle = '#38bdf8';
+      ectx.lineWidth = 2.5;
+      ectx.stroke();
+    }
+    hasEmissive = true;
+  } else if (themeId === 'samurai_dojo') {
+    ctx.fillStyle = '#291215';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let y = 0; y < 512; y += 64) {
+      for (let x = 0; x < 512; x += 128) {
+        ctx.fillStyle = ((x / 128 + y / 64) % 2 === 0) ? '#3a181c' : '#2f1316';
+        ctx.fillRect(x + 3, y + 3, 122, 58);
+        ctx.strokeStyle = '#dc2626';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 3, y + 3, 122, 58);
+      }
+    }
+    ctx.strokeStyle = '#fbbf24';
+    ectx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 4;
+    ectx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(256, 256, 62, 0, Math.PI * 2);
+    ctx.stroke();
+    ectx.beginPath();
+    ectx.arc(256, 256, 62, 0, Math.PI * 2);
+    ectx.stroke();
+    hasEmissive = true;
+  } else if (themeId === 'velho_egito') {
+    ctx.fillStyle = '#c89b52';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let y = 0; y < 512; y += 64) {
+      for (let x = 0; x < 512; x += 128) {
+        ctx.fillStyle = ((x / 128 + y / 64) % 2 === 0) ? '#d4a65a' : '#bc8e45';
+        ctx.fillRect(x + 2, y + 2, 124, 60);
+      }
+    }
+    // Pharaoh gold & lapis scarab grid inlays
+    ctx.strokeStyle = '#0369a1';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(24, 24, 464, 464);
+    ctx.fillStyle = '#fde047';
+    ectx.strokeStyle = '#f59e0b';
+    ectx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(256, 176);
+    ctx.lineTo(336, 256);
+    ctx.lineTo(256, 336);
+    ctx.lineTo(176, 256);
+    ctx.closePath();
+    ctx.fill();
+    ectx.beginPath();
+    ectx.moveTo(256, 176);
+    ectx.lineTo(336, 256);
+    ectx.lineTo(256, 336);
+    ectx.lineTo(176, 256);
+    ectx.closePath();
+    ectx.stroke();
+    hasEmissive = true;
   } else {
     // eclipse
     ctx.fillStyle = '#09090b';

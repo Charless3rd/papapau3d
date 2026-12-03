@@ -3,6 +3,7 @@ import {
   Crown,
   Flame,
   Globe,
+  History,
   Lock,
   LogOut,
   Megaphone,
@@ -36,6 +37,7 @@ import {
   WEAPONS,
 } from './game/types';
 import { GameHUD } from './components/GameHUD';
+import { ChangelogModal, ChangelogTableCard } from './components/ChangelogPanel';
 import {
   AdminAbuseModal,
   AdminModal,
@@ -170,6 +172,7 @@ export default function App() {
   const [showAdminAbuse, setShowAdminAbuse] = useState(false);
   const [showRanking, setShowRanking] = useState(false);
   const [showPublicRooms, setShowPublicRooms] = useState(false);
+  const [showChangelog, setShowChangelog] = useState(false);
   const [weaponWheelOpen, setWeaponWheelOpen] = useState(false);
 
   const [selectedSkin, setSelectedSkin] = useState<SkinId>(() => {
@@ -675,6 +678,7 @@ export default function App() {
     setShowAdminAbuse(false);
     setShowRanking(false);
     setShowPublicRooms(false);
+    setShowChangelog(false);
     engineRef.current?.startNewGame();
   }, [authUser]);
 
@@ -688,6 +692,7 @@ export default function App() {
       setShowAdminAbuse(false);
       setShowRanking(false);
       setShowPublicRooms(false);
+      setShowChangelog(false);
       const code = (forcedCode ?? roomCode).trim().toUpperCase() || 'ARENA1';
       const vis = forcedVisibility ?? roomVisibility;
       const tier = forcedTier ?? roomTier;
@@ -712,7 +717,8 @@ export default function App() {
         !showAdmin &&
         !showOwner &&
         !showAdminAbuse &&
-        !showPublicRooms
+        !showPublicRooms &&
+        !showChangelog
       ) {
         e.preventDefault();
         handleStart();
@@ -730,6 +736,7 @@ export default function App() {
         setShowAdminAbuse(false);
         setShowRanking(false);
         setShowPublicRooms(false);
+        setShowChangelog(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -743,6 +750,7 @@ export default function App() {
     showOwner,
     showAdminAbuse,
     showPublicRooms,
+    showChangelog,
     handleStart,
   ]);
 
@@ -1016,6 +1024,18 @@ export default function App() {
                 </button>
               )}
               <button
+                onClick={() => setShowChangelog(true)}
+                className="theme-surface hover:brightness-110 border rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 font-game text-xs sm:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer text-zinc-100"
+                style={
+                  activeThemeDef
+                    ? { borderColor: activeThemeDef.ui.borderHex }
+                    : { borderColor: 'rgba(255, 255, 255, 0.28)' }
+                }
+              >
+                <History className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <span>Changelog</span>
+              </button>
+              <button
                 onClick={() => setShowSkins(true)}
                 className="theme-surface hover:brightness-110 border rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 font-game text-xs sm:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer text-emerald-300"
                 style={
@@ -1042,13 +1062,8 @@ export default function App() {
             </div>
           </div>
 
-          <div
-            className={`${
-              authUser
-                ? 'max-w-md sm:max-w-lg [@media(max-height:520px)]:max-w-2xl'
-                : 'max-w-md sm:max-w-lg'
-            } w-full theme-surface backdrop-blur-md border-2 rounded-2xl sm:rounded-3xl p-2.5 sm:p-4 [@media(max-height:520px)]:p-2 text-center pointer-events-auto my-auto`}
-          >
+          <div className="w-full max-w-md sm:max-w-lg [@media(max-height:520px)]:max-w-2xl lg:max-w-5xl flex flex-col lg:flex-row lg:items-stretch justify-center gap-3.5 my-auto pointer-events-auto">
+            <div className="w-full lg:w-[465px] shrink-0 theme-surface backdrop-blur-md border-2 rounded-2xl sm:rounded-3xl p-2.5 sm:p-4 [@media(max-height:520px)]:p-2 text-center flex flex-col justify-center">
             {/* Bespoke SVG Title Lockup */}
             <div className="[@media(max-height:520px)]:flex [@media(max-height:520px)]:items-center [@media(max-height:520px)]:justify-between [@media(max-height:520px)]:gap-3 [@media(max-height:520px)]:mb-1">
               <svg
@@ -1409,6 +1424,15 @@ export default function App() {
                 </div>
               </div>
             )}
+            </div>
+
+            <div className="hidden lg:flex [@media(max-height:560px)]:hidden flex-1 min-w-0 max-h-[430px]">
+              <ChangelogTableCard
+                activeThemeDef={activeThemeDef}
+                compact
+                onExpand={() => setShowChangelog(true)}
+              />
+            </div>
           </div>
 
           <div className="hidden sm:block [@media(max-height:520px)]:hidden theme-surface backdrop-blur-md border rounded-xl px-4 py-1.5 text-xs text-zinc-200 text-center shrink-0">
@@ -1574,6 +1598,12 @@ export default function App() {
             handleStartMultiplayer(randomCode, 'public', roomTier);
           }}
           onClose={() => setShowPublicRooms(false)}
+        />
+      )}
+      {showChangelog && (
+        <ChangelogModal
+          activeThemeDef={activeThemeDef}
+          onClose={() => setShowChangelog(false)}
         />
       )}
     </div>

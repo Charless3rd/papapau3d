@@ -2507,7 +2507,7 @@ export const AdminAbuseModal: React.FC<AdminAbuseModalProps> = ({
                   type="text"
                   value={themeSearch}
                   onChange={(e) => setThemeSearch(e.target.value)}
-                  placeholder="Buscar tema (Independência, Copa, Natal, Dia das Crianças, Verão...)"
+                  placeholder="Buscar tema (Dinossauros, Piratas, Samurai, Egito, Copa, Natal...)"
                   className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white outline-none"
                 />
               </div>
