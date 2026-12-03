@@ -1,5 +1,7 @@
 const SERVER_OVERRIDE_KEY = 'papapau3d_server_url_v1';
 
+export const DEFAULT_NATIVE_SERVER_URL = 'https://papapau3d.onrender.com';
+
 const ENV_SERVER_URL =
   (import.meta.env.VITE_SERVER_URL as string | undefined)?.trim().replace(/\/+$/, '') || '';
 
@@ -51,6 +53,9 @@ export function getServerBase(): string {
   const override = getSavedServerOverride();
   if (override) return override;
   if (ENV_SERVER_URL) return ENV_SERVER_URL;
+  if (isNativeCapacitorApp() || isDesktopElectronApp()) {
+    return DEFAULT_NATIVE_SERVER_URL;
+  }
   return '';
 }
 

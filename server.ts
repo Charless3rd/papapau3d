@@ -1439,12 +1439,31 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, theme: result.theme, delivered: result.delivered });
   });
 
+  const httpServer = http.createServer(app);
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 16384,
+  });
+
+  httpServer.on('upgrade', (request, socket, head) => {
+    const reqPath = (request.url || '').split('?')[0];
+    if (reqPath === '/ws') {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
+    }
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
+    if (!process.env.DISABLE_HMR) {
+      process.env.DISABLE_HMR = 'true';
+    }
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
+        ws: { server: httpServer },
         hmr: false,
         watch: null,
       },
@@ -1465,13 +1484,6 @@ async function startServer(): Promise<void> {
       });
     }
   }
-
-  const httpServer = http.createServer(app);
-  const wss = new WebSocketServer({
-    server: httpServer,
-    path: '/ws',
-    maxPayload: 16384,
-  });
 
   const AUDIENCE_LABELS: Record<AnnouncementAudience, string> = {
     all: 'TODAS AS SALAS',

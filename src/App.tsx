@@ -17,9 +17,11 @@ import {
 } from 'lucide-react';
 import { PapaPau3DEngine } from './game/engine';
 import {
+  DEFAULT_NATIVE_SERVER_URL,
   getSavedServerOverride,
   getServerBase,
   hasRemoteServerConfigured,
+  isDesktopElectronApp,
   isNativeCapacitorApp,
   setSavedServerOverride,
 } from './game/serverConfig';
@@ -192,9 +194,10 @@ export default function App() {
 
   const [authChecked, setAuthChecked] = useState(false);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
-  const [offlineSoloMode, setOfflineSoloMode] = useState(false);
   const [serverBase, setServerBase] = useState(() => getServerBase());
-  const [apkServerInput, setApkServerInput] = useState(() => getSavedServerOverride());
+  const [apkServerInput, setApkServerInput] = useState(
+    () => getSavedServerOverride() || DEFAULT_NATIVE_SERVER_URL,
+  );
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [authNick, setAuthNick] = useState('');
   const [authPassword, setAuthPassword] = useState('');
@@ -302,7 +305,6 @@ export default function App() {
       const user = (data?.user as AuthUser | null) ?? null;
       setAuthUser(user);
       if (user) {
-        setOfflineSoloMode(false);
         setAdminUnlocked(Boolean(user.isAdmin));
         setOwnerUnlocked(Boolean(user.isOwner));
         engineRef.current?.setAdminUnlocked(Boolean(user.isAdmin));
@@ -486,7 +488,7 @@ export default function App() {
 
   const recordRankingProgress = useCallback(
     async (completedRun: boolean, keepalive = false) => {
-      if (offlineSoloMode || !authUser || authUser.isAdmin || authUser.isOwner) return;
+      if (!authUser || authUser.isAdmin || authUser.isOwner) return;
       const adminUsed = engineRef.current?.wasAdminUsed() ?? false;
       const now = performance.now();
       const baseTime = lastSyncAtRef.current ?? sessionStartRef.current ?? now;
@@ -589,7 +591,6 @@ export default function App() {
         setStoredSessionToken(data.sessionToken);
         engineRef.current?.setAuthToken(data.sessionToken);
       }
-      setOfflineSoloMode(false);
       setAuthUser(user);
       setAdminUnlocked(Boolean(user.isAdmin));
       setOwnerUnlocked(Boolean(user.isOwner));
@@ -598,32 +599,16 @@ export default function App() {
       setAuthPassword('');
       void fetchRanking();
     } catch {
-      setAuthError('Erro de conexão com o servidor. Use "Jogar Solo (Offline)" abaixo se estiver sem internet.');
+      setAuthError('Erro de conexão com o servidor.');
     } finally {
       setAuthBusy(false);
     }
   };
 
-  const handlePlayOfflineSolo = () => {
-    const cleanNick = authNick.replace(/[\r\n\t<>]/g, '').trim().slice(0, 18) || 'Papa-Pau';
-    setAuthError(null);
-    setOfflineSoloMode(true);
-    setAuthUser({
-      nick: cleanNick,
-      isAdmin: false,
-      isOwner: false,
-      isSuperOwner: false,
-    });
-    setAdminUnlocked(false);
-    setOwnerUnlocked(false);
-    engineRef.current?.setAdminUnlocked(false);
-    engineRef.current?.setOwnerUnlocked(false);
-    engineRef.current?.startNewGame();
-  };
-
   const handleSaveApkServer = () => {
-    const saved = setSavedServerOverride(apkServerInput);
-    setServerBase(saved);
+    const cleaned = apkServerInput.trim().replace(/\/+$/, '');
+    setSavedServerOverride(cleaned === DEFAULT_NATIVE_SERVER_URL ? '' : cleaned);
+    setServerBase(getServerBase());
     setAuthError(null);
     void refreshAuth();
     void fetchRanking();
@@ -632,7 +617,7 @@ export default function App() {
   };
 
   const handleLogout = async () => {
-    if (!offlineSoloMode && hasRemoteServerConfigured()) {
+    if (hasRemoteServerConfigured()) {
       try {
         await fetch(`${getServerBase()}/api/auth/logout`, {
           method: 'POST',
@@ -645,7 +630,6 @@ export default function App() {
         // Clear local session state even if offline
       }
     }
-    setOfflineSoloMode(false);
     setStoredSessionToken(null);
     engineRef.current?.setAuthToken('');
     engineRef.current?.setAdminKey('');
@@ -1244,25 +1228,17 @@ export default function App() {
                   </span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={handlePlayOfflineSolo}
-                  className="theme-btn-secondary border w-full py-2 rounded-xl font-game text-xs sm:text-sm font-bold cursor-pointer hover:brightness-110 transition"
-                >
-                  Jogar Solo (Offline)
-                </button>
-
-                {isNativeCapacitorApp() && (
+                {(isNativeCapacitorApp() || isDesktopElectronApp()) && (
                   <div className="pt-1 border-t border-zinc-800 space-y-1">
                     <label className="block text-[10px] text-zinc-400">
-                      Servidor Online (opcional p/ Multiplayer no APK)
+                      Servidor Online (Render padrão: papapau3d.onrender.com)
                     </label>
                     <div className="flex gap-1.5">
                       <input
                         type="url"
                         value={apkServerInput}
                         onChange={(e) => setApkServerInput(e.target.value)}
-                        placeholder="https://seu-servidor.run.app"
+                        placeholder={DEFAULT_NATIVE_SERVER_URL}
                         className="flex-1 bg-zinc-950 border border-zinc-700 focus:border-emerald-400 rounded-lg px-2 py-1 text-xs text-white outline-none min-w-0"
                       />
                       <button

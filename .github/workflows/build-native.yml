@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       server_url:
-        description: 'URL do servidor online (opcional, ex: https://seu-app.run.app)'
+        description: 'URL do servidor online (padrão: https://papapau3d.onrender.com)'
         required: false
-        default: ''
+        default: 'https://papapau3d.onrender.com'
   push:
     branches:
       - main
@@ -33,7 +33,7 @@ jobs:
 
       - name: Build web bundle
         env:
-          VITE_SERVER_URL: ${{ github.event.inputs.server_url }}
+          VITE_SERVER_URL: ${{ github.event.inputs.server_url || 'https://papapau3d.onrender.com' }}
         run: npm run build
 
       - name: Init & sync Capacitor Android
@@ -71,7 +71,7 @@ jobs:
 
       - name: Build Windows EXE (Installer + Portable)
         env:
-          VITE_SERVER_URL: ${{ github.event.inputs.server_url }}
+          VITE_SERVER_URL: ${{ github.event.inputs.server_url || 'https://papapau3d.onrender.com' }}
         run: |
           npm run build
           npm run build:server
