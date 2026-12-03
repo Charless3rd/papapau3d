@@ -85,7 +85,12 @@ import {
   getEnemyEventStyle,
 } from './enemyEventStyles';
 import { AdminSyncPayload, MultiplayerClient } from './net';
-import { GraphicsSettings, isMobileHardware, loadGraphicsSettings } from './settings';
+import {
+  DEFAULT_GRAPHICS_SETTINGS,
+  GraphicsSettings,
+  isMobileHardware,
+  loadGraphicsSettings,
+} from './settings';
 import {
   AbuseEventTheme,
   AbuseParticleMode,
@@ -372,11 +377,17 @@ export class PapaPau3DEngine {
 
   private isSoftwareGl = false;
   private isTouchDevice = false;
+  private graphicsSettings: GraphicsSettings = { ...DEFAULT_GRAPHICS_SETTINGS };
   private potatoMode = false;
   private cap30Fps = false;
   private shadowsEnabled = true;
   private lastRenderTime = 0;
+  private fpsFrames = 0;
+  private fpsLastSampleAt = 0;
+  private currentFps = 60;
   private hadLabelsLastFrame = false;
+  private hadRemoteTagsLastFrame = false;
+  private hadBubblesLastFrame = false;
   private labelEmitTimer = 0;
   private particleMaterials = new Map<number, THREE.MeshBasicMaterial>();
   private renderer: THREE.WebGLRenderer;
@@ -1517,6 +1528,17 @@ export class PapaPau3DEngine {
     this.scheduleNextFrame();
   }
 
+  private triggerHaptic(ms = 16): void {
+    if (!this.graphicsSettings.vibrationEnabled) return;
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(ms);
+      } catch {
+        // Ignore vibrate failures
+      }
+    }
+  }
+
   private updateRendererPixelRatio(): void {
     if (this.isSoftwareGl) {
       this.renderer.setPixelRatio(1);
@@ -1524,18 +1546,31 @@ export class PapaPau3DEngine {
     }
     if (this.potatoMode) {
       this.renderer.setPixelRatio(0.75);
-    } else if (this.isTouchDevice) {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      return;
+    }
+    const dpr = window.devicePixelRatio || 1;
+    const scale = this.graphicsSettings.resolutionScale;
+    if (scale === 'low') {
+      this.renderer.setPixelRatio(0.75);
+    } else if (scale === 'medium') {
+      this.renderer.setPixelRatio(Math.min(dpr, 1.0));
+    } else if (scale === 'ultra') {
+      this.renderer.setPixelRatio(Math.min(dpr, 2.0));
     } else {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer.setPixelRatio(Math.min(dpr, this.isTouchDevice ? 1.5 : 1.75));
     }
   }
 
   public applyGraphicsSettings(settings: GraphicsSettings): void {
     const prevPotato = this.potatoMode;
+    this.graphicsSettings = { ...settings };
     this.potatoMode = Boolean(settings.potatoMode);
-    this.cap30Fps = Boolean(settings.cap30Fps);
+    this.cap30Fps = Boolean(settings.cap30Fps) || settings.fpsLimit === '30';
     this.shadowsEnabled = Boolean(settings.shadows);
+
+    this.sound.setSfxVolume(settings.sfxVolume);
+    this.sound.setMusicVolume(settings.musicVolume);
+    this.renderer.toneMappingExposure = settings.brightness;
 
     this.updateRendererPixelRatio();
 
@@ -1544,12 +1579,12 @@ export class PapaPau3DEngine {
     this.keyLight.castShadow = enableShadows;
     this.renderer.shadowMap.needsUpdate = true;
 
-    // Disable expensive IBL reflections & secondary lights in Modo Batata
-    this.scene.environment = this.potatoMode ? null : (this.envRT?.texture ?? null);
-    this.rimLight.visible = !this.potatoMode;
-    this.playerLight.visible = !this.potatoMode;
-    this.muzzleFlashLight.visible = !this.potatoMode;
-    if (this.potatoMode) {
+    const enableAtmosphere = !this.potatoMode && settings.atmosphereFx;
+    this.scene.environment = enableAtmosphere ? (this.envRT?.texture ?? null) : null;
+    this.rimLight.visible = enableAtmosphere;
+    this.playerLight.visible = enableAtmosphere;
+    this.muzzleFlashLight.visible = enableAtmosphere;
+    if (!enableAtmosphere) {
       this.muzzleFlashLight.intensity = 0;
       this.starfieldPoints.visible = false;
       this.fireflyPoints.visible = false;
@@ -1557,7 +1592,10 @@ export class PapaPau3DEngine {
       this.starfieldPoints.visible = this.phase !== 4;
     }
 
-    this.camera.far = this.potatoMode ? 420 : 1200;
+    const distMap = { short: 420, medium: 900, far: 1450 } as const;
+    this.camera.far = this.potatoMode ? 420 : distMap[settings.renderDistance] ?? 900;
+    this.camera.fov =
+      this.cameraMode === 'first_person' ? settings.firstPersonFov : settings.thirdPersonFov;
     this.camera.updateProjectionMatrix();
 
     if (prevPotato !== this.potatoMode && this.potatoMode) {
@@ -1568,6 +1606,20 @@ export class PapaPau3DEngine {
       if (this.floatingTexts.length > 10) {
         this.floatingTexts.splice(0, this.floatingTexts.length - 10);
       }
+    }
+
+    if (!settings.floatingTextsEnabled) {
+      this.floatingTexts = [];
+      this.hadLabelsLastFrame = false;
+      this.callbacks.onLabelsUpdate([]);
+    }
+    if (!settings.showPlayerTags && this.callbacks.onRemoteTagsUpdate) {
+      this.hadRemoteTagsLastFrame = false;
+      this.callbacks.onRemoteTagsUpdate([]);
+    }
+    if (!settings.showChatBubbles && this.callbacks.onChatBubblesUpdate) {
+      this.hadBubblesLastFrame = false;
+      this.callbacks.onChatBubblesUpdate([]);
     }
   }
 
@@ -4527,8 +4579,13 @@ export class PapaPau3DEngine {
     if (this.gameMode === 'multiplayer') return;
     if (this.unlockedNextPhase === nextPhase || this.phase >= nextPhase) return;
     this.unlockedNextPhase = nextPhase;
-    this.phasePromptOpen = true;
     this.sound.playMilestone();
+    this.triggerHaptic(35);
+    if (this.graphicsSettings.autoAdvancePhase) {
+      this.advanceToUnlockedPhase();
+      return;
+    }
+    this.phasePromptOpen = true;
     this.addFloatingText(
       this.player.x,
       11,
@@ -7914,7 +7971,10 @@ export class PapaPau3DEngine {
       const displayRot = this.isWeaponsUnlocked() ? this.player.aimAngle : this.player.facingAngle;
       this.fixedRearYaw = displayRot + Math.PI;
     }
-    const targetFov = mode === 'first_person' ? 68 : 54;
+    const targetFov =
+      mode === 'first_person'
+        ? this.graphicsSettings.firstPersonFov
+        : this.graphicsSettings.thirdPersonFov;
     const targetNear = mode === 'first_person' ? 0.1 : 0.5;
     if (this.camera.fov !== targetFov || this.camera.near !== targetNear) {
       this.camera.fov = targetFov;
@@ -8032,6 +8092,7 @@ export class PapaPau3DEngine {
     const dashCdMult = this.gameMode === 'solo' ? (this.soloUnlimitedDash || this.noCooldownMode ? 0 : this.soloDashCdMult) : 1.0;
     this.player.dashCooldown = 1.1 * dashCdMult;
     this.sound.playSkill('fury');
+    this.triggerHaptic(18);
     this.createParticles(this.player.x, 1.5, this.player.z, 0xf87171, 12, 18);
   }
 
@@ -9018,8 +9079,23 @@ export class PapaPau3DEngine {
   }
 
   private createParticles(x: number, y: number, z: number, colorHex: number, count: number, speed: number): void {
-    const finalCount = this.potatoMode ? Math.max(1, Math.round(count * 0.4)) : count;
-    const maxParticles = this.potatoMode ? 45 : 180;
+    const density = this.graphicsSettings.particleDensity;
+    if (density === 'off') return;
+    const mult = this.potatoMode
+      ? 0.4
+      : density === 'low'
+        ? 0.45
+        : density === 'high'
+          ? 1.5
+          : 1.0;
+    const finalCount = Math.max(1, Math.round(count * mult));
+    const maxParticles = this.potatoMode
+      ? 45
+      : density === 'low'
+        ? 65
+        : density === 'high'
+          ? 280
+          : 180;
     if (this.particles.length >= maxParticles) return;
 
     let mat = this.particleMaterials.get(colorHex);
@@ -9049,6 +9125,7 @@ export class PapaPau3DEngine {
   }
 
   private addFloatingText(x: number, y: number, z: number, text: string, color: string): void {
+    if (!this.graphicsSettings.floatingTextsEnabled) return;
     const maxTexts = this.potatoMode ? 10 : 28;
     if (this.floatingTexts.length >= maxTexts) {
       this.floatingTexts.shift();
@@ -9815,8 +9892,9 @@ export class PapaPau3DEngine {
 
     // Update Camera (GTA Distances, First-Person View & Fixed Perspectives)
     const visualScale = this.getPlayerVisualScale();
-    const shakeX = this.screenShake > 0 ? (Math.random() - 0.5) * this.screenShake : 0;
-    const shakeZ = this.screenShake > 0 ? (Math.random() - 0.5) * this.screenShake : 0;
+    const shakeMult = this.graphicsSettings.cameraShakeScale;
+    const shakeX = this.screenShake > 0 && shakeMult > 0 ? (Math.random() - 0.5) * this.screenShake * shakeMult : 0;
+    const shakeZ = this.screenShake > 0 && shakeMult > 0 ? (Math.random() - 0.5) * this.screenShake * shakeMult : 0;
     const lowGravCam =
       (this.gameMode === 'multiplayer' && this.netLowGravity) ||
       (this.gameMode === 'solo' && this.soloLowGravity);
@@ -10813,90 +10891,106 @@ export class PapaPau3DEngine {
     }
 
     if (emitLabelsNow && this.gameMode === 'multiplayer' && this.callbacks.onRemoteTagsUpdate) {
-      const tags: RemoteTagLabel[] = [];
-      for (const rp of this.remotePlayers.values()) {
-        if (!rp.state.alive) continue;
-        const sc = this.getPlayerVisualScaleFor(1, rp.state.meters);
-        _v3B.set(rp.x, sc * 4.2 + 0.8, rp.z).project(this.camera);
-        if (_v3B.z < 1 && _v3B.z > -1) {
-          tags.push({
-            id: rp.id,
-            x: (_v3B.x * 0.5 + 0.5) * w,
-            y: (-_v3B.y * 0.5 + 0.5) * h,
-            name: rp.state.name,
-            meters: rp.state.meters,
-            hpPct: Math.max(0, Math.min(100, (rp.state.hp / Math.max(1, rp.state.maxHp)) * 100)),
-            colorCss: rp.state.colorCss,
-            alive: rp.state.alive,
-          });
+      if (!this.graphicsSettings.showPlayerTags) {
+        if (this.hadRemoteTagsLastFrame) {
+          this.hadRemoteTagsLastFrame = false;
+          this.callbacks.onRemoteTagsUpdate([]);
         }
+      } else {
+        const tags: RemoteTagLabel[] = [];
+        for (const rp of this.remotePlayers.values()) {
+          if (!rp.state.alive) continue;
+          const sc = this.getPlayerVisualScaleFor(1, rp.state.meters);
+          _v3B.set(rp.x, sc * 4.2 + 0.8, rp.z).project(this.camera);
+          if (_v3B.z < 1 && _v3B.z > -1) {
+            tags.push({
+              id: rp.id,
+              x: (_v3B.x * 0.5 + 0.5) * w,
+              y: (-_v3B.y * 0.5 + 0.5) * h,
+              name: rp.state.name,
+              meters: rp.state.meters,
+              hpPct: Math.max(0, Math.min(100, (rp.state.hp / Math.max(1, rp.state.maxHp)) * 100)),
+              colorCss: rp.state.colorCss,
+              alive: rp.state.alive,
+            });
+          }
+        }
+        this.hadRemoteTagsLastFrame = tags.length > 0;
+        this.callbacks.onRemoteTagsUpdate(tags);
       }
-      this.callbacks.onRemoteTagsUpdate(tags);
     }
 
     // Roblox-style overhead speech bubbles for local & remote players in multiplayer
     if (this.gameMode === 'multiplayer' && this.callbacks.onChatBubblesUpdate) {
-      const nowMs = Date.now();
-      const BUBBLE_TTL = 5500;
-      const bubbles: ChatBubbleLabel[] = [];
-
-      for (const [pid, list] of this.chatBubblesByPlayer.entries()) {
-        const fresh = list.filter((b) => nowMs - b.createdAt < BUBBLE_TTL);
-        if (fresh.length === 0) {
-          this.chatBubblesByPlayer.delete(pid);
-          continue;
+      if (!this.graphicsSettings.showChatBubbles) {
+        if (this.hadBubblesLastFrame) {
+          this.hadBubblesLastFrame = false;
+          this.callbacks.onChatBubblesUpdate([]);
         }
-        if (fresh.length !== list.length) {
-          this.chatBubblesByPlayer.set(pid, fresh);
-        }
+      } else {
+        const nowMs = Date.now();
+        const BUBBLE_TTL = 5500;
+        const bubbles: ChatBubbleLabel[] = [];
 
-        let wx = 0;
-        let wy = 0;
-        let wz = 0;
-        let visible = false;
+        for (const [pid, list] of this.chatBubblesByPlayer.entries()) {
+          const fresh = list.filter((b) => nowMs - b.createdAt < BUBBLE_TTL);
+          if (fresh.length === 0) {
+            this.chatBubblesByPlayer.delete(pid);
+            continue;
+          }
+          if (fresh.length !== list.length) {
+            this.chatBubblesByPlayer.set(pid, fresh);
+          }
 
-        if (pid === this.netPlayerId && this.netAlive) {
-          const sc = this.getPlayerVisualScaleFor(1, this.player.meters);
-          wx = this.player.x;
-          wy = sc * 4.35 + 1.25;
-          wz = this.player.z;
-          visible = true;
-        } else {
-          const rp = this.remotePlayers.get(pid);
-          if (rp && rp.state.alive) {
-            const sc = this.getPlayerVisualScaleFor(1, rp.state.meters);
-            wx = rp.x;
-            wy = sc * 4.2 + 2.05;
-            wz = rp.z;
+          let wx = 0;
+          let wy = 0;
+          let wz = 0;
+          let visible = false;
+
+          if (pid === this.netPlayerId && this.netAlive) {
+            const sc = this.getPlayerVisualScaleFor(1, this.player.meters);
+            wx = this.player.x;
+            wy = sc * 4.35 + 1.25;
+            wz = this.player.z;
             visible = true;
+          } else {
+            const rp = this.remotePlayers.get(pid);
+            if (rp && rp.state.alive) {
+              const sc = this.getPlayerVisualScaleFor(1, rp.state.meters);
+              wx = rp.x;
+              wy = sc * 4.2 + 2.05;
+              wz = rp.z;
+              visible = true;
+            }
+          }
+
+          if (!visible) continue;
+          _v3B.set(wx, wy, wz).project(this.camera);
+          if (_v3B.z >= 1 || _v3B.z <= -1) continue;
+
+          const baseX = Math.max(88, Math.min(w - 88, (_v3B.x * 0.5 + 0.5) * w));
+          const baseY = Math.max(54, Math.min(h - 60, (-_v3B.y * 0.5 + 0.5) * h));
+          for (let idx = 0; idx < fresh.length; idx++) {
+            const entry = fresh[idx];
+            const stackFromBottom = fresh.length - 1 - idx;
+            const remaining = BUBBLE_TTL - (nowMs - entry.createdAt);
+            const alpha = remaining < 900 ? Math.max(0, remaining / 900) : 1;
+            bubbles.push({
+              id: entry.id,
+              playerId: pid,
+              x: baseX,
+              y: baseY - stackFromBottom * 34,
+              text: entry.text,
+              isAdmin: entry.isAdmin,
+              isOwner: entry.isOwner,
+              colorCss: entry.colorCss,
+              alpha,
+            });
           }
         }
-
-        if (!visible) continue;
-        _v3B.set(wx, wy, wz).project(this.camera);
-        if (_v3B.z >= 1 || _v3B.z <= -1) continue;
-
-        const baseX = Math.max(88, Math.min(w - 88, (_v3B.x * 0.5 + 0.5) * w));
-        const baseY = Math.max(54, Math.min(h - 60, (-_v3B.y * 0.5 + 0.5) * h));
-        for (let idx = 0; idx < fresh.length; idx++) {
-          const entry = fresh[idx];
-          const stackFromBottom = fresh.length - 1 - idx;
-          const remaining = BUBBLE_TTL - (nowMs - entry.createdAt);
-          const alpha = remaining < 900 ? Math.max(0, remaining / 900) : 1;
-          bubbles.push({
-            id: entry.id,
-            playerId: pid,
-            x: baseX,
-            y: baseY - stackFromBottom * 34,
-            text: entry.text,
-            isAdmin: entry.isAdmin,
-            isOwner: entry.isOwner,
-            colorCss: entry.colorCss,
-            alpha,
-          });
-        }
+        this.hadBubblesLastFrame = bubbles.length > 0;
+        this.callbacks.onChatBubblesUpdate(bubbles);
       }
-      this.callbacks.onChatBubblesUpdate(bubbles);
     }
 
     // 20 Hz Network Outbound State Sync (Open Arena = phase 1 locked)
@@ -11126,6 +11220,7 @@ export class PapaPau3DEngine {
       panelToggles: { ...this.panelToggles },
       cameraMode: this.cameraMode,
       pointerLocked: this.pointerLocked,
+      fps: this.currentFps,
       globalTheme: this.globalTheme,
       multiplayer: {
         mode: this.gameMode,
@@ -11307,25 +11402,28 @@ export class PapaPau3DEngine {
     this.pointerActive = true;
     if (this.status !== 'PLAYING') return;
 
+    const mouseSens = this.graphicsSettings.mouseSensitivity;
+    const ySign = this.graphicsSettings.invertLookY ? -1 : 1;
+
     if (this.cameraMode === 'first_person' && this.pointerLocked) {
       const dx = e.movementX || 0;
-      const dy = e.movementY || 0;
-      this.camYaw -= dx * 0.0026;
-      this.fpPitch = Math.max(-0.85, Math.min(0.85, this.fpPitch - dy * 0.0024));
+      const dy = (e.movementY || 0) * ySign;
+      this.camYaw -= dx * 0.0026 * mouseSens;
+      this.fpPitch = Math.max(-0.85, Math.min(0.85, this.fpPitch - dy * 0.0024 * mouseSens));
       return;
     }
 
     if (this.orbitDragActive) {
       const dx = e.clientX - this.orbitDragLastX;
-      const dy = e.clientY - this.orbitDragLastY;
+      const dy = (e.clientY - this.orbitDragLastY) * ySign;
       this.orbitDragLastX = e.clientX;
       this.orbitDragLastY = e.clientY;
       if (this.cameraMode === 'first_person') {
-        this.camYaw -= dx * 0.0052;
-        this.fpPitch = Math.max(-0.85, Math.min(0.85, this.fpPitch - dy * 0.0046));
+        this.camYaw -= dx * 0.0052 * mouseSens;
+        this.fpPitch = Math.max(-0.85, Math.min(0.85, this.fpPitch - dy * 0.0046 * mouseSens));
       } else if (!this.isFixedCameraMode()) {
-        this.camYaw -= dx * 0.0065;
-        this.camPitch = Math.max(0.14, Math.min(1.42, this.camPitch + dy * 0.0055));
+        this.camYaw -= dx * 0.0065 * mouseSens;
+        this.camPitch = Math.max(0.14, Math.min(1.42, this.camPitch + dy * 0.0055 * mouseSens));
       }
     }
   };
@@ -11374,20 +11472,22 @@ export class PapaPau3DEngine {
   private onCanvasTouchMove = (e: TouchEvent): void => {
     if (this.status !== 'PLAYING') return;
     e.preventDefault();
+    const touchSens = this.graphicsSettings.touchSensitivity;
+    const ySign = this.graphicsSettings.invertLookY ? -1 : 1;
     if (this.activeCanvasTouches.size === 1) {
       for (const t of Array.from(e.changedTouches)) {
         const prev = this.activeCanvasTouches.get(t.identifier);
         if (prev) {
           const dx = t.clientX - prev.x;
-          const dy = t.clientY - prev.y;
+          const dy = (t.clientY - prev.y) * ySign;
           prev.x = t.clientX;
           prev.y = t.clientY;
           if (this.cameraMode === 'first_person') {
-            this.camYaw -= dx * 0.0065;
-            this.fpPitch = Math.max(-0.85, Math.min(0.85, this.fpPitch - dy * 0.0055));
+            this.camYaw -= dx * 0.0065 * touchSens;
+            this.fpPitch = Math.max(-0.85, Math.min(0.85, this.fpPitch - dy * 0.0055 * touchSens));
           } else if (!this.isFixedCameraMode()) {
-            this.camYaw -= dx * 0.0075;
-            this.camPitch = Math.max(0.14, Math.min(1.42, this.camPitch + dy * 0.006));
+            this.camYaw -= dx * 0.0075 * touchSens;
+            this.camPitch = Math.max(0.14, Math.min(1.42, this.camPitch + dy * 0.006 * touchSens));
           }
         }
       }
@@ -11474,11 +11574,25 @@ export class PapaPau3DEngine {
   private tick = (): void => {
     if (this.disposed) return;
     const now = performance.now();
-    if (this.cap30Fps && !this.isSoftwareGl && this.lastRenderTime > 0 && now - this.lastRenderTime < 31) {
+    const minFrameMs =
+      this.cap30Fps || this.graphicsSettings.fpsLimit === '30'
+        ? 31
+        : this.graphicsSettings.fpsLimit === '60'
+          ? 15.2
+          : 0;
+    if (minFrameMs > 0 && !this.isSoftwareGl && this.lastRenderTime > 0 && now - this.lastRenderTime < minFrameMs) {
       this.scheduleNextFrame();
       return;
     }
     this.lastRenderTime = now;
+    this.fpsFrames++;
+    if (this.fpsLastSampleAt === 0) {
+      this.fpsLastSampleAt = now;
+    } else if (now - this.fpsLastSampleAt >= 450) {
+      this.currentFps = Math.max(1, Math.round((this.fpsFrames * 1000) / (now - this.fpsLastSampleAt)));
+      this.fpsFrames = 0;
+      this.fpsLastSampleAt = now;
+    }
     if (!this.lastTime) this.lastTime = now;
     const rawDt = (now - this.lastTime) / 1000;
     this.lastTime = now;

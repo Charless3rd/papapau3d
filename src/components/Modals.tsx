@@ -3,20 +3,26 @@ import {
   ArrowRight,
   Backpack,
   Ban,
+  Camera,
   Check,
   ChevronLeft,
   ChevronRight,
+  Crosshair,
   Crown,
+  Eye,
   Flame,
+  Gamepad2,
   Gauge,
   Globe,
   Lock,
   Megaphone,
+  Monitor,
   Music,
   Palette,
   Plus,
   Radio,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   Settings,
@@ -32,7 +38,19 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { GraphicsSettings, isMobileHardware } from '../game/settings';
+import {
+  CrosshairColorMode,
+  CrosshairSize,
+  CrosshairStyle,
+  DEFAULT_GRAPHICS_SETTINGS,
+  FpsTarget,
+  GraphicsSettings,
+  isMobileHardware,
+  ParticleDensityPreset,
+  QualityScale,
+  RenderDistancePreset,
+} from '../game/settings';
+import { getServerBase, isDesktopElectronApp, isNativeCapacitorApp } from '../game/serverConfig';
 import {
   ADMIN_MP_OPTIONS,
   ADMIN_SOLO_OPTIONS,
@@ -46,6 +64,9 @@ import {
   AbuseEventCategory,
   ADMIN_ABUSE_CATEGORIES,
   ADMIN_ABUSE_EVENTS,
+  CAMERA_MODE_META,
+  CAMERA_MODE_ORDER,
+  CameraMode,
   GamePhase,
   GLOBAL_THEME_EVENTS,
   GlobalThemeId,
@@ -2797,11 +2818,15 @@ export const AdminAbuseModal: React.FC<AdminAbuseModalProps> = ({
   );
 };
 
+type SettingsTab = 'graphics' | 'camera' | 'controls' | 'audio' | 'hud';
+
 interface SettingsModalProps {
   settings: GraphicsSettings;
+  cameraMode?: CameraMode;
   muted: boolean;
   musicOn: boolean;
   onUpdateSettings: (next: GraphicsSettings) => void;
+  onSelectCameraMode?: (mode: CameraMode) => void;
   onToggleMute: () => void;
   onToggleMusic: () => void;
   onClose: () => void;
@@ -2809,190 +2834,1132 @@ interface SettingsModalProps {
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
+  cameraMode = 'gta_medium',
   muted,
   musicOn,
   onUpdateSettings,
+  onSelectCameraMode,
   onToggleMute,
   onToggleMusic,
   onClose,
 }) => {
   const isMobile = isMobileHardware();
+  const [activeTab, setActiveTab] = useState<SettingsTab>('graphics');
+  const [updateCheckStatus, setUpdateCheckStatus] = useState<string | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+
+  const currentBuildId =
+    typeof __APP_BUILD_ID__ !== 'undefined' ? __APP_BUILD_ID__ : 'dev';
+  const platformLabel = isNativeCapacitorApp()
+    ? 'App Android (APK Ao Vivo)'
+    : isDesktopElectronApp()
+      ? 'App Windows (EXE Ao Vivo)'
+      : 'Navegador / PWA';
 
   const handleTogglePotato = () => {
     const nextPotato = !settings.potatoMode;
     onUpdateSettings({
+      ...settings,
       potatoMode: nextPotato,
       cap30Fps: nextPotato ? true : false,
+      fpsLimit: nextPotato ? '30' : 'unlimited',
       shadows: nextPotato ? false : true,
+      resolutionScale: nextPotato ? 'low' : 'high',
+      renderDistance: nextPotato ? 'short' : 'medium',
+      particleDensity: nextPotato ? 'low' : 'normal',
+      atmosphereFx: !nextPotato,
     });
   };
 
+  const handleResetDefaults = () => {
+    onUpdateSettings({ ...DEFAULT_GRAPHICS_SETTINGS });
+  };
+
+  const handleCheckSiteUpdate = async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    setUpdateCheckStatus('Consultando servidor ao vivo...');
+    try {
+      const base = getServerBase();
+      const res = await fetch(`${base}/api/version?t=${Date.now()}`, {
+        cache: 'no-store',
+        headers: {
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          Pragma: 'no-cache',
+        },
+      });
+      if (!res.ok) {
+        setUpdateCheckStatus('Servidor não respondeu agora. Tente novamente em instantes.');
+        return;
+      }
+      const data = (await res.json()) as { buildId?: string; builtAt?: string | null };
+      const remoteBuild = data.buildId || 'dev';
+      if (remoteBuild !== 'dev' && currentBuildId !== 'dev' && remoteBuild !== currentBuildId) {
+        setUpdateCheckStatus(`Nova atualização (${remoteBuild}) encontrada! Recarregando...`);
+        try {
+          if ('serviceWorker' in navigator) {
+            const regs = await navigator.serviceWorker.getRegistrations();
+            await Promise.all(regs.map((r) => r.unregister()));
+          }
+          if ('caches' in window) {
+            const keys = await caches.keys();
+            await Promise.all(keys.map((k) => caches.delete(k)));
+          }
+        } catch {
+          // Ignore cache clear issues
+        }
+        window.setTimeout(() => window.location.reload(), 450);
+      } else {
+        setUpdateCheckStatus(
+          `Você já está na versão mais recente (${remoteBuild === 'dev' ? 'Desenvolvimento' : remoteBuild}).`,
+        );
+      }
+    } catch {
+      setUpdateCheckStatus('Sem conexão com o servidor no momento.');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const tabItems: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
+    { id: 'graphics', label: 'Gráficos', icon: <Monitor className="w-3.5 h-3.5" /> },
+    { id: 'camera', label: 'Câmera & Mira', icon: <Camera className="w-3.5 h-3.5" /> },
+    { id: 'controls', label: 'Controles', icon: <Gamepad2 className="w-3.5 h-3.5" /> },
+    { id: 'audio', label: 'Áudio', icon: <Volume2 className="w-3.5 h-3.5" /> },
+    { id: 'hud', label: 'HUD & Sistema', icon: <Eye className="w-3.5 h-3.5" /> },
+  ];
+
+  const previewCrosshairColor =
+    settings.crosshairColor === 'weapon' ? '#facc15' : settings.crosshairColor;
+  const previewCrosshairScale =
+    settings.crosshairSize === 'small' ? 0.8 : settings.crosshairSize === 'large' ? 1.25 : 1;
+
   return (
-    <div className="fixed inset-0 bg-zinc-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-40">
-      <div className="max-w-md w-full max-h-[90vh] overflow-y-auto theme-surface backdrop-blur-md border-2 border-emerald-400/80 rounded-3xl p-4 sm:p-6 text-white shadow-2xl">
-        <div className="flex justify-between items-center mb-4">
-          <div className="flex items-center gap-2.5">
-            <Settings className="w-6 h-6 text-emerald-300 theme-secondary-text" />
-            <div>
-              <h2 className="font-game text-xl sm:text-2xl text-emerald-300 theme-secondary-text leading-none">
-                Configurações
+    <div className="fixed inset-0 bg-zinc-950/85 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 z-40">
+      <div className="max-w-2xl w-full max-h-[92vh] flex flex-col theme-surface backdrop-blur-md border-2 border-emerald-400/80 rounded-3xl p-4 sm:p-6 text-white shadow-2xl">
+        {/* Header */}
+        <div className="flex justify-between items-center gap-3 mb-3 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Settings className="w-6 h-6 text-emerald-300 theme-secondary-text shrink-0" />
+            <div className="min-w-0">
+              <h2 className="font-game text-xl sm:text-2xl text-emerald-300 theme-secondary-text leading-none truncate">
+                Central de Configurações
               </h2>
-              <p className="text-[11px] text-zinc-400 mt-0.5">
-                Desempenho e Áudio neste dispositivo
+              <p className="text-[11px] text-zinc-400 mt-0.5 truncate">
+                Gráficos, Câmera GTA, Mira, Controles, Áudio e Sistema
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-zinc-400 hover:text-white p-1 cursor-pointer"
-            aria-label="Fechar configurações"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleResetDefaults}
+              className="px-2.5 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-game text-zinc-300 flex items-center gap-1 cursor-pointer transition"
+              title="Voltar todas as configurações para o padrão"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Restaurar</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="text-zinc-400 hover:text-white p-1.5 rounded-xl hover:bg-zinc-800 cursor-pointer"
+              aria-label="Fechar configurações"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
-        <div className="space-y-3">
-          {/* Modo Batata (Celular Fraco) */}
-          <div
-            className={`rounded-2xl border-2 p-3.5 transition ${
-              settings.potatoMode
-                ? 'bg-emerald-950/55 border-emerald-400 shadow-[0_0_16px_rgba(52,211,153,0.22)]'
-                : 'theme-card border-zinc-700'
-            }`}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <Smartphone className="w-4 h-4 text-emerald-300 shrink-0" />
-                  <span className="font-game text-base text-white">
-                    Modo Batata (Celular Fraco)
+        {/* Category Tabs */}
+        <div className="flex gap-1.5 overflow-x-auto pb-2 mb-3 border-b border-zinc-800 shrink-0">
+          {tabItems.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-game flex items-center gap-1.5 whitespace-nowrap border transition cursor-pointer ${
+                  active
+                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 shadow-sm'
+                    : 'bg-zinc-900/75 border-zinc-700/70 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800'
+                }`}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Scrollable Tab Content */}
+        <div className="flex-1 overflow-y-auto pr-1 space-y-3">
+          {activeTab === 'graphics' && (
+            <>
+              {/* Modo Batata (Celular Fraco) */}
+              <div
+                className={`rounded-2xl border-2 p-3.5 transition ${
+                  settings.potatoMode
+                    ? 'bg-emerald-950/55 border-emerald-400 shadow-[0_0_16px_rgba(52,211,153,0.22)]'
+                    : 'theme-card border-zinc-700'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <Smartphone className="w-4 h-4 text-emerald-300 shrink-0" />
+                      <span className="font-game text-base text-white">
+                        Modo Batata (Desempenho Máximo)
+                      </span>
+                    </div>
+                    {isMobile && (
+                      <span className="inline-block mt-1 bg-amber-400/15 border border-amber-400/50 text-amber-200 text-[10px] font-bold px-2 py-0.5 rounded-md">
+                        Recomendado para celular
+                      </span>
+                    )}
+                    <p className="text-[11px] text-zinc-300 mt-1.5 leading-relaxed">
+                      Reduz resolução 3D, trava em 30 FPS e desativa sombras, reflexos, estrelas,
+                      vaga-lumes e excesso de partículas para rodar liso em aparelhos fracos.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleTogglePotato}
+                    className={`shrink-0 px-3 py-1.5 rounded-xl font-game text-xs font-bold border transition cursor-pointer active:scale-95 ${
+                      settings.potatoMode
+                        ? 'bg-emerald-400 border-emerald-300 text-zinc-950'
+                        : 'bg-zinc-800 border-zinc-600 text-zinc-200 hover:bg-zinc-700'
+                    }`}
+                  >
+                    {settings.potatoMode ? 'ATIVADO' : 'DESATIVADO'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="theme-card border rounded-2xl p-3.5 space-y-3">
+                <div className="text-[11px] font-game uppercase tracking-wider text-zinc-400">
+                  Qualidade 3D &amp; Desempenho
+                </div>
+
+                {/* Resolução 3D */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-white">Resolução de Renderização 3D</span>
+                    <span className="text-[10px] text-zinc-400">
+                      {settings.potatoMode ? 'Fixa em 0.75x (Batata)' : 'Nitidez do 3D'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(
+                      [
+                        { id: 'low', label: 'Baixa' },
+                        { id: 'medium', label: 'Média' },
+                        { id: 'high', label: 'Alta' },
+                        { id: 'ultra', label: 'Ultra' },
+                      ] as Array<{ id: QualityScale; label: string }>
+                    ).map((opt) => {
+                      const active = settings.resolutionScale === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          disabled={settings.potatoMode}
+                          onClick={() =>
+                            onUpdateSettings({ ...settings, resolutionScale: opt.id })
+                          }
+                          className={`py-1.5 rounded-xl text-[11px] font-game border transition ${
+                            settings.potatoMode
+                              ? 'bg-zinc-900 border-zinc-800 text-zinc-500 cursor-not-allowed'
+                              : active
+                                ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200 cursor-pointer'
+                                : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:bg-zinc-800 cursor-pointer'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Limite de FPS */}
+                <div className="space-y-1.5 pt-2 border-t border-zinc-800">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-white flex items-center gap-1.5">
+                      <Gauge className="w-3.5 h-3.5 text-sky-300" />
+                      Limite de FPS
+                    </span>
+                    <span className="text-[10px] text-zinc-400">Economiza bateria / aquece menos</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'unlimited', label: 'Livre (Máx)' },
+                        { id: '60', label: '60 FPS' },
+                        { id: '30', label: '30 FPS' },
+                      ] as Array<{ id: FpsTarget; label: string }>
+                    ).map((opt) => {
+                      const active = settings.fpsLimit === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdateSettings({
+                              ...settings,
+                              fpsLimit: opt.id,
+                              cap30Fps: opt.id === '30',
+                            })
+                          }
+                          className={`py-1.5 rounded-xl text-[11px] font-game border transition cursor-pointer ${
+                            active
+                              ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                              : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:bg-zinc-800'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Distância de Visão */}
+                <div className="space-y-1.5 pt-2 border-t border-zinc-800">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-white">Distância de Visão</span>
+                    <span className="text-[10px] text-zinc-400">Alcance da câmera no mapa</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'short', label: 'Curta (420m)' },
+                        { id: 'medium', label: 'Média (900m)' },
+                        { id: 'far', label: 'Longa (1450m)' },
+                      ] as Array<{ id: RenderDistancePreset; label: string }>
+                    ).map((opt) => {
+                      const active = settings.renderDistance === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          disabled={settings.potatoMode}
+                          onClick={() =>
+                            onUpdateSettings({ ...settings, renderDistance: opt.id })
+                          }
+                          className={`py-1.5 rounded-xl text-[11px] font-game border transition ${
+                            settings.potatoMode
+                              ? 'bg-zinc-900 border-zinc-800 text-zinc-500 cursor-not-allowed'
+                              : active
+                                ? 'bg-amber-500/25 border-amber-400 text-amber-200 cursor-pointer'
+                                : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:bg-zinc-800 cursor-pointer'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Densidade de Partículas */}
+                <div className="space-y-1.5 pt-2 border-t border-zinc-800">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-white flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-purple-300" />
+                      Densidade de Partículas
+                    </span>
+                    <span className="text-[10px] text-zinc-400">Explosões, fogos e impactos</span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(
+                      [
+                        { id: 'off', label: 'Deslig.' },
+                        { id: 'low', label: 'Baixa' },
+                        { id: 'normal', label: 'Normal' },
+                        { id: 'high', label: 'Alta' },
+                      ] as Array<{ id: ParticleDensityPreset; label: string }>
+                    ).map((opt) => {
+                      const active = settings.particleDensity === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdateSettings({ ...settings, particleDensity: opt.id })
+                          }
+                          className={`py-1.5 rounded-xl text-[11px] font-game border transition cursor-pointer ${
+                            active
+                              ? 'bg-purple-500/25 border-purple-400 text-purple-200'
+                              : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:bg-zinc-800'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Sombras 3D + Atmosfera */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-zinc-800">
+                  <div className="flex items-center justify-between gap-2 bg-zinc-900/70 rounded-xl p-2.5 border border-zinc-800">
+                    <div>
+                      <div className="text-xs font-bold text-white flex items-center gap-1">
+                        <Sun className="w-3.5 h-3.5 text-amber-300" />
+                        Sombras 3D
+                      </div>
+                      <div className="text-[10px] text-zinc-400">Desligar melhora FPS</div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={settings.potatoMode}
+                      onClick={() => onUpdateSettings({ ...settings, shadows: !settings.shadows })}
+                      className={`px-2.5 py-1 rounded-lg font-game text-[11px] font-bold border transition ${
+                        settings.potatoMode
+                          ? 'bg-zinc-900 border-zinc-800 text-zinc-500 cursor-not-allowed'
+                          : settings.shadows
+                            ? 'bg-amber-400 border-amber-300 text-zinc-950 cursor-pointer'
+                            : 'bg-zinc-800 border-zinc-600 text-zinc-300 cursor-pointer'
+                      }`}
+                    >
+                      {!settings.potatoMode && settings.shadows ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 bg-zinc-900/70 rounded-xl p-2.5 border border-zinc-800">
+                    <div>
+                      <div className="text-xs font-bold text-white">Estrelas &amp; Reflexos</div>
+                      <div className="text-[10px] text-zinc-400">Luzes, vaga-lumes e IBL</div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={settings.potatoMode}
+                      onClick={() =>
+                        onUpdateSettings({ ...settings, atmosphereFx: !settings.atmosphereFx })
+                      }
+                      className={`px-2.5 py-1 rounded-lg font-game text-[11px] font-bold border transition ${
+                        settings.potatoMode
+                          ? 'bg-zinc-900 border-zinc-800 text-zinc-500 cursor-not-allowed'
+                          : settings.atmosphereFx
+                            ? 'bg-emerald-400 border-emerald-300 text-zinc-950 cursor-pointer'
+                            : 'bg-zinc-800 border-zinc-600 text-zinc-300 cursor-pointer'
+                      }`}
+                    >
+                      {!settings.potatoMode && settings.atmosphereFx ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Brilho da Cena */}
+                <div className="pt-2 border-t border-zinc-800">
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span className="font-bold text-white">Brilho da Cena 3D</span>
+                    <span className="font-num text-amber-300 font-bold">
+                      {Math.round(settings.brightness * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.75}
+                    max={1.55}
+                    step={0.05}
+                    value={settings.brightness}
+                    onChange={(e) =>
+                      onUpdateSettings({ ...settings, brightness: Number(e.target.value) })
+                    }
+                    className="w-full accent-amber-400 cursor-pointer"
+                  />
+                </div>
+              </div>
+            </>
+          )}
+
+          {activeTab === 'camera' && (
+            <>
+              {/* Seleção Rápida de Câmera */}
+              {onSelectCameraMode && (
+                <div className="theme-card border rounded-2xl p-3.5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-game uppercase tracking-wider text-zinc-400">
+                      Modo de Câmera Ativo (Tecla V)
+                    </span>
+                    <span className="text-[11px] font-game text-sky-300">
+                      {CAMERA_MODE_META[cameraMode]?.label}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {CAMERA_MODE_ORDER.map((mode) => {
+                      const meta = CAMERA_MODE_META[mode];
+                      const active = cameraMode === mode;
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => onSelectCameraMode(mode)}
+                          className={`px-2 py-1.5 rounded-xl text-[11px] font-game border transition cursor-pointer truncate ${
+                            active
+                              ? mode === 'first_person'
+                                ? 'bg-emerald-500/25 border-emerald-400 text-emerald-100'
+                                : meta.group === 'fixed'
+                                  ? 'bg-amber-500/25 border-amber-400 text-amber-100'
+                                  : 'bg-sky-500/25 border-sky-400 text-sky-100'
+                              : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:bg-zinc-800'
+                          }`}
+                        >
+                          {meta.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* FOV e Sensibilidade */}
+              <div className="theme-card border rounded-2xl p-3.5 space-y-3">
+                <div className="text-[11px] font-game uppercase tracking-wider text-zinc-400">
+                  Campo de Visão (FOV) &amp; Giro
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span className="font-bold text-white">FOV 3ª Pessoa (Estilo GTA)</span>
+                    <span className="font-num text-sky-300 font-bold">{settings.thirdPersonFov}°</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={44}
+                    max={75}
+                    step={1}
+                    value={settings.thirdPersonFov}
+                    onChange={(e) =>
+                      onUpdateSettings({ ...settings, thirdPersonFov: Number(e.target.value) })
+                    }
+                    className="w-full accent-sky-400 cursor-pointer"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span className="font-bold text-white">FOV 1ª Pessoa</span>
+                    <span className="font-num text-emerald-300 font-bold">
+                      {settings.firstPersonFov}°
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={55}
+                    max={95}
+                    step={1}
+                    value={settings.firstPersonFov}
+                    onChange={(e) =>
+                      onUpdateSettings({ ...settings, firstPersonFov: Number(e.target.value) })
+                    }
+                    className="w-full accent-emerald-400 cursor-pointer"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span className="font-bold text-white">Sensibilidade do Mouse</span>
+                    <span className="font-num text-amber-300 font-bold">
+                      {settings.mouseSensitivity.toFixed(2)}x
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.3}
+                    max={2.5}
+                    step={0.05}
+                    value={settings.mouseSensitivity}
+                    onChange={(e) =>
+                      onUpdateSettings({ ...settings, mouseSensitivity: Number(e.target.value) })
+                    }
+                    className="w-full accent-amber-400 cursor-pointer"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-zinc-800">
+                  <div className="flex items-center justify-between gap-2 bg-zinc-900/70 rounded-xl p-2.5 border border-zinc-800">
+                    <div>
+                      <div className="text-xs font-bold text-white">Inverter Eixo Y</div>
+                      <div className="text-[10px] text-zinc-400">Olhar vertical invertido</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings({ ...settings, invertLookY: !settings.invertLookY })
+                      }
+                      className={`px-2.5 py-1 rounded-lg font-game text-[11px] font-bold border cursor-pointer transition ${
+                        settings.invertLookY
+                          ? 'bg-sky-400 border-sky-300 text-zinc-950'
+                          : 'bg-zinc-800 border-zinc-600 text-zinc-300'
+                      }`}
+                    >
+                      {settings.invertLookY ? 'SIM' : 'NÃO'}
+                    </button>
+                  </div>
+
+                  <div className="bg-zinc-900/70 rounded-xl p-2.5 border border-zinc-800">
+                    <div className="text-xs font-bold text-white mb-1.5">Tremor da Câmera</div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {[
+                        { v: 0, label: '0%' },
+                        { v: 0.5, label: '50%' },
+                        { v: 1, label: '100%' },
+                        { v: 1.5, label: '150%' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.v}
+                          type="button"
+                          onClick={() =>
+                            onUpdateSettings({ ...settings, cameraShakeScale: opt.v })
+                          }
+                          className={`py-1 rounded-lg text-[10px] font-num font-bold border cursor-pointer ${
+                            settings.cameraShakeScale === opt.v
+                              ? 'bg-amber-400 border-amber-300 text-zinc-950'
+                              : 'bg-zinc-800 border-zinc-700 text-zinc-300'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Personalização da Mira */}
+              <div className="theme-card border rounded-2xl p-3.5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="text-[11px] font-game uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+                    <Crosshair className="w-3.5 h-3.5 text-emerald-300" />
+                    Personalização da Mira
+                  </div>
+                  <div className="w-16 h-12 rounded-xl bg-zinc-950 border border-zinc-700 flex items-center justify-center relative overflow-hidden">
+                    <div
+                      className="relative flex items-center justify-center"
+                      style={{ transform: `scale(${previewCrosshairScale * 0.72})` }}
+                    >
+                      {(settings.crosshairStyle === 'tactical' ||
+                        settings.crosshairStyle === 'circle') && (
+                        <div
+                          className={`${
+                            settings.crosshairStyle === 'circle'
+                              ? 'w-6 h-6 border-2'
+                              : 'w-9 h-9 border opacity-70'
+                          } rounded-full`}
+                          style={{ borderColor: previewCrosshairColor }}
+                        />
+                      )}
+                      {(settings.crosshairStyle === 'tactical' ||
+                        settings.crosshairStyle === 'cross') && (
+                        <>
+                          <div
+                            className="absolute -top-2.5 w-[2px] h-2.5 rounded-full"
+                            style={{ backgroundColor: previewCrosshairColor }}
+                          />
+                          <div
+                            className="absolute -bottom-2.5 w-[2px] h-2.5 rounded-full"
+                            style={{ backgroundColor: previewCrosshairColor }}
+                          />
+                          <div
+                            className="absolute -left-2.5 h-[2px] w-2.5 rounded-full"
+                            style={{ backgroundColor: previewCrosshairColor }}
+                          />
+                          <div
+                            className="absolute -right-2.5 h-[2px] w-2.5 rounded-full"
+                            style={{ backgroundColor: previewCrosshairColor }}
+                          />
+                        </>
+                      )}
+                      <div
+                        className={`rounded-full ${
+                          settings.crosshairStyle === 'dot' ? 'w-2 h-2' : 'w-1 h-1 bg-white'
+                        }`}
+                        style={{
+                          backgroundColor:
+                            settings.crosshairStyle === 'dot' ? previewCrosshairColor : '#ffffff',
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(
+                    [
+                      { id: 'tactical', label: 'Tática' },
+                      { id: 'cross', label: 'Cruz' },
+                      { id: 'dot', label: 'Ponto' },
+                      { id: 'circle', label: 'Círculo' },
+                    ] as Array<{ id: CrosshairStyle; label: string }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onUpdateSettings({ ...settings, crosshairStyle: opt.id })}
+                      className={`py-1.5 rounded-xl text-[11px] font-game border cursor-pointer ${
+                        settings.crosshairStyle === opt.id
+                          ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+                          : 'bg-zinc-900 border-zinc-700 text-zinc-300'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'small', label: 'Pequena' },
+                      { id: 'medium', label: 'Média' },
+                      { id: 'large', label: 'Grande' },
+                    ] as Array<{ id: CrosshairSize; label: string }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onUpdateSettings({ ...settings, crosshairSize: opt.id })}
+                      className={`py-1.5 rounded-xl text-[11px] font-game border cursor-pointer ${
+                        settings.crosshairSize === opt.id
+                          ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                          : 'bg-zinc-900 border-zinc-700 text-zinc-300'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'weapon', label: 'Cor da Arma' },
+                      { id: '#34d399', label: 'Verde' },
+                      { id: '#facc15', label: 'Amarelo' },
+                      { id: '#ef4444', label: 'Vermelho' },
+                      { id: '#38bdf8', label: 'Azul' },
+                      { id: '#ffffff', label: 'Branco' },
+                    ] as Array<{ id: CrosshairColorMode; label: string }>
+                  ).map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => onUpdateSettings({ ...settings, crosshairColor: c.id })}
+                      className={`px-2.5 py-1 rounded-xl text-[11px] font-game border flex items-center gap-1.5 cursor-pointer ${
+                        settings.crosshairColor === c.id
+                          ? 'bg-zinc-800 border-white text-white'
+                          : 'bg-zinc-900 border-zinc-700 text-zinc-300'
+                      }`}
+                    >
+                      <span
+                        className="w-2.5 h-2.5 rounded-full border border-white/40"
+                        style={{
+                          background:
+                            c.id === 'weapon'
+                              ? 'linear-gradient(135deg,#facc15,#38bdf8,#ef4444)'
+                              : c.id,
+                        }}
+                      />
+                      <span>{c.label}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-800">
+                  <div>
+                    <div className="text-xs font-bold text-white">Mira também em 3ª Pessoa</div>
+                    <div className="text-[10px] text-zinc-400">
+                      Mostra mira central nas câmeras GTA além da 1ª Pessoa
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({
+                        ...settings,
+                        showCrosshairThirdPerson: !settings.showCrosshairThirdPerson,
+                      })
+                    }
+                    className={`px-3 py-1 rounded-xl font-game text-[11px] font-bold border cursor-pointer ${
+                      settings.showCrosshairThirdPerson
+                        ? 'bg-emerald-400 border-emerald-300 text-zinc-950'
+                        : 'bg-zinc-800 border-zinc-600 text-zinc-300'
+                    }`}
+                  >
+                    {settings.showCrosshairThirdPerson ? 'ATIVADA' : 'SÓ 1ª PESSOA'}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+
+          {activeTab === 'controls' && (
+            <div className="theme-card border rounded-2xl p-3.5 space-y-3">
+              <div className="text-[11px] font-game uppercase tracking-wider text-zinc-400">
+                Controles Touch, Combate &amp; Progressão
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1">
+                  <span className="font-bold text-white">Sensibilidade Touch (Celular)</span>
+                  <span className="font-num text-emerald-300 font-bold">
+                    {settings.touchSensitivity.toFixed(2)}x
                   </span>
                 </div>
-                {isMobile && (
-                  <span className="inline-block mt-1 bg-amber-400/15 border border-amber-400/50 text-amber-200 text-[10px] font-bold px-2 py-0.5 rounded-md">
-                    Recomendado para celular
+                <input
+                  type="range"
+                  min={0.4}
+                  max={2.2}
+                  step={0.05}
+                  value={settings.touchSensitivity}
+                  onChange={(e) =>
+                    onUpdateSettings({ ...settings, touchSensitivity: Number(e.target.value) })
+                  }
+                  className="w-full accent-emerald-400 cursor-pointer"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1">
+                  <span className="font-bold text-white">Tamanho do Joystick &amp; Botão Touch</span>
+                  <span className="font-num text-sky-300 font-bold">
+                    {Math.round(settings.touchControlScale * 100)}%
                   </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.8}
+                  max={1.3}
+                  step={0.05}
+                  value={settings.touchControlScale}
+                  onChange={(e) =>
+                    onUpdateSettings({ ...settings, touchControlScale: Number(e.target.value) })
+                  }
+                  className="w-full accent-sky-400 cursor-pointer"
+                />
+              </div>
+
+              <div className="space-y-2 pt-2 border-t border-zinc-800">
+                <div className="flex items-center justify-between gap-2 bg-zinc-900/70 rounded-xl p-2.5 border border-zinc-800">
+                  <div>
+                    <div className="text-xs font-bold text-white">Vibração Tátil (Celular)</div>
+                    <div className="text-[10px] text-zinc-400">
+                      Vibra no bote e ao liberar nova fase
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({
+                        ...settings,
+                        vibrationEnabled: !settings.vibrationEnabled,
+                      })
+                    }
+                    className={`px-3 py-1 rounded-xl font-game text-[11px] font-bold border cursor-pointer ${
+                      settings.vibrationEnabled
+                        ? 'bg-emerald-400 border-emerald-300 text-zinc-950'
+                        : 'bg-zinc-800 border-zinc-600 text-zinc-300'
+                    }`}
+                  >
+                    {settings.vibrationEnabled ? 'LIGADA' : 'DESLIGADA'}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 bg-zinc-900/70 rounded-xl p-2.5 border border-zinc-800">
+                  <div>
+                    <div className="text-xs font-bold text-white">Textos Flutuantes de Combate</div>
+                    <div className="text-[10px] text-zinc-400">
+                      Mostra dano, avisos e +metros flutuando no 3D
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({
+                        ...settings,
+                        floatingTextsEnabled: !settings.floatingTextsEnabled,
+                      })
+                    }
+                    className={`px-3 py-1 rounded-xl font-game text-[11px] font-bold border cursor-pointer ${
+                      settings.floatingTextsEnabled
+                        ? 'bg-amber-400 border-amber-300 text-zinc-950'
+                        : 'bg-zinc-800 border-zinc-600 text-zinc-300'
+                    }`}
+                  >
+                    {settings.floatingTextsEnabled ? 'LIGADOS' : 'DESLIGADOS'}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 bg-zinc-900/70 rounded-xl p-2.5 border border-zinc-800">
+                  <div>
+                    <div className="text-xs font-bold text-white flex items-center gap-1">
+                      <Zap className="w-3.5 h-3.5 text-amber-300" />
+                      Avançar Fase Automaticamente (Solo)
+                    </div>
+                    <div className="text-[10px] text-zinc-400">
+                      Entra direto na próxima fase ao vencer o chefão sem precisar clicar
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({
+                        ...settings,
+                        autoAdvancePhase: !settings.autoAdvancePhase,
+                      })
+                    }
+                    className={`px-3 py-1 rounded-xl font-game text-[11px] font-bold border cursor-pointer ${
+                      settings.autoAdvancePhase
+                        ? 'bg-sky-400 border-sky-300 text-zinc-950'
+                        : 'bg-zinc-800 border-zinc-600 text-zinc-300'
+                    }`}
+                  >
+                    {settings.autoAdvancePhase ? 'AUTOMÁTICO' : 'MANUAL'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'audio' && (
+            <div className="theme-card border rounded-2xl p-3.5 space-y-3.5">
+              <div className="text-[11px] font-game uppercase tracking-wider text-zinc-400">
+                Misturador de Áudio
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={onToggleMute}
+                  className={`border rounded-xl py-2.5 px-3 text-xs font-game flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                    !muted
+                      ? 'bg-emerald-950/60 border-emerald-400/60 text-emerald-200'
+                      : 'bg-zinc-900 border-zinc-700 text-red-300'
+                  }`}
+                >
+                  {muted ? (
+                    <VolumeX className="w-4 h-4 text-red-400" />
+                  ) : (
+                    <Volume2 className="w-4 h-4" />
+                  )}
+                  <span>{muted ? 'Efeitos Mutados' : 'Efeitos Ligados'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onToggleMusic}
+                  className={`border rounded-xl py-2.5 px-3 text-xs font-game flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                    musicOn
+                      ? 'bg-emerald-950/60 border-emerald-400/60 text-emerald-200'
+                      : 'bg-zinc-900 border-zinc-700 text-zinc-400'
+                  }`}
+                >
+                  <Music className="w-4 h-4" />
+                  <span>{musicOn ? 'Música Ligada' : 'Música Desligada'}</span>
+                </button>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1">
+                  <span className="font-bold text-white">Volume dos Efeitos (Tiros, Mordida, Skills)</span>
+                  <span className="font-num text-emerald-300 font-bold">
+                    {Math.round(settings.sfxVolume * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={settings.sfxVolume}
+                  onChange={(e) =>
+                    onUpdateSettings({ ...settings, sfxVolume: Number(e.target.value) })
+                  }
+                  className="w-full accent-emerald-400 cursor-pointer"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1">
+                  <span className="font-bold text-white">Volume da Música de Fundo</span>
+                  <span className="font-num text-amber-300 font-bold">
+                    {Math.round(settings.musicVolume * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={settings.musicVolume}
+                  onChange={(e) =>
+                    onUpdateSettings({ ...settings, musicVolume: Number(e.target.value) })
+                  }
+                  className="w-full accent-amber-400 cursor-pointer"
+                />
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'hud' && (
+            <>
+              <div className="theme-card border rounded-2xl p-3.5 space-y-2.5">
+                <div className="text-[11px] font-game uppercase tracking-wider text-zinc-400">
+                  Interface em Partida
+                </div>
+
+                <div className="flex items-center justify-between gap-2 bg-zinc-900/70 rounded-xl p-2.5 border border-zinc-800">
+                  <div>
+                    <div className="text-xs font-bold text-white">Mostrar Contador de FPS</div>
+                    <div className="text-[10px] text-zinc-400">
+                      Exibe FPS em tempo real no topo esquerdo
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({ ...settings, showFpsCounter: !settings.showFpsCounter })
+                    }
+                    className={`px-3 py-1 rounded-xl font-game text-[11px] font-bold border cursor-pointer ${
+                      settings.showFpsCounter
+                        ? 'bg-emerald-400 border-emerald-300 text-zinc-950'
+                        : 'bg-zinc-800 border-zinc-600 text-zinc-300'
+                    }`}
+                  >
+                    {settings.showFpsCounter ? 'VISÍVEL' : 'OCULTO'}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 bg-zinc-900/70 rounded-xl p-2.5 border border-zinc-800">
+                  <div>
+                    <div className="text-xs font-bold text-white">Nomes &amp; HP sobre Jogadores (MP)</div>
+                    <div className="text-[10px] text-zinc-400">
+                      Exibe nick, metros e vida dos rivais na arena
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({ ...settings, showPlayerTags: !settings.showPlayerTags })
+                    }
+                    className={`px-3 py-1 rounded-xl font-game text-[11px] font-bold border cursor-pointer ${
+                      settings.showPlayerTags
+                        ? 'bg-sky-400 border-sky-300 text-zinc-950'
+                        : 'bg-zinc-800 border-zinc-600 text-zinc-300'
+                    }`}
+                  >
+                    {settings.showPlayerTags ? 'LIGADO' : 'OCULTO'}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 bg-zinc-900/70 rounded-xl p-2.5 border border-zinc-800">
+                  <div>
+                    <div className="text-xs font-bold text-white">Balões de Chat sobre a Cabeça</div>
+                    <div className="text-[10px] text-zinc-400">
+                      Mostra mensagens flutuando sobre os personagens
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({ ...settings, showChatBubbles: !settings.showChatBubbles })
+                    }
+                    className={`px-3 py-1 rounded-xl font-game text-[11px] font-bold border cursor-pointer ${
+                      settings.showChatBubbles
+                        ? 'bg-sky-400 border-sky-300 text-zinc-950'
+                        : 'bg-zinc-800 border-zinc-600 text-zinc-300'
+                    }`}
+                  >
+                    {settings.showChatBubbles ? 'LIGADO' : 'OCULTO'}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 bg-zinc-900/70 rounded-xl p-2.5 border border-zinc-800">
+                  <div>
+                    <div className="text-xs font-bold text-white">HUD Limpa / Compacta</div>
+                    <div className="text-[10px] text-zinc-400">
+                      Oculta dicas secundárias de câmera e rótulo da mira
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({ ...settings, compactHud: !settings.compactHud })
+                    }
+                    className={`px-3 py-1 rounded-xl font-game text-[11px] font-bold border cursor-pointer ${
+                      settings.compactHud
+                        ? 'bg-amber-400 border-amber-300 text-zinc-950'
+                        : 'bg-zinc-800 border-zinc-600 text-zinc-300'
+                    }`}
+                  >
+                    {settings.compactHud ? 'COMPACTA' : 'COMPLETA'}
+                  </button>
+                </div>
+
+                <div className="pt-1">
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span className="font-bold text-white">Opacidade da HUD</span>
+                    <span className="font-num text-emerald-300 font-bold">
+                      {Math.round(settings.hudOpacity * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.6}
+                    max={1}
+                    step={0.05}
+                    value={settings.hudOpacity}
+                    onChange={(e) =>
+                      onUpdateSettings({ ...settings, hudOpacity: Number(e.target.value) })
+                    }
+                    className="w-full accent-emerald-400 cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              {/* Sistema & Auto-Update Ao Vivo */}
+              <div className="theme-card border border-sky-400/40 rounded-2xl p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-game text-sky-300">
+                      Plataforma &amp; Atualização Automática
+                    </div>
+                    <div className="text-[11px] text-zinc-300 mt-0.5">
+                      {platformLabel} · Build:{' '}
+                      <span className="font-num text-amber-300 font-bold">{currentBuildId}</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={checkingUpdate}
+                    onClick={() => void handleCheckSiteUpdate()}
+                    className="px-3 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/70 text-sky-200 font-game text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                    <span>Verificar Atualização</span>
+                  </button>
+                </div>
+                {updateCheckStatus && (
+                  <p className="text-[11px] text-emerald-300 bg-zinc-950/70 border border-zinc-800 rounded-xl px-2.5 py-1.5">
+                    {updateCheckStatus}
+                  </p>
                 )}
-                <p className="text-[11px] text-zinc-300 mt-1.5 leading-relaxed">
-                  Reduz resolução 3D, desativa sombras, reflexos, estrelas, vaga-lumes e diminui
-                  partículas e entidades para rodar liso em aparelhos mais fracos.
-                </p>
               </div>
-              <button
-                type="button"
-                onClick={handleTogglePotato}
-                className={`shrink-0 px-3 py-1.5 rounded-xl font-game text-xs font-bold border transition cursor-pointer active:scale-95 ${
-                  settings.potatoMode
-                    ? 'bg-emerald-400 border-emerald-300 text-zinc-950'
-                    : 'bg-zinc-800 border-zinc-600 text-zinc-200 hover:bg-zinc-700'
-                }`}
-              >
-                {settings.potatoMode ? 'ATIVADO' : 'DESATIVADO'}
-              </button>
-            </div>
-          </div>
-
-          {/* Ajustes Gráficos Individuais */}
-          <div className="theme-card border rounded-2xl p-3 space-y-2.5">
-            <div className="text-[11px] font-game uppercase tracking-wider text-zinc-400">
-              Gráficos & FPS
-            </div>
-
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2 min-w-0">
-                <Gauge className="w-4 h-4 text-sky-300 shrink-0" />
-                <div>
-                  <div className="text-xs font-bold text-white">Travar em 30 FPS</div>
-                  <div className="text-[10px] text-zinc-400">
-                    Economiza bateria e reduz aquecimento
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => onUpdateSettings({ ...settings, cap30Fps: !settings.cap30Fps })}
-                className={`shrink-0 px-3 py-1 rounded-xl font-game text-[11px] font-bold border transition cursor-pointer ${
-                  settings.cap30Fps
-                    ? 'bg-sky-400 border-sky-300 text-zinc-950'
-                    : 'bg-zinc-800 border-zinc-600 text-zinc-300 hover:bg-zinc-700'
-                }`}
-              >
-                {settings.cap30Fps ? '30 FPS' : 'LIVRE'}
-              </button>
-            </div>
-
-            <div className="flex items-center justify-between gap-3 pt-2 border-t border-zinc-800">
-              <div className="flex items-center gap-2 min-w-0">
-                <Sun className="w-4 h-4 text-amber-300 shrink-0" />
-                <div>
-                  <div className="text-xs font-bold text-white">Sombras 3D</div>
-                  <div className="text-[10px] text-zinc-400">
-                    {settings.potatoMode
-                      ? 'Desativado automaticamente no Modo Batata'
-                      : 'Desligar melhora bastante o FPS'}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={settings.potatoMode}
-                onClick={() => onUpdateSettings({ ...settings, shadows: !settings.shadows })}
-                className={`shrink-0 px-3 py-1 rounded-xl font-game text-[11px] font-bold border transition ${
-                  settings.potatoMode
-                    ? 'bg-zinc-900 border-zinc-800 text-zinc-500 cursor-not-allowed'
-                    : settings.shadows
-                      ? 'bg-amber-400 border-amber-300 text-zinc-950 cursor-pointer'
-                      : 'bg-zinc-800 border-zinc-600 text-zinc-300 hover:bg-zinc-700 cursor-pointer'
-                }`}
-              >
-                {!settings.potatoMode && settings.shadows ? 'LIGADAS' : 'DESLIGADAS'}
-              </button>
-            </div>
-          </div>
-
-          {/* Áudio */}
-          <div className="theme-card border rounded-2xl p-3 space-y-2.5">
-            <div className="text-[11px] font-game uppercase tracking-wider text-zinc-400">
-              Áudio
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={onToggleMute}
-                className={`border rounded-xl py-2 px-3 text-xs font-game flex items-center justify-center gap-1.5 cursor-pointer transition ${
-                  !muted
-                    ? 'bg-emerald-950/60 border-emerald-400/60 text-emerald-200'
-                    : 'bg-zinc-900 border-zinc-700 text-red-300'
-                }`}
-              >
-                {muted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4" />}
-                <span>{muted ? 'Som Mutado' : 'Som Ligado'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={onToggleMusic}
-                className={`border rounded-xl py-2 px-3 text-xs font-game flex items-center justify-center gap-1.5 cursor-pointer transition ${
-                  musicOn
-                    ? 'bg-emerald-950/60 border-emerald-400/60 text-emerald-200'
-                    : 'bg-zinc-900 border-zinc-700 text-zinc-400'
-                }`}
-              >
-                <Music className="w-4 h-4" />
-                <span>{musicOn ? 'Música On' : 'Música Off'}</span>
-              </button>
-            </div>
-          </div>
+            </>
+          )}
         </div>
 
-        <p className="text-[10px] text-zinc-400 text-center mt-3">
-          Salvo localmente apenas neste dispositivo.
+        <p className="text-[10px] text-zinc-400 text-center mt-2.5 shrink-0">
+          Preferências salvas automaticamente neste dispositivo.
         </p>
 
         <button
           type="button"
           onClick={onClose}
-          className="btn-arcade w-full mt-3 py-2.5 rounded-xl font-game text-sm font-bold cursor-pointer"
+          className="btn-arcade w-full mt-2.5 py-2.5 rounded-xl font-game text-sm font-bold cursor-pointer shrink-0"
         >
           Pronto
         </button>

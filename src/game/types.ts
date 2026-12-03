@@ -478,6 +478,7 @@ export interface HudSnapshot {
   weaponsPhase1: boolean;
   cameraMode: CameraMode;
   pointerLocked: boolean;
+  fps: number;
   globalTheme: ActiveGlobalThemeState | null;
   multiplayer: MultiplayerHudState;
 }

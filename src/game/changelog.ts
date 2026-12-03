@@ -18,6 +18,14 @@ export const CHANGELOG_CATEGORIES: ChangelogCategory[] = [
 
 export const GAME_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.10.0',
+    date: '03/12',
+    area: 'Sistema',
+    title: 'Central Completa de Configurações (25+ Opções)',
+    details:
+      'Aba de Configurações reformulada com 5 seções (Gráficos, Câmera & Mira, Controles, Áudio e HUD & Sistema): escolha resolução 3D, FPS (Livre/60/30), distância de visão, densidade de partículas, brilho, FOV, sensibilidade mouse/touch, inversão do eixo Y, tremor da câmera, estilo/tamanho/cor da mira, volumes separados de SFX e música, contador de FPS, opacidade da HUD e verificador manual de atualização ao vivo.',
+  },
+  {
     version: '2.9.0',
     date: '03/12',
     area: 'Sistema',

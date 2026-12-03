@@ -48,6 +48,7 @@ import {
   SkillSlot,
   WEAPONS,
 } from '../game/types';
+import { DEFAULT_GRAPHICS_SETTINGS, GraphicsSettings } from '../game/settings';
 import { WeaponWheel } from './WeaponWheel';
 
 interface GameHUDProps {
@@ -55,6 +56,7 @@ interface GameHUDProps {
   muted: boolean;
   musicOn: boolean;
   potatoMode?: boolean;
+  graphicsSettings?: GraphicsSettings;
   weaponWheelOpen: boolean;
   onToggleWeaponWheel: () => void;
   onCloseWeaponWheel: () => void;
@@ -133,6 +135,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   muted,
   musicOn,
   potatoMode = false,
+  graphicsSettings = DEFAULT_GRAPHICS_SETTINGS,
   weaponWheelOpen,
   onToggleWeaponWheel,
   onCloseWeaponWheel,
@@ -361,11 +364,27 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const unlockedMeta = !isMp && hud.unlockedNextPhase ? PHASE_META[hud.unlockedNextPhase] : null;
   const isAdminWeapon = Boolean(WEAPONS[hud.weaponIndex]?.adminOnly);
   const themeUi = hud.globalTheme ? getGlobalThemeDef(hud.globalTheme.id)?.ui ?? null : null;
+  const showCrosshairNow =
+    hud.cameraMode === 'first_person' ||
+    (graphicsSettings.showCrosshairThirdPerson && !hud.cameraMode.startsWith('fixed_'));
+  const resolvedCrosshairColor =
+    graphicsSettings.crosshairColor === 'weapon'
+      ? isArmed
+        ? activeWeaponColor
+        : '#34d399'
+      : graphicsSettings.crosshairColor;
+  const crosshairSizeScale =
+    graphicsSettings.crosshairSize === 'small'
+      ? 0.78
+      : graphicsSettings.crosshairSize === 'large'
+        ? 1.28
+        : 1.0;
 
   return (
     <>
       {/* Top Perimeter Bar */}
       <div
+        style={{ opacity: graphicsSettings.hudOpacity }}
         className={`fixed top-0 left-0 w-full ${
           vp.isShortLandscape ? 'p-1.5 px-2.5' : 'p-2.5 sm:p-4'
         } flex justify-between items-start gap-2 pointer-events-none z-20`}
@@ -406,6 +425,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 {primaryValue}
               </div>
             </div>
+            {graphicsSettings.showFpsCounter && (
+              <div className="ml-1 px-1.5 py-0.5 rounded-lg bg-zinc-950/80 border border-emerald-400/40 font-num text-[10px] font-bold text-emerald-300 shrink-0">
+                {hud.fps} FPS
+              </div>
+            )}
           </div>
 
           {!vp.isShortLandscape && (
@@ -1025,92 +1049,105 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       </div>
 
-      {/* First-Person Precision Crosshair (Mira de Armas e Bote em 1ª Pessoa) */}
-      {hud.cameraMode === 'first_person' && (
+      {/* Configurable Precision Crosshair (1ª Pessoa ou 3ª Pessoa opcional) */}
+      {showCrosshairNow && (
         <div className="fixed inset-0 pointer-events-none z-10 flex items-center justify-center">
-          {isArmed ? (
-            <div className="relative flex items-center justify-center">
-              {/* Outer subtle tactical ring */}
+          <div
+            className="relative flex items-center justify-center"
+            style={{ transform: `scale(${crosshairSizeScale})` }}
+          >
+            {(graphicsSettings.crosshairStyle === 'tactical' ||
+              graphicsSettings.crosshairStyle === 'circle') && (
               <div
-                className="w-10 h-10 rounded-full border opacity-60"
+                className={`${
+                  graphicsSettings.crosshairStyle === 'circle' ? 'w-7 h-7 border-2' : 'w-10 h-10 border opacity-65'
+                } rounded-full`}
                 style={{
-                  borderColor: activeWeaponColor,
-                  boxShadow: `0 0 10px ${activeWeaponColor}55, inset 0 0 6px rgba(0,0,0,0.65)`,
+                  borderColor: resolvedCrosshairColor,
+                  boxShadow: `0 0 10px ${resolvedCrosshairColor}55, inset 0 0 6px rgba(0,0,0,0.65)`,
                 }}
               />
-              {/* Top tick */}
-              <div
-                className="absolute -top-3 w-[2.5px] h-3 rounded-full"
-                style={{
-                  backgroundColor: activeWeaponColor,
-                  boxShadow: '0 0 3px #000, 0 0 6px rgba(0,0,0,0.9)',
-                }}
-              />
-              {/* Bottom tick */}
-              <div
-                className="absolute -bottom-3 w-[2.5px] h-3 rounded-full"
-                style={{
-                  backgroundColor: activeWeaponColor,
-                  boxShadow: '0 0 3px #000, 0 0 6px rgba(0,0,0,0.9)',
-                }}
-              />
-              {/* Left tick */}
-              <div
-                className="absolute -left-3 h-[2.5px] w-3 rounded-full"
-                style={{
-                  backgroundColor: activeWeaponColor,
-                  boxShadow: '0 0 3px #000, 0 0 6px rgba(0,0,0,0.9)',
-                }}
-              />
-              {/* Right tick */}
-              <div
-                className="absolute -right-3 h-[2.5px] w-3 rounded-full"
-                style={{
-                  backgroundColor: activeWeaponColor,
-                  boxShadow: '0 0 3px #000, 0 0 6px rgba(0,0,0,0.9)',
-                }}
-              />
-              {/* Center dot */}
-              <div
-                className="absolute w-1.5 h-1.5 rounded-full bg-white"
-                style={{
-                  boxShadow: `0 0 4px #000, 0 0 8px ${activeWeaponColor}`,
-                }}
-              />
+            )}
+            {(graphicsSettings.crosshairStyle === 'tactical' ||
+              graphicsSettings.crosshairStyle === 'cross') && (
+              <>
+                <div
+                  className="absolute -top-3 w-[2.5px] h-3 rounded-full"
+                  style={{
+                    backgroundColor: resolvedCrosshairColor,
+                    boxShadow: '0 0 3px #000, 0 0 6px rgba(0,0,0,0.9)',
+                  }}
+                />
+                <div
+                  className="absolute -bottom-3 w-[2.5px] h-3 rounded-full"
+                  style={{
+                    backgroundColor: resolvedCrosshairColor,
+                    boxShadow: '0 0 3px #000, 0 0 6px rgba(0,0,0,0.9)',
+                  }}
+                />
+                <div
+                  className="absolute -left-3 h-[2.5px] w-3 rounded-full"
+                  style={{
+                    backgroundColor: resolvedCrosshairColor,
+                    boxShadow: '0 0 3px #000, 0 0 6px rgba(0,0,0,0.9)',
+                  }}
+                />
+                <div
+                  className="absolute -right-3 h-[2.5px] w-3 rounded-full"
+                  style={{
+                    backgroundColor: resolvedCrosshairColor,
+                    boxShadow: '0 0 3px #000, 0 0 6px rgba(0,0,0,0.9)',
+                  }}
+                />
+              </>
+            )}
+            <div
+              className={`absolute rounded-full ${
+                graphicsSettings.crosshairStyle === 'dot' ? 'w-2.5 h-2.5' : 'w-1.5 h-1.5 bg-white'
+              }`}
+              style={{
+                backgroundColor:
+                  graphicsSettings.crosshairStyle === 'dot' ? resolvedCrosshairColor : '#ffffff',
+                boxShadow: `0 0 4px #000, 0 0 8px ${resolvedCrosshairColor}`,
+              }}
+            />
+            {isArmed && !graphicsSettings.compactHud && hud.cameraMode === 'first_person' && (
               <div
                 className="absolute top-12 whitespace-nowrap text-[10px] font-game tracking-wide px-2 py-0.5 rounded bg-zinc-950/65 border border-white/15"
-                style={{ color: activeWeaponColor }}
+                style={{ color: resolvedCrosshairColor }}
               >
                 {hud.weaponName}
               </div>
-            </div>
-          ) : (
-            <div className="relative flex items-center justify-center">
-              <div className="w-6 h-6 rounded-full border-2 border-emerald-300/75 shadow-[0_0_8px_rgba(0,0,0,0.85)]" />
-              <div className="absolute w-1.5 h-1.5 rounded-full bg-white shadow-[0_0_4px_#000]" />
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
 
       {/* Active First-Person Hint, Global Theme & Room Admin Abuse Event Pills */}
-      {((hud.cameraMode === 'first_person' && !vp.isTouchDevice && !hud.pointerLocked) ||
+      {((!graphicsSettings.compactHud &&
+        hud.cameraMode === 'first_person' &&
+        !vp.isTouchDevice &&
+        !hud.pointerLocked) ||
         hud.globalTheme ||
         (isMp && activeEvent && eventRemainingSec > 0)) && (
         <div
+          style={{ opacity: graphicsSettings.hudOpacity }}
           className={`fixed ${
             vp.isShortLandscape ? 'top-2' : 'top-14 sm:top-16'
           } left-1/2 -translate-x-1/2 z-20 pointer-events-none max-w-[92vw] flex flex-col items-center gap-1.5`}
         >
-          {hud.cameraMode === 'first_person' && !vp.isTouchDevice && !hud.pointerLocked && (
-            <div className="bg-emerald-950/85 border border-emerald-400/75 rounded-xl px-3.5 py-1 shadow-xl flex items-center gap-2 text-[11px] sm:text-xs text-emerald-100">
-              <Crosshair className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-              <span className="font-game font-bold text-emerald-200">1ª PESSOA</span>
-              <span className="text-emerald-100/85">
-                · Clique no jogo p/ mirar com o mouse (ESC solta) ou arraste c/ botão direito · V troca câmera
-              </span>
-            </div>
-          )}
+          {!graphicsSettings.compactHud &&
+            hud.cameraMode === 'first_person' &&
+            !vp.isTouchDevice &&
+            !hud.pointerLocked && (
+              <div className="bg-emerald-950/85 border border-emerald-400/75 rounded-xl px-3.5 py-1 shadow-xl flex items-center gap-2 text-[11px] sm:text-xs text-emerald-100">
+                <Crosshair className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                <span className="font-game font-bold text-emerald-200">1ª PESSOA</span>
+                <span className="text-emerald-100/85">
+                  · Clique no jogo p/ mirar com o mouse (ESC solta) ou arraste c/ botão direito · V troca câmera
+                </span>
+              </div>
+            )}
           {hud.globalTheme && (
             <div
               style={{ borderColor: hud.globalTheme.accent }}
@@ -1474,6 +1511,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* Touch Controls (Visible on ALL touch devices including tablets >= 1024px, or compact viewports) */}
       {(vp.isTouchDevice || vp.isCompact) && (
         <div
+          style={{ opacity: graphicsSettings.hudOpacity }}
           className={`fixed ${
             vp.isShortLandscape
               ? 'bottom-1.5 px-2'
@@ -1489,6 +1527,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           {/* Left Movement Joystick */}
           <div
             ref={joyRef}
+            style={{
+              transform: `scale(${graphicsSettings.touchControlScale})`,
+              transformOrigin: 'bottom left',
+            }}
             onTouchStart={(e) => {
               e.preventDefault();
               const t = e.changedTouches[0];
@@ -1520,7 +1562,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
 
           {/* Right Dual-Action Pad + Weapon Wheel Trigger */}
-          <div className="flex flex-col items-end gap-1.5 pointer-events-auto">
+          <div
+            style={{
+              transform: `scale(${graphicsSettings.touchControlScale})`,
+              transformOrigin: 'bottom right',
+            }}
+            className="flex flex-col items-end gap-1.5 pointer-events-auto"
+          >
             {isArmed && (
               <div className="flex items-center gap-1.5">
                 <button

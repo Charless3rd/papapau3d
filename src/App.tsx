@@ -129,6 +129,7 @@ const INITIAL_HUD: HudSnapshot = {
   weaponsPhase1: false,
   cameraMode: 'gta_medium',
   pointerLocked: false,
+  fps: 60,
   globalTheme: null,
   multiplayer: {
     mode: 'solo',
@@ -990,6 +991,7 @@ export default function App() {
           muted={muted}
           musicOn={musicOn}
           potatoMode={graphicsSettings.potatoMode}
+          graphicsSettings={graphicsSettings}
           weaponWheelOpen={weaponWheelOpen}
           onToggleWeaponWheel={() => {
             if (!hud.weaponsUnlocked) return;
@@ -1703,9 +1705,11 @@ export default function App() {
       {showSettings && (
         <SettingsModal
           settings={graphicsSettings}
+          cameraMode={hud.cameraMode}
           muted={muted}
           musicOn={musicOn}
           onUpdateSettings={handleUpdateGraphicsSettings}
+          onSelectCameraMode={(mode) => engineRef.current?.setCameraMode(mode)}
           onToggleMute={() => {
             const eng = engineRef.current;
             if (!eng) return;
