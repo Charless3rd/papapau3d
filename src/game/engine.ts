@@ -79,6 +79,11 @@ import {
   HunterType,
   PapaPauRig,
 } from './models';
+import {
+  createEnemyEventCosmeticGroup,
+  EnemyEventStyle,
+  getEnemyEventStyle,
+} from './enemyEventStyles';
 import { AdminSyncPayload, MultiplayerClient } from './net';
 import {
   AbuseEventTheme,
@@ -3728,7 +3733,7 @@ export class PapaPau3DEngine {
     mesh.position.set(pos.x, 0, pos.z);
     this.actorsGroup.add(mesh);
 
-    this.sponges.push({
+    const ent: SpongeEntity = {
       x: pos.x,
       z: pos.z,
       vx: (Math.random() - 0.5) * (swarmScale ? 16 : 8),
@@ -3739,7 +3744,12 @@ export class PapaPau3DEngine {
       panicked: false,
       animPhase: Math.random() * Math.PI * 2,
       mesh,
-    });
+    };
+    this.sponges.push(ent);
+    const activeKey = this.getActiveEnemyVisualKey();
+    if (activeKey) {
+      this.applyEventVisualToSponge(ent, activeKey, getEnemyEventStyle(activeKey));
+    }
   }
 
   private spawnHunter(armedSquad: boolean, forcedType?: HunterType): void {
@@ -3792,7 +3802,7 @@ export class PapaPau3DEngine {
     rig.group.position.set(pos.x, 0, pos.z);
     this.actorsGroup.add(rig.group);
 
-    this.hunters.push({
+    const hunterEnt: HunterEntity = {
       x: pos.x,
       z: pos.z,
       vx: 0,
@@ -3809,7 +3819,12 @@ export class PapaPau3DEngine {
       bodyMat: rig.bodyMat,
       baseColorHex: rig.baseColorHex,
       rotorGroup: rig.rotorGroup,
-    });
+    };
+    this.hunters.push(hunterEnt);
+    const activeKey = this.getActiveEnemyVisualKey();
+    if (activeKey) {
+      this.applyEventVisualToHunter(hunterEnt, activeKey, getEnemyEventStyle(activeKey));
+    }
   }
 
   private spawnCityVehicle(forcedType?: VehicleEntity['type']): void {
@@ -3868,7 +3883,7 @@ export class PapaPau3DEngine {
       mecha: 0x475569,
     };
 
-    this.vehicles.push({
+    const vehEnt: VehicleEntity = {
       x,
       z,
       vx: 0,
@@ -3885,7 +3900,12 @@ export class PapaPau3DEngine {
       bodyMat,
       baseColorHex: colorMap[type],
       rotor,
-    });
+    };
+    this.vehicles.push(vehEnt);
+    const activeKey = this.getActiveEnemyVisualKey();
+    if (activeKey) {
+      this.applyEventVisualToVehicle(vehEnt, activeKey, getEnemyEventStyle(activeKey));
+    }
   }
 
   private spawnLootDrop(fx?: number, fz?: number, forcedId?: ItemId, netId?: string): void {
@@ -4316,6 +4336,10 @@ export class PapaPau3DEngine {
       };
     }
 
+    const activeKey = this.getActiveEnemyVisualKey();
+    if (activeKey && this.boss) {
+      this.applyEventVisualToBoss(this.boss, activeKey, getEnemyEventStyle(activeKey));
+    }
     this.sound.playMilestone();
     this.screenShake = 1.6;
     this.addFloatingText(this.player.x, 8, this.player.z, `${cfg.name} INVADIU A ÁREA!`, '#f87171');
@@ -5205,6 +5229,7 @@ export class PapaPau3DEngine {
     this.hemiLight.color.setHex(t.sky);
     this.hemiLight.groundColor.setHex(t.gnd);
     this.keyLight.color.setHex(t.key);
+    this.rethemeAllEnemies();
     if (!silent) {
       this.sound.playMilestone();
       this.addFloatingText(this.player.x, 8, this.player.z, `CLIMA: ${t.label.toUpperCase()}!`, '#38bdf8');
@@ -5261,6 +5286,7 @@ export class PapaPau3DEngine {
     outerMat.emissive.setHex(0x000000);
     outerMat.emissiveIntensity = 0;
     this.rethemeWorldObjects(null);
+    this.rethemeAllEnemies();
 
     if (this.gameMode === 'multiplayer') {
       floorMat.map = this.forestFloorTex;
@@ -5572,9 +5598,260 @@ export class PapaPau3DEngine {
     ffMat.size = def.world.firefliesSize;
 
     this.rethemeWorldObjects(def);
+    this.rethemeAllEnemies();
 
     if (!this.netActiveEvent) {
       this.applyEventAtmosphere(def.theme, def.particleMode, silent);
+    }
+  }
+
+  private getActiveEnemyVisualKey(): string | null {
+    if (this.netActiveEvent && this.netActiveEvent.id !== 'ev_stop_events' && this.netActiveEvent.theme !== 'night') {
+      return this.netActiveEvent.theme;
+    }
+    if (this.globalTheme) {
+      return this.globalTheme.id;
+    }
+    if (this.currentEventTheme && this.currentEventTheme !== 'night') {
+      return this.currentEventTheme;
+    }
+    return null;
+  }
+
+  private applyEventStyleToGroup(
+    group: THREE.Group,
+    eventKey: string | null,
+    style: EnemyEventStyle | null,
+    anchor: { x?: number; y: number; z?: number; scale: number },
+    primaryMat?: THREE.MeshStandardMaterial,
+    defaultPrimaryHex?: number,
+    onUpdatePrimaryHex?: (hex: number) => void,
+  ): void {
+    const appliedKey = group.userData.__eventAppliedKey ?? null;
+    if (appliedKey === eventKey) return;
+    group.userData.__eventAppliedKey = eventKey;
+
+    if (typeof defaultPrimaryHex === 'number' && typeof group.userData.__defaultPrimaryHex !== 'number') {
+      group.userData.__defaultPrimaryHex = defaultPrimaryHex;
+    }
+
+    const oldCosmetic = group.userData.__eventCosmetic as THREE.Group | undefined;
+    if (oldCosmetic) {
+      group.remove(oldCosmetic);
+      oldCosmetic.traverse((child) => {
+        const m = child as THREE.Mesh;
+        if (m.geometry) m.geometry.dispose();
+        if (m.material) {
+          if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
+          else m.material.dispose();
+        }
+      });
+      delete group.userData.__eventCosmetic;
+    }
+
+    let matIdx = 0;
+    group.traverse((obj) => {
+      if (obj.userData?.__isEventCosmetic) return;
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.material) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const mat of mats) {
+        const anyMat = mat as THREE.MeshStandardMaterial & THREE.MeshBasicMaterial;
+        if (!anyMat || !(anyMat.color instanceof THREE.Color)) continue;
+        // Skip transparent ground contact shadow planes
+        if (anyMat.transparent && anyMat.depthWrite === false && !anyMat.emissive) continue;
+
+        const hasEmissive = anyMat.emissive instanceof THREE.Color;
+        let orig = this.origMatThemeState.get(mat);
+        if (!orig) {
+          orig = {
+            colorHex: anyMat.color.getHex(),
+            emissiveHex: hasEmissive ? anyMat.emissive.getHex() : 0,
+            emissiveIntensity:
+              hasEmissive && typeof anyMat.emissiveIntensity === 'number' ? anyMat.emissiveIntensity : 0,
+            hasEmissive,
+          };
+          this.origMatThemeState.set(mat, orig);
+        }
+
+        if (!style || !eventKey) {
+          anyMat.color.setHex(orig.colorHex);
+          if (orig.hasEmissive) {
+            anyMat.emissive.setHex(orig.emissiveHex);
+            anyMat.emissiveIntensity = orig.emissiveIntensity;
+          }
+        } else if (anyMat.map) {
+          // Textured parts (e.g., SpongeBob body, Lakers jersey): gentle vibrant tint + emissive
+          _tmpColor.setHex(0xffffff);
+          _furyTint.setHex(style.primaryHex);
+          anyMat.color.copy(_tmpColor).lerp(_furyTint, 0.42);
+          if (orig.hasEmissive) {
+            anyMat.emissive.setHex(style.emissiveHex);
+            anyMat.emissiveIntensity = Math.max(orig.emissiveIntensity, style.emissiveIntensity * 0.65);
+          }
+        } else if (primaryMat && mat === primaryMat) {
+          anyMat.color.setHex(style.primaryHex);
+          if (orig.hasEmissive) {
+            anyMat.emissive.setHex(style.emissiveHex);
+            anyMat.emissiveIntensity = Math.max(orig.emissiveIntensity, style.emissiveIntensity * 0.72);
+          }
+        } else {
+          _tmpColor.setHex(orig.colorHex);
+          const hsl = { h: 0, s: 0, l: 0 };
+          _tmpColor.getHSL(hsl);
+
+          // Glowing eyes/visors/auras
+          if (orig.hasEmissive && orig.emissiveIntensity > 0.45) {
+            anyMat.color.setHex(style.emissiveHex);
+            anyMat.emissive.setHex(style.emissiveHex);
+            anyMat.emissiveIntensity = Math.max(orig.emissiveIntensity, style.emissiveIntensity * 2.1);
+          } else if (orig.colorHex === 0xf1c29b || orig.colorHex === 0x4a2c18) {
+            // Human skin: mutate tone for zombie/alien/frost/demon events, slight warm tint otherwise
+            if (eventKey === 'apocalipse_zumbi' || eventKey === 'toxic') {
+              anyMat.color.setHex(0x84cc16);
+            } else if (eventKey === 'invasao_alien') {
+              anyMat.color.setHex(0x4ade80);
+            } else if (eventKey === 'mundo_gelo' || eventKey === 'arctic') {
+              anyMat.color.setHex(0xbae6fd);
+            } else if (eventKey === 'eclipse' || eventKey === 'blood') {
+              anyMat.color.setHex(0xcbd5e1);
+            } else {
+              anyMat.color.setHex(orig.colorHex);
+            }
+          } else if (hsl.l < 0.18) {
+            _furyTint.setHex(style.secondaryHex);
+            anyMat.color.setHex(orig.colorHex).lerp(_furyTint, 0.38);
+            if (orig.hasEmissive) {
+              anyMat.emissive.setHex(style.emissiveHex);
+              anyMat.emissiveIntensity = Math.max(orig.emissiveIntensity, style.emissiveIntensity * 0.35);
+            }
+          } else {
+            const target = matIdx % 2 === 0 ? style.secondaryHex : style.primaryHex;
+            _furyTint.setHex(target);
+            anyMat.color.setHex(orig.colorHex).lerp(_furyTint, 0.8);
+            if (orig.hasEmissive) {
+              anyMat.emissive.setHex(style.emissiveHex);
+              anyMat.emissiveIntensity = Math.max(orig.emissiveIntensity, style.emissiveIntensity * 0.52);
+            }
+          }
+          matIdx++;
+        }
+      }
+    });
+
+    if (onUpdatePrimaryHex) {
+      if (style) {
+        onUpdatePrimaryHex(style.primaryHex);
+      } else if (typeof group.userData.__defaultPrimaryHex === 'number') {
+        onUpdatePrimaryHex(group.userData.__defaultPrimaryHex);
+      }
+    }
+
+    if (style && eventKey) {
+      const cosmetic = createEnemyEventCosmeticGroup(style);
+      cosmetic.userData.__isEventCosmetic = true;
+      cosmetic.traverse((c) => {
+        c.userData.__isEventCosmetic = true;
+      });
+      cosmetic.position.set(anchor.x ?? 0, anchor.y, anchor.z ?? 0);
+      cosmetic.scale.setScalar(anchor.scale);
+      group.add(cosmetic);
+      group.userData.__eventCosmetic = cosmetic;
+    }
+  }
+
+  private applyEventVisualToSponge(s: SpongeEntity, eventKey: string | null, style: EnemyEventStyle | null): void {
+    const anchor =
+      s.kind === 'wolf'
+        ? { y: 1.32, z: 0.78, scale: 0.85 }
+        : s.kind === 'mushroom_imp'
+          ? { y: 1.62, z: 0, scale: 0.92 }
+          : { y: 1.82, z: 0, scale: 1.0 };
+    this.applyEventStyleToGroup(s.mesh, eventKey, style, anchor);
+  }
+
+  private applyEventVisualToHunter(h: HunterEntity, eventKey: string | null, style: EnemyEventStyle | null): void {
+    const anchor =
+      h.type === 'ranger_dog'
+        ? { y: 1.36, z: 0.88, scale: 0.82 }
+        : h.type === 'drone'
+          ? { y: 3.46, z: 0, scale: 0.95 }
+          : { y: 2.54, z: 0, scale: 0.86 };
+    this.applyEventStyleToGroup(
+      h.mesh,
+      eventKey,
+      style,
+      anchor,
+      h.bodyMat,
+      h.baseColorHex,
+      (hex) => {
+        h.baseColorHex = hex;
+      },
+    );
+  }
+
+  private applyEventVisualToVehicle(v: VehicleEntity, eventKey: string | null, style: EnemyEventStyle | null): void {
+    const anchor =
+      v.type === 'mecha'
+        ? { y: 4.65, z: 0, scale: 1.7 }
+        : v.type === 'attack_heli'
+          ? { y: 1.4, z: 0.2, scale: 1.45 }
+          : v.type === 'jet'
+            ? { y: 0.58, z: -0.15, scale: 1.3 }
+            : { y: 2.08, z: 0, scale: 1.55 };
+    this.applyEventStyleToGroup(
+      v.mesh,
+      eventKey,
+      style,
+      anchor,
+      v.bodyMat,
+      v.baseColorHex,
+      (hex) => {
+        v.baseColorHex = hex;
+      },
+    );
+  }
+
+  private applyEventVisualToBoss(b: BossEntity, eventKey: string | null, style: EnemyEventStyle | null): void {
+    const anchor =
+      b.bossKind === 'exu_bolinha'
+        ? { y: 7.75, z: 0, scale: 1.9 }
+        : b.bossKind === 'general'
+          ? { y: 7.45, z: 0, scale: 1.85 }
+          : b.bossKind === 'el_rubio'
+            ? { y: 7.0, z: 0, scale: 1.85 }
+            : b.bossKind === 'zeus' || b.bossKind === 'cosmic_emperor'
+              ? { y: 7.15, z: 0, scale: 1.9 }
+              : b.bossKind === 'lakers_crow'
+                ? { y: 6.25, z: 0.15, scale: 1.85 }
+                : { y: 6.45, z: 0, scale: 1.85 };
+    this.applyEventStyleToGroup(
+      b.mesh,
+      eventKey,
+      style,
+      anchor,
+      b.flashMat,
+      b.baseColorHex,
+      (hex) => {
+        b.baseColorHex = hex;
+      },
+    );
+  }
+
+  private rethemeAllEnemies(): void {
+    const eventKey = this.getActiveEnemyVisualKey();
+    const style = getEnemyEventStyle(eventKey);
+    for (const s of this.sponges) {
+      this.applyEventVisualToSponge(s, eventKey, style);
+    }
+    for (const h of this.hunters) {
+      this.applyEventVisualToHunter(h, eventKey, style);
+    }
+    for (const v of this.vehicles) {
+      this.applyEventVisualToVehicle(v, eventKey, style);
+    }
+    if (this.boss) {
+      this.applyEventVisualToBoss(this.boss, eventKey, style);
     }
   }
 

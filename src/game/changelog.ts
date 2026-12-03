@@ -18,6 +18,14 @@ export const CHANGELOG_CATEGORIES: ChangelogCategory[] = [
 
 export const GAME_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.7.0',
+    date: '03/12',
+    area: 'Mundo 3D',
+    title: 'Inimigos & Chefões Temáticos por Evento',
+    details:
+      'Presas, soldados, drones, veículos e chefões agora mudam de cores e ganham acessórios 3D exclusivos (gorros, coroas, capacetes, chifres e trajes) conforme o evento ou tema ativo.',
+  },
+  {
     version: '2.6.0',
     date: '03/12',
     area: 'Temas',
