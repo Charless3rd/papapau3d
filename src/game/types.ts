@@ -1,7 +1,35 @@
-export type GamePhase = 1 | 2 | 3;
+export type GamePhase =
+  | 1
+  | 2
+  | 3
+  | 4
+  | 5
+  | 6
+  | 7
+  | 8
+  | 9
+  | 10
+  | 11
+  | 12
+  | 13
+  | 14
+  | 15
+  | 16
+  | 17
+  | 18
+  | 19
+  | 20;
+
 export type GameStatus = 'MENU' | 'PLAYING' | 'GAMEOVER';
 
-export type WeaponId = 'smg' | 'shotgun' | 'rocket';
+export type WeaponId =
+  | 'micro_smg'
+  | 'smg'
+  | 'shotgun'
+  | 'minigun'
+  | 'plasma'
+  | 'rocket'
+  | 'admin_minigun';
 
 export interface WeaponDef {
   id: WeaponId;
@@ -13,6 +41,8 @@ export interface WeaponDef {
   spread: number;
   color: string;
   explosive?: boolean;
+  pierce?: boolean;
+  adminOnly?: boolean;
 }
 
 export type ItemId =
@@ -34,6 +64,18 @@ export interface InventorySlot extends ItemDef {
   qty: number;
 }
 
+export type SkillSlot =
+  | 's1'
+  | 's2'
+  | 's3'
+  | 's4'
+  | 's5'
+  | 's6'
+  | 's7'
+  | 's8'
+  | 's9'
+  | 's10';
+
 export interface SkillStatus {
   cd: number;
   maxCd: number;
@@ -52,6 +94,11 @@ export interface BossHudSnapshot {
 }
 
 export type GameMode = 'solo' | 'multiplayer';
+
+export interface AuthUser {
+  nick: string;
+  isAdmin: boolean;
+}
 
 export interface FloatingLabel {
   id: number;
@@ -103,6 +150,7 @@ export interface NetProjectileEvent {
   damage: number;
   colorHex: number;
   explosive: boolean;
+  pierce?: boolean;
   radius: number;
   life: number;
 }
@@ -138,6 +186,7 @@ export type AdminMpAction =
   | { action: 'gather_all' }
   | { action: 'reset_room' }
   | { action: 'set_size'; meters: number; targetId?: string }
+  | { action: 'set_phase'; phase: GamePhase; targetId?: string }
   | { action: 'toggle_god'; enabled: boolean }
   | { action: 'heal'; targetId?: string }
   | { action: 'smite_player'; targetId: string }
@@ -176,17 +225,20 @@ export interface HudSnapshot {
   growthPct: number;
   weaponIndex: number;
   weaponName: string;
+  unlockedNextPhase: GamePhase | null;
+  phasePromptOpen: boolean;
   boss: BossHudSnapshot;
-  skills: {
-    s1: SkillStatus;
-    s2: SkillStatus;
-    s3: SkillStatus;
-    s4: SkillStatus;
-  };
+  skills: Record<SkillSlot, SkillStatus>;
   inventory: InventorySlot[];
   equippedRelic: ItemId | null;
   godMode: boolean;
   speedBoost: boolean;
+  adminUnlocked: boolean;
+  superDamage: boolean;
+  megaMagnet: boolean;
+  infiniteFury: boolean;
+  infiniteShield: boolean;
+  skillsAllUnlocked: boolean;
   cameraMode: 'chase' | 'tactical';
   multiplayer: MultiplayerHudState;
 }
@@ -205,6 +257,39 @@ export interface RankEntry {
   seconds: number;
 }
 
+export interface PhaseMetaEntry {
+  title: string;
+  subtitle: string;
+  metersLabel: string;
+  meters: number;
+  goal: number;
+  bossName: string;
+  accentHex: string;
+}
+
+export const PHASE_META: Record<GamePhase, PhaseMetaEntry> = {
+  1: { title: 'Floresta Noturna', subtitle: 'Cace presas e evolua na floresta 3D', metersLabel: '1m–100m', meters: 1, goal: 100, bossName: 'Caçador Alfa', accentHex: '#34d399' },
+  2: { title: 'Base Militar', subtitle: 'Armas pesadas contra o Corvo #67 e Exu Bolinha', metersLabel: '100m', meters: 100, goal: 35, bossName: 'Exu Bolinha', accentHex: '#facc15' },
+  3: { title: 'Metrópole Godzilla', subtitle: 'Demula arranha-céus e esmague tanques', metersLabel: '500m', meters: 500, goal: 14, bossName: 'Corvo Metropolitano', accentHex: '#c084fc' },
+  4: { title: 'Ilha Cayo Perico', subtitle: 'Invada a ilha tropical, pista, docas e mansão', metersLabel: '1000m', meters: 1000, goal: 16, bossName: 'Barão da Ilha', accentHex: '#38bdf8' },
+  5: { title: 'Vulcão Abissal', subtitle: 'Cratera de magma, reatores de obsidiana e Titã de Magma', metersLabel: '2500m', meters: 2500, goal: 14, bossName: 'Titã de Magma', accentHex: '#f97316' },
+  6: { title: 'Base Orbital', subtitle: 'Plataforma espacial, monólitos e Imperador Sombrio', metersLabel: '5000m', meters: 5000, goal: 14, bossName: 'Imperador Sombrio', accentHex: '#818cf8' },
+  7: { title: 'Cidadela Submarina', subtitle: 'Ruínas de Atlântida, torres de coral e cúpulas abissais', metersLabel: '8000m', meters: 8000, goal: 14, bossName: 'Leviatã Abissal', accentHex: '#2dd4bf' },
+  8: { title: 'Deserto Cibernético', subtitle: 'Dunas douradas, pirâmides neon e obeliscos de dados', metersLabel: '12000m', meters: 12000, goal: 14, bossName: 'Esfinge Quântica', accentHex: '#fbbf24' },
+  9: { title: 'Glaciar Ártico', subtitle: 'Geleiras cristalinas, reatores criogênicos e tempestade polar', metersLabel: '18000m', meters: 18000, goal: 14, bossName: 'Colosso Glacial', accentHex: '#67e8f9' },
+  10: { title: 'Metrópole Neon Tóquio', subtitle: 'Arranha-céus holográficos sob chuva cibernética', metersLabel: '25000m', meters: 25000, goal: 15, bossName: 'Mecha Kaiju Zero', accentHex: '#f472b6' },
+  11: { title: 'Pântano Tóxico', subtitle: 'Tanques radioativos, chaminés ácidas e lodo mutante', metersLabel: '35000m', meters: 35000, goal: 15, bossName: 'Mutante Alfa', accentHex: '#a3e635' },
+  12: { title: 'Cânion de Cristal', subtitle: 'Monólitos ametistas gigantes e energia prismática', metersLabel: '48000m', meters: 48000, goal: 15, bossName: 'Golem de Quartzo', accentHex: '#e879f9' },
+  13: { title: 'Estação Lunar', subtitle: 'Crateras lunares, habitats pressurizados e canhões railgun', metersLabel: '65000m', meters: 65000, goal: 15, bossName: 'Sentinela Lunar', accentHex: '#cbd5e1' },
+  14: { title: 'Colônia em Marte', subtitle: 'Cúpulas vermelhas de terraformação e torres de poeira', metersLabel: '85000m', meters: 85000, goal: 16, bossName: 'Arquiteto Marciano', accentHex: '#fb7185' },
+  15: { title: 'Cinturão de Asteroides', subtitle: 'Plataformas mineradoras em gravidade zero e faróis de plasma', metersLabel: '110000m', meters: 110000, goal: 16, bossName: 'Destruidor Sideral', accentHex: '#94a3b8' },
+  16: { title: 'Núcleo de Nêutrons', subtitle: 'Grade magnetar superdensa com pilares de pulsar', metersLabel: '140000m', meters: 140000, goal: 16, bossName: 'Avatar Pulsar', accentHex: '#38bdf8' },
+  17: { title: 'Vórtice Dimensional', subtitle: 'Portais dimensionais e cristais de fenda do vazio', metersLabel: '180000m', meters: 180000, goal: 16, bossName: 'Guardião do Portal', accentHex: '#a78bfa' },
+  18: { title: 'Forja das Estrelas', subtitle: 'Anéis de Dyson solares e núcleos de fusão estelar', metersLabel: '230000m', meters: 230000, goal: 16, bossName: 'Titã Solar', accentHex: '#fde047' },
+  19: { title: 'Fortaleza do Caos', subtitle: 'Bastião de obsidiana e obeliscos carmesins do abismo', metersLabel: '300000m', meters: 300000, goal: 18, bossName: 'Exu Supremo Omega', accentHex: '#ef4444' },
+  20: { title: 'Trono da Eternidade', subtitle: 'Santuário astral dourado do confronto final supremo', metersLabel: '500000m', meters: 500000, goal: 18, bossName: 'Imperador Eterno #67', accentHex: '#fef08a' },
+};
+
 export const STAGES = [
   { min: 1.0, max: 3.0, name: 'Fase 1: Faminto da Floresta' },
   { min: 3.0, max: 8.0, name: 'Fase 2: Predador do Luar' },
@@ -214,6 +299,16 @@ export const STAGES = [
 ];
 
 export const WEAPONS: WeaponDef[] = [
+  {
+    id: 'micro_smg',
+    name: 'MICRO-SMG',
+    cooldown: 0.068,
+    speed: 98,
+    damage: 17,
+    count: 1,
+    spread: 0.085,
+    color: '#38bdf8',
+  },
   {
     id: 'smg',
     name: 'METRALHADORA',
@@ -235,15 +330,48 @@ export const WEAPONS: WeaponDef[] = [
     color: '#fb923c',
   },
   {
+    id: 'minigun',
+    name: 'MINIGUN ROTATIVA',
+    cooldown: 0.055,
+    speed: 104,
+    damage: 19,
+    count: 2,
+    spread: 0.11,
+    color: '#fbbf24',
+  },
+  {
+    id: 'plasma',
+    name: 'CANHÃO DE PLASMA',
+    cooldown: 0.34,
+    speed: 112,
+    damage: 88,
+    count: 1,
+    spread: 0.015,
+    color: '#22d3ee',
+    pierce: true,
+  },
+  {
     id: 'rocket',
     name: 'BAZUCA',
     cooldown: 0.92,
     speed: 62,
-    damage: 125,
+    damage: 130,
     count: 1,
     spread: 0.015,
     color: '#ef4444',
     explosive: true,
+  },
+  {
+    id: 'admin_minigun',
+    name: 'MINIGUN ADMIN',
+    cooldown: 0.022,
+    speed: 142,
+    damage: 34,
+    count: 5,
+    spread: 0.14,
+    color: '#f43f5e',
+    pierce: true,
+    adminOnly: true,
   },
 ];
 

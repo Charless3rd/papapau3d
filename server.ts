@@ -3,17 +3,48 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import express from 'express';
+import express, { Request, Response } from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
-const HALF_WORLD = 140;
+const HALF_WORLD = 320;
 const MAX_ROOMS = 64;
 const MAX_PLAYERS_PER_ROOM = 16;
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '88702144';
+const DATA_DIR = path.resolve(__dirname, 'data');
+const STORE_PATH = path.resolve(DATA_DIR, 'accounts.json');
+const SESSION_COOKIE = 'papapau_sid';
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+const PHASE_THRESHOLDS: Array<{ phase: GamePhase; meters: number }> = [
+  { phase: 20, meters: 500000 },
+  { phase: 19, meters: 300000 },
+  { phase: 18, meters: 230000 },
+  { phase: 17, meters: 180000 },
+  { phase: 16, meters: 140000 },
+  { phase: 15, meters: 110000 },
+  { phase: 14, meters: 85000 },
+  { phase: 13, meters: 65000 },
+  { phase: 12, meters: 48000 },
+  { phase: 11, meters: 35000 },
+  { phase: 10, meters: 25000 },
+  { phase: 9, meters: 18000 },
+  { phase: 8, meters: 12000 },
+  { phase: 7, meters: 8000 },
+  { phase: 6, meters: 5000 },
+  { phase: 5, meters: 2500 },
+  { phase: 4, meters: 1000 },
+  { phase: 3, meters: 500 },
+  { phase: 2, meters: 100 },
+  { phase: 1, meters: 1 },
+];
+
+type GamePhase =
+  | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10
+  | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20;
+
 const LOOT_ITEMS = ['medkit', 'burger', 'ammo_crate', 'relic_fang', 'relic_crown'] as const;
 const PLAYER_PALETTE = [
   { hex: 0x34d399, css: '#34d399' },
@@ -28,9 +59,30 @@ const PLAYER_PALETTE = [
 
 type ItemId = (typeof LOOT_ITEMS)[number];
 
+interface StoredUser {
+  nick: string;
+  nickKey: string;
+  salt: string;
+  hash: string;
+  createdAt: number;
+}
+
+interface StoredSession {
+  tokenHash: string;
+  nickKey: string;
+  expiresAt: number;
+}
+
+interface AccountStore {
+  users: Record<string, StoredUser>;
+  adminNicks: string[];
+  sessions: Record<string, StoredSession>;
+}
+
 interface ServerPlayer {
   id: string;
   name: string;
+  isAdmin: boolean;
   colorHex: number;
   colorCss: string;
   x: number;
@@ -40,7 +92,7 @@ interface ServerPlayer {
   meters: number;
   hp: number;
   maxHp: number;
-  phase: 1 | 2 | 3;
+  phase: GamePhase;
   kills: number;
   eaten: number;
   weaponIndex: number;
@@ -78,10 +130,195 @@ interface SocketMeta {
   playerId: string | null;
   roomCode: string | null;
   isAlive: boolean;
+  authedNick: string | null;
+  isAdmin: boolean;
 }
 
 const rooms = new Map<string, RoomState>();
 const socketMeta = new WeakMap<WebSocket, SocketMeta>();
+
+function phaseFromMeters(m: number): GamePhase {
+  for (const row of PHASE_THRESHOLDS) {
+    if (m >= row.meters) return row.phase;
+  }
+  return 1;
+}
+
+function metersFromPhase(phase: number): number {
+  const found = PHASE_THRESHOLDS.find((r) => r.phase === phase);
+  return found ? found.meters : 1;
+}
+
+function ensureStore(): AccountStore {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  if (!fs.existsSync(STORE_PATH)) {
+    const initial: AccountStore = { users: {}, adminNicks: [], sessions: {} };
+    fs.writeFileSync(STORE_PATH, JSON.stringify(initial, null, 2), 'utf8');
+    return initial;
+  }
+  try {
+    const raw = fs.readFileSync(STORE_PATH, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<AccountStore>;
+    return {
+      users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
+      adminNicks: Array.isArray(parsed.adminNicks) ? parsed.adminNicks : [],
+      sessions: parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
+    };
+  } catch {
+    return { users: {}, adminNicks: [], sessions: {} };
+  }
+}
+
+const accountStore: AccountStore = ensureStore();
+
+function saveStore(): void {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  const now = Date.now();
+  for (const [k, s] of Object.entries(accountStore.sessions)) {
+    if (!s || s.expiresAt <= now) delete accountStore.sessions[k];
+  }
+  const tmpPath = path.resolve(DATA_DIR, `accounts.${crypto.randomUUID()}.tmp`);
+  if (!tmpPath.startsWith(DATA_DIR + path.sep)) return;
+  fs.writeFileSync(tmpPath, JSON.stringify(accountStore, null, 2), 'utf8');
+  fs.renameSync(tmpPath, STORE_PATH);
+}
+
+function normalizeNickKey(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+function sanitizeNickInput(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[\r\n\t<>]/g, '').trim().slice(0, 18);
+}
+
+function getEnvAdminKeys(): string[] {
+  const raw = process.env.ADMIN_NICKS || '';
+  return raw
+    .split(',')
+    .map((s) => normalizeNickKey(s))
+    .filter((s) => s.length > 0);
+}
+
+function getEffectiveAdminList(): string[] {
+  const combined = new Map<string, string>();
+  for (const n of accountStore.adminNicks) {
+    const k = normalizeNickKey(n);
+    if (k) combined.set(k, n);
+  }
+  for (const k of getEnvAdminKeys()) {
+    if (!combined.has(k)) combined.set(k, k);
+  }
+  return Array.from(combined.values());
+}
+
+function isNickAdmin(nickKey: string): boolean {
+  if (!nickKey) return false;
+  if (getEnvAdminKeys().includes(nickKey)) return true;
+  return accountStore.adminNicks.some((n) => normalizeNickKey(n) === nickKey);
+}
+
+function hashPassword(password: string, saltHex: string): string {
+  return crypto.scryptSync(password, saltHex, 64).toString('hex');
+}
+
+function verifyPassword(password: string, saltHex: string, expectedHex: string): boolean {
+  const derived = crypto.scryptSync(password, saltHex, 64);
+  const expected = Buffer.from(expectedHex, 'hex');
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
+}
+
+function sha256Hex(raw: string): string {
+  return crypto.createHash('sha256').update(raw).digest('hex');
+}
+
+function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    const key = part.slice(0, eq).trim();
+    const val = decodeURIComponent(part.slice(eq + 1).trim());
+    out[key] = val;
+  }
+  return out;
+}
+
+function getSessionUserFromCookieHeader(cookieHeader: string | undefined): { nick: string; nickKey: string; isAdmin: boolean } | null {
+  const cookies = parseCookies(cookieHeader);
+  const token = cookies[SESSION_COOKIE];
+  if (!token || token.length < 16) return null;
+  const tokenHash = sha256Hex(token);
+  const sess = accountStore.sessions[tokenHash];
+  if (!sess || sess.expiresAt <= Date.now()) {
+    if (sess) {
+      delete accountStore.sessions[tokenHash];
+      saveStore();
+    }
+    return null;
+  }
+  const user = accountStore.users[sess.nickKey];
+  if (!user) return null;
+  return {
+    nick: user.nick,
+    nickKey: user.nickKey,
+    isAdmin: isNickAdmin(user.nickKey),
+  };
+}
+
+function isHttpsRequest(req: Request): boolean {
+  if (req.secure) return true;
+  const xfProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  return xfProto === 'https';
+}
+
+function setSessionCookie(req: Request, res: Response, rawToken: string): void {
+  const secure = isHttpsRequest(req);
+  const attrs = [
+    `${SESSION_COOKIE}=${encodeURIComponent(rawToken)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
+  ];
+  if (secure) {
+    attrs.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    attrs.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const secure = isHttpsRequest(req);
+  const attrs = [`${SESSION_COOKIE}=`, 'Path=/', 'HttpOnly', 'Max-Age=0'];
+  if (secure) {
+    attrs.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    attrs.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+function verifyMutationRequest(req: Request): boolean {
+  const xrw = req.headers['x-requested-with'];
+  const origin = req.headers.origin;
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  if (origin && host) {
+    try {
+      const originHost = new URL(origin).host;
+      if (originHost !== host) return false;
+    } catch {
+      return false;
+    }
+  }
+  return xrw === 'XMLHttpRequest' || Boolean(origin && host);
+}
 
 function sanitizeRoomCode(raw: unknown): string {
   if (typeof raw !== 'string') return 'ARENA1';
@@ -102,8 +339,8 @@ function clamp(v: number, min: number, max: number): number {
 function createLootEntry(): ServerLoot {
   return {
     id: crypto.randomUUID(),
-    x: Number(((Math.random() - 0.5) * 210).toFixed(2)),
-    z: Number(((Math.random() - 0.5) * 210).toFixed(2)),
+    x: Number(((Math.random() - 0.5) * 520).toFixed(2)),
+    z: Number(((Math.random() - 0.5) * 520).toFixed(2)),
     itemId: LOOT_ITEMS[Math.floor(Math.random() * LOOT_ITEMS.length)],
   };
 }
@@ -196,12 +433,8 @@ function removeSocketFromRoom(ws: WebSocket): void {
 
 async function startServer(): Promise<void> {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '16kb' }));
-  app.use('/api', (_req, res, next) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS');
-    next();
-  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, rooms: rooms.size });
@@ -216,6 +449,199 @@ async function startServer(): Promise<void> {
       }))
       .sort((a, b) => b.players - a.players);
     res.json({ rooms: list });
+  });
+
+  // Persistent Browser Account Auth Endpoints
+  app.get('/api/auth/me', (req, res) => {
+    const user = getSessionUserFromCookieHeader(req.headers.cookie);
+    const hasAnyAdmin = getEffectiveAdminList().length > 0;
+    if (!user) {
+      res.json({ user: null, hasAnyAdmin });
+      return;
+    }
+    res.json({
+      user: { nick: user.nick, isAdmin: user.isAdmin },
+      hasAnyAdmin,
+    });
+  });
+
+  app.post('/api/auth/register', (req, res) => {
+    if (!verifyMutationRequest(req)) {
+      res.status(403).json({ error: 'Requisição bloqueada.' });
+      return;
+    }
+    const nick = sanitizeNickInput(req.body?.nick);
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (nick.length < 2) {
+      res.status(400).json({ error: 'O nick precisa ter pelo menos 2 caracteres.' });
+      return;
+    }
+    if (password.length < 4 || password.length > 64) {
+      res.status(400).json({ error: 'A senha precisa ter entre 4 e 64 caracteres.' });
+      return;
+    }
+
+    const nickKey = normalizeNickKey(nick);
+    if (accountStore.users[nickKey]) {
+      res.status(409).json({ error: 'Este nick já está cadastrado. Faça login.' });
+      return;
+    }
+
+    const salt = crypto.randomBytes(16).toString('hex');
+    const hash = hashPassword(password, salt);
+    accountStore.users[nickKey] = {
+      nick,
+      nickKey,
+      salt,
+      hash,
+      createdAt: Date.now(),
+    };
+
+    // Bootstrap first admin if none exists yet and no static env admin password is required
+    if (getEffectiveAdminList().length === 0 && !process.env.ADMIN_PASSWORD) {
+      accountStore.adminNicks.push(nick);
+    }
+
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    accountStore.sessions[sha256Hex(rawToken)] = {
+      tokenHash: sha256Hex(rawToken),
+      nickKey,
+      expiresAt: Date.now() + SESSION_TTL_MS,
+    };
+    saveStore();
+    setSessionCookie(req, res, rawToken);
+
+    res.status(201).json({
+      user: { nick, isAdmin: isNickAdmin(nickKey) },
+    });
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    if (!verifyMutationRequest(req)) {
+      res.status(403).json({ error: 'Requisição bloqueada.' });
+      return;
+    }
+    const nick = sanitizeNickInput(req.body?.nick);
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const nickKey = normalizeNickKey(nick);
+    const user = accountStore.users[nickKey];
+    if (!user || !verifyPassword(password, user.salt, user.hash)) {
+      res.status(401).json({ error: 'Nick ou senha inválidos.' });
+      return;
+    }
+
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    accountStore.sessions[sha256Hex(rawToken)] = {
+      tokenHash: sha256Hex(rawToken),
+      nickKey,
+      expiresAt: Date.now() + SESSION_TTL_MS,
+    };
+    saveStore();
+    setSessionCookie(req, res, rawToken);
+
+    res.json({
+      user: { nick: user.nick, isAdmin: isNickAdmin(user.nickKey) },
+    });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    if (!verifyMutationRequest(req)) {
+      res.status(403).json({ error: 'Requisição bloqueada.' });
+      return;
+    }
+    const cookies = parseCookies(req.headers.cookie);
+    const token = cookies[SESSION_COOKIE];
+    if (token) {
+      delete accountStore.sessions[sha256Hex(token)];
+      saveStore();
+    }
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/list', (req, res) => {
+    const user = getSessionUserFromCookieHeader(req.headers.cookie);
+    if (!user || !user.isAdmin) {
+      res.status(403).json({ error: 'Acesso restrito a administradores.' });
+      return;
+    }
+    res.json({ adminNicks: getEffectiveAdminList() });
+  });
+
+  app.post('/api/admin/claim', (req, res) => {
+    if (!verifyMutationRequest(req)) {
+      res.status(403).json({ error: 'Requisição bloqueada.' });
+      return;
+    }
+    const user = getSessionUserFromCookieHeader(req.headers.cookie);
+    if (!user) {
+      res.status(401).json({ error: 'Faça login primeiro.' });
+      return;
+    }
+    if (user.isAdmin) {
+      res.json({ ok: true, isAdmin: true, adminNicks: getEffectiveAdminList() });
+      return;
+    }
+
+    const envPass = process.env.ADMIN_PASSWORD || '';
+    const supplied = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+    const canFirstClaim = !envPass && accountStore.adminNicks.length === 0;
+
+    if (!canFirstClaim) {
+      if (!envPass) {
+        res.status(403).json({ error: 'Peça a um admin existente para adicionar seu nick à lista.' });
+        return;
+      }
+      const suppliedBuf = Buffer.from(supplied, 'utf8');
+      const envBuf = Buffer.from(envPass, 'utf8');
+      if (suppliedBuf.length !== envBuf.length || !crypto.timingSafeEqual(suppliedBuf, envBuf)) {
+        res.status(403).json({ error: 'Senha administrativa incorreta.' });
+        return;
+      }
+    }
+
+    accountStore.adminNicks.push(user.nick);
+    saveStore();
+    res.json({ ok: true, isAdmin: true, adminNicks: getEffectiveAdminList() });
+  });
+
+  app.post('/api/admin/list', (req, res) => {
+    if (!verifyMutationRequest(req)) {
+      res.status(403).json({ error: 'Requisição bloqueada.' });
+      return;
+    }
+    const user = getSessionUserFromCookieHeader(req.headers.cookie);
+    if (!user || !user.isAdmin) {
+      res.status(403).json({ error: 'Acesso restrito a administradores.' });
+      return;
+    }
+    const action = req.body?.action;
+    const targetNick = sanitizeNickInput(req.body?.nick);
+    const targetKey = normalizeNickKey(targetNick);
+    if (!targetNick || targetNick.length < 2) {
+      res.status(400).json({ error: 'Nick inválido.' });
+      return;
+    }
+
+    if (action === 'add') {
+      if (!accountStore.adminNicks.some((n) => normalizeNickKey(n) === targetKey)) {
+        accountStore.adminNicks.push(targetNick);
+        saveStore();
+      }
+    } else if (action === 'remove') {
+      const remaining = accountStore.adminNicks.filter((n) => normalizeNickKey(n) !== targetKey);
+      if (remaining.length === 0 && getEnvAdminKeys().length === 0) {
+        res.status(400).json({ error: 'Pelo menos um admin precisa permanecer na lista.' });
+        return;
+      }
+      accountStore.adminNicks = remaining;
+      saveStore();
+    } else {
+      res.status(400).json({ error: 'Ação inválida.' });
+      return;
+    }
+
+    res.json({ ok: true, adminNicks: getEffectiveAdminList() });
   });
 
   const isProd = process.env.NODE_ENV === 'production';
@@ -243,8 +669,15 @@ async function startServer(): Promise<void> {
     maxPayload: 16384,
   });
 
-  wss.on('connection', (ws: WebSocket) => {
-    socketMeta.set(ws, { playerId: null, roomCode: null, isAlive: true });
+  wss.on('connection', (ws: WebSocket, req) => {
+    const authed = getSessionUserFromCookieHeader(req.headers.cookie);
+    socketMeta.set(ws, {
+      playerId: null,
+      roomCode: null,
+      isAlive: true,
+      authedNick: authed?.nick ?? null,
+      isAdmin: Boolean(authed?.isAdmin),
+    });
 
     ws.on('pong', () => {
       const meta = socketMeta.get(ws);
@@ -281,9 +714,13 @@ async function startServer(): Promise<void> {
 
         const angle = Math.random() * Math.PI * 2;
         const spawnDist = 14 + Math.random() * 24;
+        const displayName = meta.authedNick || sanitizeName(msg.name);
+        const adminFlag = meta.isAdmin || isNickAdmin(normalizeNickKey(displayName));
+
         const player: ServerPlayer = {
           id: playerId,
-          name: sanitizeName(msg.name),
+          name: displayName,
+          isAdmin: adminFlag,
           colorHex: palette.hex,
           colorCss: palette.css,
           x: Math.cos(angle) * spawnDist,
@@ -350,7 +787,6 @@ async function startServer(): Promise<void> {
         if (!actor.alive) return;
         const nx = clamp(Number(msg.x), -HALF_WORLD, HALF_WORLD);
         const nz = clamp(Number(msg.z), -HALF_WORLD, HALF_WORLD);
-        // Guard against absurd single-tick teleports
         if (Math.hypot(nx - actor.x, nz - actor.z) <= 55) {
           actor.x = nx;
           actor.z = nz;
@@ -359,22 +795,23 @@ async function startServer(): Promise<void> {
         actor.aimAngle = clamp(Number(msg.aimAngle), -Math.PI * 2, Math.PI * 2);
         actor.walkSpeed = clamp(Number(msg.walkSpeed), 0, 1);
         actor.biteTimer = clamp(Number(msg.biteTimer), 0, 1);
-        actor.weaponIndex = Math.floor(clamp(Number(msg.weaponIndex), 0, 2));
+        const maxWeaponIdx = actor.isAdmin ? 6 : 5;
+        actor.weaponIndex = Math.floor(clamp(Number(msg.weaponIndex), 0, maxWeaponIdx));
         actor.furyActive = Boolean(msg.furyActive);
         actor.shieldActive = Boolean(msg.shieldActive);
 
-        const nextMeters = clamp(Number(msg.meters), 1.0, 500.0);
-        // Allow gradual NPC growth synced up to capped step per update
-        if (nextMeters >= actor.meters && nextMeters - actor.meters <= 15) {
+        const nextMeters = clamp(Number(msg.meters), 1.0, 500000.0);
+        if (nextMeters >= actor.meters && nextMeters - actor.meters <= 3500) {
           actor.meters = nextMeters;
         }
-        const nextEaten = Math.max(actor.eaten, Math.floor(clamp(Number(msg.eaten), 0, 99999)));
-        actor.eaten = nextEaten;
+        actor.eaten = Math.max(actor.eaten, Math.floor(clamp(Number(msg.eaten), 0, 99999)));
 
-        const nextPhase = Number(msg.phase);
-        if (nextPhase === 1 || nextPhase === 2 || nextPhase === 3) {
+        const nextPhase = Math.floor(Number(msg.phase));
+        if (nextPhase >= 1 && nextPhase <= 20) {
           if (nextPhase === 2 && actor.meters >= 99) actor.phase = 2;
-          else if (nextPhase === 3 && actor.phase >= 2) actor.phase = 3;
+          else if (nextPhase > 2 && nextPhase <= actor.phase + 1 && actor.phase >= 2) {
+            actor.phase = nextPhase as GamePhase;
+          }
         }
         return;
       }
@@ -389,7 +826,8 @@ async function startServer(): Promise<void> {
       if (msg.type === 'combat:shoot') {
         if (!actor.alive) return;
         const now = Date.now();
-        if (now - actor.lastShotAt < 75) return;
+        const minGap = actor.isAdmin && actor.weaponIndex === 6 ? 16 : 45;
+        if (now - actor.lastShotAt < minGap) return;
         actor.lastShotAt = now;
 
         broadcastRoom(
@@ -398,14 +836,15 @@ async function startServer(): Promise<void> {
             type: 'net:projectile',
             ownerId: actor.id,
             x: clamp(Number(msg.x), -HALF_WORLD, HALF_WORLD),
-            y: clamp(Number(msg.y), 0.5, 25),
+            y: clamp(Number(msg.y), 0.5, 30),
             z: clamp(Number(msg.z), -HALF_WORLD, HALF_WORLD),
-            vx: clamp(Number(msg.vx), -150, 150),
+            vx: clamp(Number(msg.vx), -180, 180),
             vy: clamp(Number(msg.vy), -50, 50),
-            vz: clamp(Number(msg.vz), -150, 150),
-            damage: clamp(Number(msg.damage), 1, 160),
+            vz: clamp(Number(msg.vz), -180, 180),
+            damage: clamp(Number(msg.damage), 1, 500),
             colorHex: Number(msg.colorHex) || actor.colorHex,
             explosive: Boolean(msg.explosive),
+            pierce: Boolean(msg.pierce),
             radius: clamp(Number(msg.radius), 0.2, 2.5),
             life: clamp(Number(msg.life), 0.1, 3.0),
           },
@@ -419,7 +858,7 @@ async function startServer(): Promise<void> {
         const target = room.players.get(msg.targetId);
         if (!target || !target.alive || target.id === actor.id) return;
         const now = Date.now();
-        if (now - actor.lastHitAt < 90) return;
+        if (now - actor.lastHitAt < 70) return;
         actor.lastHitAt = now;
 
         if (!room.pvpEnabled) {
@@ -446,7 +885,7 @@ async function startServer(): Promise<void> {
 
         const kind = msg.kind === 'chomp' ? 'chomp' : 'weapon';
         const dist = Math.hypot(actor.x - target.x, actor.z - target.z);
-        let dmg = clamp(Number(msg.damage), 1, 140);
+        let dmg = clamp(Number(msg.damage), 1, 220);
 
         if (kind === 'chomp') {
           if (dist > 28) return;
@@ -471,11 +910,7 @@ async function startServer(): Promise<void> {
           target.respawnAt = now + 3500;
           actor.kills += 1;
           if (actor.phase === 1) {
-            actor.meters = Math.min(100, actor.meters + Math.max(1.8, target.meters * 0.28));
-            if (actor.meters >= 100) {
-              actor.phase = 2;
-              actor.hp = actor.maxHp;
-            }
+            actor.meters = Number((actor.meters + Math.max(1.8, target.meters * 0.28)).toFixed(1));
           }
           broadcastRoom(room, {
             type: 'net:eliminated',
@@ -533,10 +968,19 @@ async function startServer(): Promise<void> {
       }
 
       if (msg.type === 'admin:action') {
-        if (msg.adminKey !== ADMIN_PASSWORD) {
-          sendJson(actor.ws, { type: 'room:error', error: 'Senha de Admin inválida.' });
+        const envPass = process.env.ADMIN_PASSWORD || '';
+        const hasValidPass =
+          envPass.length > 0 &&
+          typeof msg.adminKey === 'string' &&
+          msg.adminKey.length === envPass.length &&
+          crypto.timingSafeEqual(Buffer.from(msg.adminKey), Buffer.from(envPass));
+        const authorized = actor.isAdmin || meta.isAdmin || hasValidPass;
+        if (!authorized) {
+          sendJson(actor.ws, { type: 'room:error', error: 'Permissão de Admin negada.' });
           return;
         }
+        actor.isAdmin = true;
+        meta.isAdmin = true;
         const action = typeof msg.action === 'string' ? msg.action : '';
 
         if (action === 'announce') {
@@ -657,7 +1101,7 @@ async function startServer(): Promise<void> {
           broadcastRoom(room, {
             type: 'room:feed',
             id: crypto.randomUUID(),
-            text: `ADMIN reuniu todos os jogadores no centro da arena!`,
+            text: 'ADMIN reuniu todos os jogadores no centro da arena!',
             color: '#c084fc',
           });
         } else if (action === 'reset_room') {
@@ -691,15 +1135,15 @@ async function startServer(): Promise<void> {
           broadcastRoom(room, {
             type: 'room:feed',
             id: crypto.randomUUID(),
-            text: `ADMIN reiniciou a arena online!`,
+            text: 'ADMIN reiniciou a arena online!',
             color: '#fb7185',
           });
         } else if (action === 'set_size') {
           const target = typeof msg.targetId === 'string' ? room.players.get(msg.targetId) : actor;
           if (!target) return;
-          const m = clamp(Number(msg.meters), 0.5, 500);
+          const m = clamp(Number(msg.meters), 0.5, 500000);
           target.meters = Number(m.toFixed(1));
-          target.phase = m >= 500 ? 3 : m >= 100 ? 2 : 1;
+          target.phase = phaseFromMeters(m);
           target.hp = target.maxHp;
           target.alive = true;
           target.respawnAt = 0;
@@ -713,8 +1157,30 @@ async function startServer(): Promise<void> {
           broadcastRoom(room, {
             type: 'room:feed',
             id: crypto.randomUUID(),
-            text: `ADMIN definiu ${target.name} para ${target.meters.toFixed(1)}m!`,
+            text: `ADMIN definiu ${target.name} para ${target.meters.toFixed(1)}m (Fase ${target.phase})!`,
             color: '#facc15',
+          });
+        } else if (action === 'set_phase') {
+          const target = typeof msg.targetId === 'string' ? room.players.get(msg.targetId) : actor;
+          if (!target) return;
+          const phaseNum = Math.floor(clamp(Number(msg.phase), 1, 20)) as GamePhase;
+          target.phase = phaseNum;
+          target.meters = metersFromPhase(phaseNum);
+          target.hp = target.maxHp;
+          target.alive = true;
+          target.respawnAt = 0;
+          sendJson(target.ws, {
+            type: 'net:admin_sync',
+            meters: target.meters,
+            phase: target.phase,
+            hp: target.hp,
+            godMode: target.godMode,
+          });
+          broadcastRoom(room, {
+            type: 'room:feed',
+            id: crypto.randomUUID(),
+            text: `ADMIN enviou ${target.name} para a Fase ${target.phase}!`,
+            color: '#38bdf8',
           });
         } else if (action === 'toggle_god') {
           actor.godMode = Boolean(msg.enabled);

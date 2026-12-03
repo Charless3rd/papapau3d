@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshCw, Trophy, Users } from 'lucide-react';
+import { Crown, Lock, LogOut, RefreshCw, Trophy, UserCheck, Users } from 'lucide-react';
 import { PapaPau3DEngine } from './game/engine';
 import {
+  AuthUser,
   FloatingLabel,
   HudSnapshot,
   PhaseBannerInfo,
@@ -13,6 +14,9 @@ import { AdminModal, InventoryModal, RankingModal } from './components/Modals';
 
 const RANK_STORAGE_KEY = 'papapau3d_ranking_v1';
 const NAME_STORAGE_KEY = 'papapau3d_player_name_v1';
+
+const SERVER_BASE =
+  (import.meta.env.VITE_SERVER_URL as string | undefined)?.trim().replace(/\/+$/, '') || '';
 
 const INITIAL_HUD: HudSnapshot = {
   status: 'MENU',
@@ -30,7 +34,9 @@ const INITIAL_HUD: HudSnapshot = {
   nextStageLabel: 'Chefão em 25m · Fase 2: 100m',
   growthPct: 0,
   weaponIndex: 0,
-  weaponName: 'METRALHADORA',
+  weaponName: 'MICRO-SMG',
+  unlockedNextPhase: null,
+  phasePromptOpen: false,
   boss: {
     active: false,
     name: '',
@@ -44,11 +50,23 @@ const INITIAL_HUD: HudSnapshot = {
     s2: { cd: 0, maxCd: 10.5, unlocked: false, unlockMeters: 8, active: false },
     s3: { cd: 0, maxCd: 14.0, unlocked: false, unlockMeters: 20, active: false },
     s4: { cd: 0, maxCd: 7.0, unlocked: false, unlockMeters: 45, active: false },
+    s5: { cd: 0, maxCd: 9.5, unlocked: false, unlockMeters: 14, active: false },
+    s6: { cd: 0, maxCd: 13.0, unlocked: false, unlockMeters: 32, active: false },
+    s7: { cd: 0, maxCd: 12.0, unlocked: false, unlockMeters: 60, active: false },
+    s8: { cd: 0, maxCd: 15.0, unlocked: false, unlockMeters: 75, active: false },
+    s9: { cd: 0, maxCd: 16.0, unlocked: false, unlockMeters: 88, active: false },
+    s10: { cd: 0, maxCd: 18.0, unlocked: false, unlockMeters: 95, active: false },
   },
   inventory: [],
   equippedRelic: null,
   godMode: false,
   speedBoost: false,
+  adminUnlocked: false,
+  superDamage: false,
+  megaMagnet: false,
+  infiniteFury: false,
+  infiniteShield: false,
+  skillsAllUnlocked: false,
   cameraMode: 'chase',
   multiplayer: {
     mode: 'solo',
@@ -100,6 +118,14 @@ export default function App() {
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const [showRanking, setShowRanking] = useState(false);
 
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [authNick, setAuthNick] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+
   const [playerName, setPlayerName] = useState<string>(() => {
     try {
       return localStorage.getItem(NAME_STORAGE_KEY) || 'Papa-Pau';
@@ -114,11 +140,43 @@ export default function App() {
   const sessionStartRef = useRef<number | null>(null);
   const prevStatusRef = useRef<string>('MENU');
 
+  const refreshAuth = useCallback(async () => {
+    try {
+      const res = await fetch(`${SERVER_BASE}/api/auth/me`, {
+        credentials: 'include',
+      });
+      if (!res.ok) {
+        setAuthChecked(true);
+        return;
+      }
+      const data = await res.json();
+      const user = (data?.user as AuthUser | null) ?? null;
+      setAuthUser(user);
+      if (user) {
+        setPlayerName(user.nick);
+        setAdminUnlocked(Boolean(user.isAdmin));
+        engineRef.current?.setAdminUnlocked(Boolean(user.isAdmin));
+        try {
+          localStorage.setItem(NAME_STORAGE_KEY, user.nick);
+        } catch {
+          // Ignore storage failure
+        }
+      } else {
+        setAdminUnlocked(false);
+        engineRef.current?.setAdminUnlocked(false);
+      }
+    } catch {
+      // Ignore offline fetch failure
+    } finally {
+      setAuthChecked(true);
+    }
+  }, []);
+
   const fetchRooms = useCallback(async () => {
     try {
-      const serverBase =
-        (import.meta.env.VITE_SERVER_URL as string | undefined)?.trim().replace(/\/+$/, '') || '';
-      const res = await fetch(`${serverBase}/api/rooms`);
+      const res = await fetch(`${SERVER_BASE}/api/rooms`, {
+        credentials: 'include',
+      });
       if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data.rooms)) {
@@ -140,12 +198,18 @@ export default function App() {
       onPhaseBanner: (info) => setBanner(info),
     });
     engineRef.current = engine;
+    refreshAuth();
 
     return () => {
       engine.dispose();
       engineRef.current = null;
     };
-  }, []);
+  }, [refreshAuth]);
+
+  useEffect(() => {
+    engineRef.current?.setAdminUnlocked(Boolean(authUser?.isAdmin));
+    setAdminUnlocked(Boolean(authUser?.isAdmin));
+  }, [authUser]);
 
   useEffect(() => {
     if (hud.status !== 'MENU') return;
@@ -191,31 +255,128 @@ export default function App() {
     prevStatusRef.current = cur;
   }, [hud.status, hud.meters, hud.kills, playerName]);
 
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const nick = authNick.trim();
+    if (nick.length < 2) {
+      setAuthError('O nick precisa ter pelo menos 2 caracteres.');
+      return;
+    }
+    if (authPassword.length < 4) {
+      setAuthError('A senha precisa ter pelo menos 4 caracteres.');
+      return;
+    }
+
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+      const res = await fetch(`${SERVER_BASE}${endpoint}`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({ nick, password: authPassword }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.user) {
+        setAuthError(data.error || 'Não foi possível entrar.');
+        return;
+      }
+      const user = data.user as AuthUser;
+      setAuthUser(user);
+      setPlayerName(user.nick);
+      setAdminUnlocked(Boolean(user.isAdmin));
+      engineRef.current?.setAdminUnlocked(Boolean(user.isAdmin));
+      setAuthPassword('');
+      try {
+        localStorage.setItem(NAME_STORAGE_KEY, user.nick);
+      } catch {
+        // Ignore
+      }
+    } catch {
+      setAuthError('Erro de conexão com o servidor.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await fetch(`${SERVER_BASE}/api/auth/logout`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+      });
+    } catch {
+      // Clear local session state even if offline
+    }
+    setAuthUser(null);
+    setAdminUnlocked(false);
+    setShowAdmin(false);
+    engineRef.current?.setAdminUnlocked(false);
+  };
+
+  const handleClaimAdmin = async (password: string): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await fetch(`${SERVER_BASE}/api/admin/claim`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({ password }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.isAdmin) {
+        engineRef.current?.sound.playHit();
+        return { ok: false, error: data.error || 'Acesso negado.' };
+      }
+      await refreshAuth();
+      engineRef.current?.sound.playMilestone();
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Erro de conexão com o servidor.' };
+    }
+  };
+
   const handleStart = useCallback(() => {
+    if (!authUser) return;
     setShowInventory(false);
     setShowAdmin(false);
     setShowRanking(false);
     engineRef.current?.startNewGame();
-  }, []);
+  }, [authUser]);
 
   const handleStartMultiplayer = useCallback(
     (forcedCode?: string) => {
+      if (!authUser) return;
       setShowInventory(false);
       setShowAdmin(false);
       setShowRanking(false);
       const code = (forcedCode ?? roomCode).trim().toUpperCase() || 'ARENA1';
       setRoomCode(code);
-      engineRef.current?.startMultiplayerGame(code, playerName);
+      engineRef.current?.startMultiplayerGame(code, authUser.nick);
     },
-    [roomCode, playerName],
+    [authUser, roomCode],
   );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
-      if (hud.status === 'MENU' && (e.code === 'Enter' || e.code === 'Space') && !showRanking) {
+      if (
+        hud.status === 'MENU' &&
+        authUser &&
+        (e.code === 'Enter' || e.code === 'Space') &&
+        !showRanking
+      ) {
         e.preventDefault();
         handleStart();
         return;
@@ -231,7 +392,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hud.status, showRanking, handleStart]);
+  }, [hud.status, authUser, showRanking, handleStart]);
 
   const handleSaveName = (name: string) => {
     setPlayerName(name);
@@ -264,7 +425,9 @@ export default function App() {
                 className="bg-zinc-950/88 border rounded-lg px-2 py-0.5 text-[11px] font-bold text-white shadow flex items-center gap-1.5"
               >
                 <span style={{ color: tag.colorCss }}>{tag.name}</span>
-                <span className="font-num text-amber-300">{tag.meters.toFixed(1)}m</span>
+                <span className="font-num text-amber-300">
+                  {tag.meters >= 1000 ? `${Math.round(tag.meters)}m` : `${tag.meters.toFixed(1)}m`}
+                </span>
               </div>
               <div className="w-16 h-1.5 bg-zinc-950/90 rounded-full overflow-hidden border border-zinc-700/80">
                 <div
@@ -315,6 +478,9 @@ export default function App() {
           onOpenAdmin={() => setShowAdmin(true)}
           onLeaveRoom={() => engineRef.current?.leaveToMenu()}
           onUseSkill={(slot) => engineRef.current?.useSkill(slot)}
+          onAdvancePhase={() => engineRef.current?.advanceToUnlockedPhase()}
+          onDismissPhasePrompt={() => engineRef.current?.dismissPhasePrompt()}
+          onOpenPhasePrompt={() => engineRef.current?.openPhasePrompt()}
           onDashOrFire={() => engineRef.current?.triggerDash()}
           onTouchMove={(dx, dy, active, firing) =>
             engineRef.current?.setTouchInput(dx, dy, active, firing)
@@ -338,18 +504,27 @@ export default function App() {
 
       {/* Title Screen over Live 3D Moonlit Forest */}
       {hud.status === 'MENU' && (
-        <div className="fixed inset-0 flex flex-col justify-between items-center p-6 sm:p-10 z-30 pointer-events-none">
-          <div className="w-full flex justify-end pointer-events-auto">
+        <div className="fixed inset-0 flex flex-col justify-between items-center p-4 sm:p-8 z-30 pointer-events-none overflow-y-auto">
+          <div className="w-full flex justify-end gap-2 pointer-events-auto">
+            {authUser && (
+              <button
+                onClick={handleLogout}
+                className="bg-zinc-950/88 hover:bg-red-950/80 border border-red-500/60 rounded-xl px-3.5 py-2 text-red-300 font-game text-sm flex items-center gap-1.5 shadow-lg transition active:scale-95 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Deslogar</span>
+              </button>
+            )}
             <button
               onClick={() => setShowRanking(true)}
-              className="bg-zinc-950/88 hover:bg-zinc-900 border border-amber-400/75 rounded-xl px-3.5 py-2 text-amber-300 font-game text-sm flex items-center gap-2 shadow-lg transition active:scale-95"
+              className="bg-zinc-950/88 hover:bg-zinc-900 border border-amber-400/75 rounded-xl px-3.5 py-2 text-amber-300 font-game text-sm flex items-center gap-2 shadow-lg transition active:scale-95 cursor-pointer"
             >
               <Trophy className="w-4 h-4" />
               <span>Ranking</span>
             </button>
           </div>
 
-          <div className="max-w-lg w-full bg-zinc-950/82 border border-zinc-700/80 rounded-3xl p-6 sm:p-8 text-center shadow-2xl pointer-events-auto">
+          <div className="max-w-lg w-full bg-zinc-950/86 border border-zinc-700/80 rounded-3xl p-5 sm:p-7 text-center shadow-2xl pointer-events-auto my-3">
             {/* Bespoke SVG Title Lockup */}
             <svg viewBox="0 0 360 76" className="w-full max-w-xs mx-auto mb-1" aria-label="Papa-Pau 3D">
               <defs>
@@ -371,116 +546,222 @@ export default function App() {
                 PAPA-PAU 3D
               </text>
             </svg>
-            <p className="text-emerald-300 font-semibold text-sm sm:text-base mb-5">
-              Floresta Noturna &amp; Exu Bolinha
+            <p className="text-emerald-300 font-semibold text-sm sm:text-base mb-4">
+              20 Fases · 10 Habilidades · Minigun Admin
             </p>
 
-            <div className="bg-zinc-900/90 border border-zinc-800 rounded-2xl p-4 text-left text-xs sm:text-sm text-zinc-200 space-y-2 mb-4">
-              <div>
-                <strong className="text-amber-300">Fase 1 (1m–100m):</strong> Cace na Floresta Noturna em 3D e libere poderes em 3m, 8m, 20m e 45m.
+            {!authChecked ? (
+              <div className="bg-zinc-900/90 border border-zinc-800 rounded-2xl p-6 text-sm text-zinc-300">
+                Verificando sessão salva...
               </div>
-              <div>
-                <strong className="text-amber-300">Fase 2 &amp; Exu Bolinha:</strong> Aos 100m equipe armas pesadas e enfrente o Corvo dos Lakers #67 e o Chefão Final Exu Bolinha.
-              </div>
-              <div>
-                <strong className="text-amber-300">Fase 3 (500m):</strong> Modo Godzilla — demula arranha-céus e esmague tanques e caças.
-              </div>
-            </div>
+            ) : !authUser ? (
+              <form
+                onSubmit={handleAuthSubmit}
+                className="bg-zinc-900/95 border border-amber-400/40 rounded-2xl p-4 text-left space-y-3"
+              >
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('login');
+                      setAuthError(null);
+                    }}
+                    className={`py-2 rounded-xl font-game text-sm transition cursor-pointer ${
+                      authMode === 'login'
+                        ? 'bg-amber-400 text-zinc-950 font-bold'
+                        : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                    }`}
+                  >
+                    Entrar na Conta
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('register');
+                      setAuthError(null);
+                    }}
+                    className={`py-2 rounded-xl font-game text-sm transition cursor-pointer ${
+                      authMode === 'register'
+                        ? 'bg-emerald-500 text-zinc-950 font-bold'
+                        : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                    }`}
+                  >
+                    Criar Conta
+                  </button>
+                </div>
 
-            {/* Nickname + Multiplayer Room Selector */}
-            <div className="bg-zinc-900/90 border border-emerald-500/35 rounded-2xl p-3.5 mb-5 text-left space-y-2.5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                    Seu Apelido
+                    Nick da Conta
                   </label>
                   <input
                     type="text"
                     maxLength={18}
-                    value={playerName}
-                    onChange={(e) => handleSaveName(e.target.value)}
-                    placeholder="Papa-Pau"
+                    value={authNick}
+                    onChange={(e) => setAuthNick(e.target.value)}
+                    placeholder="Ex: CayoRei"
+                    autoComplete="username"
                     className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-2 text-sm text-white outline-none"
                   />
                 </div>
+
                 <div>
                   <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                    Código da Sala Online
+                    Senha
                   </label>
                   <input
-                    type="text"
-                    maxLength={16}
-                    value={roomCode}
-                    onChange={(e) =>
-                      setRoomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''))
-                    }
-                    placeholder="ARENA1"
-                    className="w-full bg-zinc-950 border border-zinc-700 focus:border-emerald-400 rounded-xl px-3 py-2 text-sm font-num text-emerald-300 outline-none uppercase"
+                    type="password"
+                    maxLength={64}
+                    value={authPassword}
+                    onChange={(e) => setAuthPassword(e.target.value)}
+                    placeholder="Mínimo 4 caracteres"
+                    autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
+                    className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-2 text-sm text-white outline-none"
                   />
                 </div>
-              </div>
 
-              {activeRooms.length > 0 && (
-                <div className="pt-1">
-                  <div className="flex items-center justify-between text-[11px] text-zinc-400 mb-1">
-                    <span className="flex items-center gap-1">
-                      <Users className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Salas Ativas Agora</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={fetchRooms}
-                      className="text-zinc-400 hover:text-white flex items-center gap-1 cursor-pointer"
-                    >
-                      <RefreshCw className="w-3 h-3" />
-                      <span>Atualizar</span>
-                    </button>
+                {authError && (
+                  <div className="text-xs text-red-400 font-semibold text-center">{authError}</div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={authBusy}
+                  className="btn-arcade w-full py-3 rounded-xl font-game text-base text-zinc-950 font-bold tracking-wide cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
+                >
+                  <Lock className="w-4 h-4" />
+                  <span>
+                    {authBusy
+                      ? 'Conectando...'
+                      : authMode === 'register'
+                        ? 'Criar Conta e Entrar'
+                        : 'Entrar'}
+                  </span>
+                </button>
+
+                <p className="text-[11px] text-zinc-400 text-center">
+                  Sua sessão fica salva neste navegador até clicar em Deslogar. Se seu nick estiver na lista de Admin, o painel já abre liberado.
+                </p>
+              </form>
+            ) : (
+              <>
+                <div className="bg-zinc-900/90 border border-zinc-800 rounded-2xl p-3.5 text-left text-xs sm:text-sm text-zinc-200 space-y-1.5 mb-3.5">
+                  <div>
+                    <strong className="text-amber-300">Fase 1 (1m–100m):</strong> Floresta Noturna 3D com 10 poderes evolutivos (Q E R F X Z G T Y U).
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {activeRooms.slice(0, 6).map((rm) => (
+                  <div>
+                    <strong className="text-amber-300">Fases 2–4 (100m–1.000m):</strong> Base Militar, Metrópole Godzilla e Cayo Perico com Micro-SMG, Minigun, Plasma e Bazuca.
+                  </div>
+                  <div>
+                    <strong className="text-cyan-300">Fases 5–20 (2.500m–500.000m):</strong> Vulcão Abissal, Base Orbital, Atlântida, Tóquio Neon, Marte, Núcleo de Nêutrons até Trono da Eternidade.
+                  </div>
+                </div>
+
+                {/* Logged Account Banner + Room Selector */}
+                <div className="bg-zinc-900/90 border border-emerald-500/35 rounded-2xl p-3.5 mb-4 text-left space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <UserCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-white truncate">
+                          {authUser.nick}
+                        </div>
+                        <div className="text-[10px] text-zinc-400">
+                          Login salvo neste navegador
+                        </div>
+                      </div>
+                    </div>
+                    {authUser.isAdmin && (
                       <button
-                        key={rm.code}
                         type="button"
-                        onClick={() => handleStartMultiplayer(rm.code)}
-                        className="bg-zinc-950 hover:bg-emerald-950/60 border border-emerald-500/45 rounded-lg px-2.5 py-1 text-xs font-num text-emerald-300 cursor-pointer transition"
+                        onClick={() => setShowAdmin(true)}
+                        className="bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/70 text-rose-200 text-[11px] font-game px-2.5 py-1 rounded-lg flex items-center gap-1 shrink-0 cursor-pointer"
                       >
-                        {rm.code} ({rm.players}/{rm.maxPlayers})
+                        <Crown className="w-3.5 h-3.5 text-rose-400" />
+                        <span>ADMIN LIBERADO</span>
                       </button>
-                    ))}
+                    )}
                   </div>
-                </div>
-              )}
 
-              {hud.multiplayer.error && (
-                <div className="text-xs text-red-400 font-semibold">{hud.multiplayer.error}</div>
-              )}
-              {hud.multiplayer.connecting && (
-                <div className="text-xs text-emerald-300 font-semibold">
-                  Conectando à sala {roomCode}...
-                </div>
-              )}
-            </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
+                      Código da Sala Online
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={16}
+                      value={roomCode}
+                      onChange={(e) =>
+                        setRoomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''))
+                      }
+                      placeholder="ARENA1"
+                      className="w-full bg-zinc-950 border border-zinc-700 focus:border-emerald-400 rounded-xl px-3 py-2 text-sm font-num text-emerald-300 outline-none uppercase"
+                    />
+                  </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <button
-                onClick={handleStart}
-                className="btn-arcade w-full py-3 rounded-2xl font-game text-lg sm:text-xl text-zinc-950 font-bold tracking-wide cursor-pointer"
-              >
-                Jogar Solo
-              </button>
-              <button
-                onClick={() => handleStartMultiplayer()}
-                disabled={hud.multiplayer.connecting}
-                className="w-full py-3 rounded-2xl font-game text-lg sm:text-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-zinc-950 font-bold tracking-wide cursor-pointer shadow-lg transition active:scale-95 flex items-center justify-center gap-2"
-              >
-                <Users className="w-5 h-5" />
-                <span>Multiplayer</span>
-              </button>
-            </div>
+                  {activeRooms.length > 0 && (
+                    <div className="pt-1">
+                      <div className="flex items-center justify-between text-[11px] text-zinc-400 mb-1">
+                        <span className="flex items-center gap-1">
+                          <Users className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>Salas Ativas Agora</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={fetchRooms}
+                          className="text-zinc-400 hover:text-white flex items-center gap-1 cursor-pointer"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          <span>Atualizar</span>
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {activeRooms.slice(0, 6).map((rm) => (
+                          <button
+                            key={rm.code}
+                            type="button"
+                            onClick={() => handleStartMultiplayer(rm.code)}
+                            className="bg-zinc-950 hover:bg-emerald-950/60 border border-emerald-500/45 rounded-lg px-2.5 py-1 text-xs font-num text-emerald-300 cursor-pointer transition"
+                          >
+                            {rm.code} ({rm.players}/{rm.maxPlayers})
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {hud.multiplayer.error && (
+                    <div className="text-xs text-red-400 font-semibold">{hud.multiplayer.error}</div>
+                  )}
+                  {hud.multiplayer.connecting && (
+                    <div className="text-xs text-emerald-300 font-semibold">
+                      Conectando à sala {roomCode}...
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    onClick={handleStart}
+                    className="btn-arcade w-full py-3 rounded-2xl font-game text-lg sm:text-xl text-zinc-950 font-bold tracking-wide cursor-pointer"
+                  >
+                    Jogar Solo
+                  </button>
+                  <button
+                    onClick={() => handleStartMultiplayer()}
+                    disabled={hud.multiplayer.connecting}
+                    className="w-full py-3 rounded-2xl font-game text-lg sm:text-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-zinc-950 font-bold tracking-wide cursor-pointer shadow-lg transition active:scale-95 flex items-center justify-center gap-2"
+                  >
+                    <Users className="w-5 h-5" />
+                    <span>Multiplayer</span>
+                  </button>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="bg-zinc-950/85 border border-zinc-800 rounded-xl px-4 py-2 text-xs text-zinc-300 text-center">
-            WASD Mover · Espaço / Clique Bote ou Atirar · Q E R F Habilidades · Tab Arma · V Câmera
+            WASD Mover · Espaço / Clique Bote ou Atirar · Q E R F X Z G T Y U Habilidades · Tab/Scroll Arma · V Câmera
           </div>
         </div>
       )}
@@ -500,7 +781,7 @@ export default function App() {
               <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3">
                 <div className="text-[11px] text-zinc-400 font-semibold">Tamanho Máx.</div>
                 <div className="font-num text-xl font-bold text-amber-400 mt-1">
-                  {hud.meters.toFixed(1)}m
+                  {hud.meters >= 1000 ? `${Math.round(hud.meters)}m` : `${hud.meters.toFixed(1)}m`}
                 </div>
               </div>
               <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3">
@@ -550,17 +831,10 @@ export default function App() {
         <AdminModal
           unlocked={adminUnlocked}
           hud={hud}
-          onUnlock={(pwd) => {
-            const clean = pwd.trim();
-            if (clean === '88702144') {
-              setAdminUnlocked(true);
-              engineRef.current?.setAdminKey(clean);
-              engineRef.current?.sound.playMilestone();
-              return true;
-            }
-            engineRef.current?.sound.playHit();
-            return false;
-          }}
+          playerNick={authUser?.nick ?? playerName}
+          serverBase={SERVER_BASE}
+          onClaimAdmin={handleClaimAdmin}
+          onAdminListChanged={refreshAuth}
           onClose={() => setShowAdmin(false)}
           onSetSize={(m) => engineRef.current?.setAdminSize(m)}
           onToggleGodMode={() => engineRef.current?.setGodMode(!hud.godMode)}
@@ -568,20 +842,22 @@ export default function App() {
           onHeal={() => engineRef.current?.adminHeal()}
           onGiveAllItems={() => engineRef.current?.adminGiveAllItems()}
           onClearEnemies={() => engineRef.current?.adminClearEnemies()}
-          onJumpPhase2={() => {
-            if (hud.multiplayer.mode === 'multiplayer') {
-              engineRef.current?.setAdminSize(100);
-            } else {
-              engineRef.current?.startPhase2();
-            }
-          }}
-          onJumpPhase3={() => {
-            if (hud.multiplayer.mode === 'multiplayer') {
-              engineRef.current?.setAdminSize(500);
-            } else {
-              engineRef.current?.startPhase3();
-            }
-          }}
+          onJumpPhase={(phase) => engineRef.current?.jumpToPhase(phase)}
+          onEquipAdminMinigun={() => engineRef.current?.equipAdminMinigun()}
+          onResetCooldowns={() => engineRef.current?.adminResetCooldowns()}
+          onToggleSkillsAllUnlocked={() =>
+            engineRef.current?.setSkillsAllUnlocked(!hud.skillsAllUnlocked)
+          }
+          onToggleSuperDamage={() => engineRef.current?.setSuperDamage(!hud.superDamage)}
+          onToggleMegaMagnet={() => engineRef.current?.setMegaMagnet(!hud.megaMagnet)}
+          onToggleInfiniteFury={() => engineRef.current?.setInfiniteFury(!hud.infiniteFury)}
+          onToggleInfiniteShield={() => engineRef.current?.setInfiniteShield(!hud.infiniteShield)}
+          onDemolishAll={() => engineRef.current?.adminDemolishAll()}
+          onMeteorShower={() => engineRef.current?.adminMeteorShower()}
+          onFreezeEnemies={() => engineRef.current?.adminFreezeEnemies()}
+          onSpawnPhaseBoss={() => engineRef.current?.adminSpawnPhaseBoss()}
+          onDoubleSize={() => engineRef.current?.adminDoubleSize()}
+          onTitanHp={() => engineRef.current?.adminTitanHp()}
           onSpawnCrowBoss={() =>
             engineRef.current?.spawnBoss({
               tier: 'p2_boss1',

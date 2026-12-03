@@ -282,6 +282,7 @@ export class MultiplayerClient {
     damage: number;
     colorHex: number;
     explosive: boolean;
+    pierce?: boolean;
     radius: number;
     life: number;
   }): void {
@@ -305,6 +306,6 @@ export class MultiplayerClient {
   }
 
   public sendAdminAction(adminKey: string, payload: AdminMpAction): void {
-    this.send({ type: 'admin:action', adminKey, ...payload });
+    this.send({ type: 'admin:action', ...(adminKey ? { adminKey } : {}), ...payload });
   }
 }

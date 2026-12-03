@@ -120,33 +120,53 @@ export class SoundEngine {
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
-    if (type === 'vortex') {
+    if (type === 'vortex' || type === 'magnet' || type === 'blackhole') {
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(160, now);
-      osc.frequency.exponentialRampToValueAtTime(420, now + 0.35);
-    } else if (type === 'scream') {
+      osc.frequency.setValueAtTime(type === 'blackhole' ? 120 : type === 'magnet' ? 210 : 160, now);
+      osc.frequency.exponentialRampToValueAtTime(type === 'blackhole' ? 45 : type === 'magnet' ? 560 : 420, now + 0.35);
+    } else if (type === 'scream' || type === 'emp' || type === 'supernova') {
       osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(620, now);
-      osc.frequency.exponentialRampToValueAtTime(140, now + 0.45);
-    } else if (type === 'surge') {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(180, now);
-      osc.frequency.exponentialRampToValueAtTime(760, now + 0.25);
+      osc.frequency.setValueAtTime(type === 'supernova' ? 920 : type === 'emp' ? 780 : 620, now);
+      osc.frequency.exponentialRampToValueAtTime(type === 'supernova' ? 65 : type === 'emp' ? 95 : 140, now + 0.45);
+    } else if (type === 'quake' || type === 'thorns') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(type === 'thorns' ? 260 : 140, now);
+      osc.frequency.exponentialRampToValueAtTime(38, now + 0.42);
+    } else if (type === 'surge' || type === 'overdrive' || type === 'drones' || type === 'regen') {
+      osc.type = type === 'regen' ? 'sine' : 'sawtooth';
+      osc.frequency.setValueAtTime(type === 'overdrive' ? 260 : 180, now);
+      osc.frequency.exponentialRampToValueAtTime(type === 'overdrive' ? 980 : 760, now + 0.28);
     } else if (type.startsWith('shoot')) {
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(type === 'shoot_rocket' ? 180 : 340, now);
-      osc.frequency.exponentialRampToValueAtTime(75, now + 0.1);
+      osc.type = type === 'shoot_plasma' ? 'sine' : 'square';
+      const startFreq =
+        type === 'shoot_rocket'
+          ? 170
+          : type === 'shoot_admin_minigun'
+            ? 580
+            : type === 'shoot_micro_smg'
+              ? 520
+              : type === 'shoot_minigun'
+                ? 410
+                : type === 'shoot_plasma'
+                  ? 840
+                  : 340;
+      const endFreq = type === 'shoot_plasma' ? 240 : 75;
+      osc.frequency.setValueAtTime(startFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.09);
     } else {
       osc.type = 'square';
       osc.frequency.setValueAtTime(110, now);
       osc.frequency.exponentialRampToValueAtTime(290, now + 0.3);
     }
-    gain.gain.setValueAtTime(0.13, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + (type.startsWith('shoot') ? 0.12 : 0.42));
+    gain.gain.setValueAtTime(
+      type === 'shoot_micro_smg' || type === 'shoot_minigun' || type === 'shoot_admin_minigun' ? 0.07 : 0.13,
+      now,
+    );
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (type.startsWith('shoot') ? 0.11 : 0.42));
     osc.connect(gain);
     gain.connect(this.ctx.destination);
     osc.start(now);
-    osc.stop(now + (type.startsWith('shoot') ? 0.13 : 0.44));
+    osc.stop(now + (type.startsWith('shoot') ? 0.12 : 0.44));
   }
 
   public playHit(): void {

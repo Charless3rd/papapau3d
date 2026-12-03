@@ -1,22 +1,32 @@
 import React, { useRef } from 'react';
 import {
+  ArrowRight,
   Backpack,
+  Bot,
   Camera,
   Crosshair,
   Crown,
   Flame,
+  HeartPulse,
   LogOut,
+  Magnet,
+  Moon,
   Music,
+  Orbit,
+  Radio,
+  Rocket,
   Shield,
   Skull,
   Sparkles,
+  Sun,
   Users,
   Volume2,
   VolumeX,
+  Waves,
   Wind,
   Zap,
 } from 'lucide-react';
-import { HudSnapshot } from '../game/types';
+import { HudSnapshot, PHASE_META, SkillSlot, WEAPONS } from '../game/types';
 
 interface GameHUDProps {
   hud: HudSnapshot;
@@ -29,9 +39,17 @@ interface GameHUDProps {
   onOpenInventory: () => void;
   onOpenAdmin: () => void;
   onLeaveRoom?: () => void;
-  onUseSkill: (slot: 's1' | 's2' | 's3' | 's4') => void;
+  onUseSkill: (slot: SkillSlot) => void;
+  onAdvancePhase: () => void;
+  onDismissPhasePrompt: () => void;
+  onOpenPhasePrompt: () => void;
   onDashOrFire: () => void;
   onTouchMove: (dx: number, dy: number, active: boolean, firing?: boolean) => void;
+}
+
+function formatMeters(m: number): string {
+  if (m >= 1000) return `${Math.round(m).toLocaleString('pt-BR')}m`;
+  return `${m.toFixed(1)}m`;
 }
 
 export const GameHUD: React.FC<GameHUDProps> = ({
@@ -46,6 +64,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onOpenAdmin,
   onLeaveRoom,
   onUseSkill,
+  onAdvancePhase,
+  onDismissPhasePrompt,
+  onOpenPhasePrompt,
   onDashOrFire,
   onTouchMove,
 }) => {
@@ -54,25 +75,27 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const touchIdRef = useRef<number | null>(null);
 
   const totalInv = hud.inventory.reduce((sum, item) => sum + item.qty, 0);
-  const isArmed = hud.phase === 2 || hud.phase === 3;
+  const isArmed = hud.phase >= 2;
+  const maxWeapons = hud.adminUnlocked ? WEAPONS.length : 6;
+  const phaseMeta = PHASE_META[hud.phase];
 
   const primaryValue =
-    hud.phase === 3
-      ? '500.0m'
+    hud.phase >= 3
+      ? formatMeters(hud.meters)
       : hud.phase === 2
         ? `${hud.kills} / ${hud.phase2Goal}`
         : `${hud.meters.toFixed(1)}m`;
 
   const primaryLabel =
-    hud.phase === 3
-      ? 'Modo Godzilla'
+    hud.phase >= 3
+      ? `Fase ${hud.phase}: ${phaseMeta.title}`
       : hud.phase === 2
         ? 'Inimigos Armados'
         : 'Tamanho 3D';
 
   const secondaryText =
-    hud.phase === 3
-      ? `${hud.furyMultiplier.toFixed(1)}x Fúria · ${hud.demolishedCount}/${hud.totalBuildings} prédios`
+    hud.phase >= 3
+      ? `${hud.furyMultiplier.toFixed(1)}x Fúria · ${hud.demolishedCount}/${hud.totalBuildings} alvos`
       : hud.phase === 2
         ? `${hud.kills} eliminados`
         : `${hud.eaten} devorados`;
@@ -108,20 +131,35 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         { slot: 's2' as const, keyHint: 'E/2', name: 'Granadas', icon: Flame, border: 'border-purple-400/80', text: 'text-purple-300' },
         { slot: 's3' as const, keyHint: 'R/3', name: 'Escudo', icon: Shield, border: 'border-sky-400/80', text: 'text-sky-300' },
         { slot: 's4' as const, keyHint: 'F/4', name: 'Orbital', icon: Zap, border: 'border-red-400/80', text: 'text-red-300' },
+        { slot: 's5' as const, keyHint: 'X/5', name: 'PEM', icon: Radio, border: 'border-cyan-400/80', text: 'text-cyan-300' },
+        { slot: 's6' as const, keyHint: 'Z/6', name: 'Laser', icon: Sparkles, border: 'border-amber-400/80', text: 'text-amber-300' },
+        { slot: 's7' as const, keyHint: 'G/7', name: 'Mísseis', icon: Rocket, border: 'border-orange-400/80', text: 'text-orange-300' },
+        { slot: 's8' as const, keyHint: 'T/8', name: 'Drones', icon: Bot, border: 'border-teal-400/80', text: 'text-teal-300' },
+        { slot: 's9' as const, keyHint: 'Y/9', name: 'B. Negro', icon: Orbit, border: 'border-violet-400/80', text: 'text-violet-300' },
+        { slot: 's10' as const, keyHint: 'U/0', name: 'Supernova', icon: Sun, border: 'border-yellow-400/80', text: 'text-yellow-300' },
       ]
     : [
         { slot: 's1' as const, keyHint: 'Q/1', name: 'Vórtice', icon: Wind, border: 'border-emerald-400/80', text: 'text-emerald-300' },
         { slot: 's2' as const, keyHint: 'E/2', name: 'Grito', icon: Sparkles, border: 'border-purple-400/80', text: 'text-purple-300' },
         { slot: 's3' as const, keyHint: 'R/3', name: 'Fúria', icon: Flame, border: 'border-red-400/80', text: 'text-red-300' },
         { slot: 's4' as const, keyHint: 'F/4', name: 'Ímpeto', icon: Zap, border: 'border-amber-400/80', text: 'text-amber-300' },
+        { slot: 's5' as const, keyHint: 'X/5', name: 'Sísmico', icon: Waves, border: 'border-orange-400/80', text: 'text-orange-300' },
+        { slot: 's6' as const, keyHint: 'Z/6', name: 'Magnético', icon: Magnet, border: 'border-cyan-400/80', text: 'text-cyan-300' },
+        { slot: 's7' as const, keyHint: 'G/7', name: 'Espinhos', icon: Shield, border: 'border-lime-400/80', text: 'text-lime-300' },
+        { slot: 's8' as const, keyHint: 'T/8', name: 'Regen', icon: HeartPulse, border: 'border-emerald-400/80', text: 'text-emerald-300' },
+        { slot: 's9' as const, keyHint: 'Y/9', name: 'Eclipse', icon: Moon, border: 'border-indigo-400/80', text: 'text-indigo-300' },
+        { slot: 's10' as const, keyHint: 'U/0', name: 'Rugido', icon: Volume2, border: 'border-rose-400/80', text: 'text-rose-300' },
       ];
+
+  const unlockedMeta = hud.unlockedNextPhase ? PHASE_META[hud.unlockedNextPhase] : null;
+  const isAdminWeapon = hud.weaponIndex === 6;
 
   return (
     <>
       {/* Top Perimeter Bar */}
       <div className="fixed top-0 left-0 w-full p-3 sm:p-4 flex justify-between items-start gap-2 pointer-events-none z-20">
         <div className="flex flex-col gap-1.5">
-          <div className="bg-zinc-950/88 border border-zinc-700/80 rounded-2xl px-3.5 py-2 shadow-xl flex items-center gap-3">
+          <div className="bg-zinc-950/90 border border-zinc-700/80 rounded-2xl px-3.5 py-2 shadow-xl flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center text-amber-300">
               {hud.phase === 2 ? <Skull className="w-5 h-5" /> : <Crown className="w-5 h-5" />}
             </div>
@@ -133,9 +171,19 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </div>
           </div>
 
-          <div className="bg-zinc-950/85 border border-zinc-800 rounded-xl px-3 py-1 text-xs text-zinc-300 font-medium font-num">
+          <div className="bg-zinc-950/90 border border-zinc-800 rounded-xl px-3 py-1 text-xs text-zinc-300 font-medium font-num">
             {secondaryText}
           </div>
+
+          {hud.unlockedNextPhase !== null && (
+            <button
+              onClick={onOpenPhasePrompt}
+              className="pointer-events-auto bg-emerald-950/95 hover:bg-emerald-900 border border-emerald-400/85 rounded-xl px-3 py-1.5 text-xs font-game text-emerald-200 flex items-center justify-between gap-2 shadow-lg transition active:scale-95 cursor-pointer"
+            >
+              <span>Fase {hud.unlockedNextPhase} Liberada</span>
+              <ArrowRight className="w-3.5 h-3.5 text-emerald-300" />
+            </button>
+          )}
 
           {hud.multiplayer.mode === 'multiplayer' && (
             <div className="bg-zinc-950/88 border border-emerald-500/45 rounded-xl px-2.5 py-1.5 text-[11px] text-zinc-200 shadow-lg w-52 sm:w-56">
@@ -168,7 +216,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                         </span>
                       </span>
                       <span className="font-num shrink-0 text-[10px] text-zinc-400">
-                        {p.meters.toFixed(1)}m · {p.kills}k
+                        {formatMeters(p.meters)} · {p.kills}k
                       </span>
                     </div>
                   );
@@ -197,11 +245,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             {isArmed && (
               <button
                 onClick={onCycleWeapon}
-                className="bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/75 rounded-xl px-3 py-2 text-amber-200 font-game text-xs sm:text-sm flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0"
-                title="Trocar Arma (Tab)"
+                className={`rounded-xl px-3 py-2 font-game text-xs sm:text-sm flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 border ${
+                  isAdminWeapon
+                    ? 'bg-rose-600/30 hover:bg-rose-600/45 border-rose-400 text-rose-200'
+                    : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/75 text-amber-200'
+                }`}
+                title="Trocar Arma (Tab / C / Roda do Mouse)"
               >
                 <Crosshair className="w-4 h-4" />
-                <span>{hud.weaponName}</span>
+                <span>({hud.weaponIndex + 1}/{maxWeapons}) {hud.weaponName}</span>
               </button>
             )}
 
@@ -226,21 +278,23 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
             <button
               onClick={onOpenAdmin}
-              className="bg-zinc-950/90 hover:bg-zinc-800 border border-rose-500/75 rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0"
+              className={`bg-zinc-950/90 hover:bg-zinc-800 border rounded-xl px-3 py-2 text-white flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 ${
+                hud.adminUnlocked ? 'border-rose-400 shadow-[0_0_10px_rgba(244,63,94,0.35)]' : 'border-rose-500/75'
+              }`}
               title="Painel Admin"
             >
               <Crown className="w-4 h-4 text-rose-400" />
               <span className="hidden sm:inline font-game text-xs text-rose-300">Admin</span>
             </button>
 
-            {hud.multiplayer.mode === 'multiplayer' && onLeaveRoom && (
+            {onLeaveRoom && (
               <button
                 onClick={onLeaveRoom}
                 className="bg-zinc-950/90 hover:bg-red-950/90 border border-red-500/70 rounded-xl px-2.5 py-2 text-red-300 font-game text-xs flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0"
-                title="Sair da Sala"
+                title={hud.multiplayer.mode === 'multiplayer' ? 'Sair da Sala' : 'Voltar ao Menu'}
               >
                 <LogOut className="w-4 h-4" />
-                <span className="hidden sm:inline">Sair</span>
+                <span className="hidden sm:inline">{hud.multiplayer.mode === 'multiplayer' ? 'Sair' : 'Menu'}</span>
               </button>
             )}
 
@@ -279,6 +333,40 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       </div>
 
+      {/* Optional Phase Advancement Choice Banner */}
+      {hud.phasePromptOpen && hud.unlockedNextPhase !== null && unlockedMeta && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-30 w-[92%] max-w-md px-2 pointer-events-auto">
+          <div className="bg-zinc-950/94 border-2 border-emerald-400/85 rounded-2xl p-3.5 shadow-2xl text-white">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                  Requisitos Alcançados · Fase {hud.unlockedNextPhase} Liberada
+                </div>
+                <div className="font-game text-lg text-amber-300 leading-tight mt-0.5">
+                  {unlockedMeta.title} ({unlockedMeta.metersLabel})
+                </div>
+                <p className="text-xs text-zinc-300 mt-0.5">{unlockedMeta.subtitle}</p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2 mt-3">
+              <button
+                onClick={onAdvancePhase}
+                className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-game font-bold text-xs sm:text-sm py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
+              >
+                <span>Ir para Fase {hud.unlockedNextPhase}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+              <button
+                onClick={onDismissPhasePrompt}
+                className="bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-200 font-game text-xs sm:text-sm py-2 px-3 rounded-xl transition active:scale-95 cursor-pointer"
+              >
+                Continuar nesta Fase
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Respawn Countdown Banner in Multiplayer */}
       {hud.multiplayer.mode === 'multiplayer' && hud.multiplayer.respawnTimer > 0 && (
         <div className="fixed inset-0 pointer-events-none flex items-center justify-center z-30 px-4">
@@ -297,8 +385,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {/* Bottom Dock: Boss HP + Skills + Player HP/Stage */}
-      <div className="fixed bottom-2.5 left-1/2 -translate-x-1/2 w-[94%] max-w-xl z-20 flex flex-col items-center gap-2 pointer-events-none">
+      {/* Bottom Dock: Boss HP + 10 Skills + Player HP/Stage */}
+      <div className="fixed bottom-2.5 left-1/2 -translate-x-1/2 w-[96%] max-w-xl z-20 flex flex-col items-center gap-1.5 pointer-events-none">
         {hud.boss.active && (
           <div className="w-full bg-red-950/92 border-2 border-red-500/90 rounded-2xl px-3.5 py-2 shadow-xl">
             <div className="flex justify-between items-center text-xs font-bold text-red-100 mb-1">
@@ -316,10 +404,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         )}
 
-        {/* Skills Row */}
-        <div className="flex items-center gap-2 pointer-events-auto">
+        {/* 10 Skills Dock (5x2 on mobile, 10x1 on sm+) */}
+        <div className="grid grid-cols-5 sm:grid-cols-10 gap-1 sm:gap-1.5 pointer-events-auto">
           {skillDefs.map((def) => {
-            const st = hud.skills[def.slot];
+            const st = hud.skills[def.slot] ?? {
+              cd: 0,
+              maxCd: 10,
+              unlocked: false,
+              unlockMeters: 0,
+              active: false,
+            };
             const Icon = def.icon;
             const locked = !st.unlocked;
             const onCd = st.cd > 0;
@@ -327,11 +421,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <button
                 key={def.slot}
                 onClick={() => onUseSkill(def.slot)}
-                className={`relative w-13 h-13 sm:w-14 sm:h-14 rounded-2xl bg-zinc-950/92 border-2 ${def.border} flex flex-col items-center justify-center text-white shadow-lg transition active:scale-95 overflow-hidden`}
+                className={`relative w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-zinc-950/92 border-2 ${def.border} flex flex-col items-center justify-center text-white shadow-lg transition active:scale-95 overflow-hidden ${
+                  st.active ? 'ring-2 ring-amber-300/90' : ''
+                }`}
                 title={`${def.name} (${def.keyHint})`}
               >
-                <Icon className={`w-5 h-5 ${def.text}`} />
-                <span className={`text-[10px] font-bold font-num mt-0.5 ${def.text}`}>{def.keyHint}</span>
+                <Icon className={`w-4 h-4 ${def.text}`} />
+                <span className={`text-[9px] font-bold font-num leading-none mt-0.5 ${def.text}`}>
+                  {def.keyHint}
+                </span>
                 {(locked || onCd) && (
                   <div className="absolute inset-0 bg-zinc-950/85 flex items-center justify-center text-[10px] font-bold font-num text-amber-300">
                     {locked ? `${st.unlockMeters}m` : `${st.cd.toFixed(1)}s`}
@@ -345,7 +443,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         {/* HP & Stage Bar */}
         <div className="w-full bg-zinc-950/90 border border-zinc-700/80 rounded-2xl px-3.5 py-2 shadow-xl flex flex-col gap-1.5">
           <div className="flex items-center gap-2.5">
-            <span className="text-xs font-bold font-num text-red-400 w-14">
+            <span className="text-xs font-bold font-num text-red-400 w-16 truncate">
               HP {hud.hp}
             </span>
             <div className="flex-1 h-2.5 bg-zinc-800 rounded-full overflow-hidden">
@@ -369,7 +467,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       </div>
 
       {/* Mobile Touch Controls (< lg) */}
-      <div className="fixed bottom-28 left-0 w-full px-5 flex justify-between items-end z-20 pointer-events-none lg:hidden">
+      <div className="fixed bottom-36 left-0 w-full px-5 flex justify-between items-end z-20 pointer-events-none lg:hidden">
         <div
           ref={joyRef}
           onTouchStart={(e) => {

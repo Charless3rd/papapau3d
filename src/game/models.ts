@@ -9,9 +9,15 @@ export interface PapaPauRig {
   rightArm: THREE.Group;
   jaw: THREE.Group;
   weaponMount: THREE.Group;
+  microSmgMesh: THREE.Group;
   smgMesh: THREE.Group;
   shotgunMesh: THREE.Group;
+  minigunMesh: THREE.Group;
+  minigunBarrels: THREE.Group;
+  plasmaMesh: THREE.Group;
   rocketMesh: THREE.Group;
+  adminMinigunMesh: THREE.Group;
+  adminMinigunBarrels: THREE.Group;
   skinMats: THREE.MeshStandardMaterial[];
   eyeMats: THREE.MeshStandardMaterial[];
   furyAura: THREE.Mesh;
@@ -208,10 +214,30 @@ export function createPapaPauRig(shadowTex: THREE.Texture): PapaPauRig {
   rightArm.add(weaponMount);
 
   const gunMetal = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.85, roughness: 0.24 });
-  const gunAccent = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.4, roughness: 0.35 });
-  const rocketAccent = new THREE.MeshStandardMaterial({ color: 0xdc2626, metalness: 0.3, roughness: 0.4 });
+  const gunDark = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.78, roughness: 0.3 });
+  const gunAccent = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.45, roughness: 0.32 });
+  const plasmaGlow = new THREE.MeshStandardMaterial({
+    color: 0x22d3ee,
+    emissive: 0x06b6d4,
+    emissiveIntensity: 1.9,
+    roughness: 0.15,
+  });
+  const rocketAccent = new THREE.MeshStandardMaterial({ color: 0xdc2626, metalness: 0.35, roughness: 0.38 });
 
-  // SMG
+  // 0: Micro-SMG (compact tactical machine pistol)
+  const microSmgMesh = new THREE.Group();
+  const uziBody = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.24, 0.65), gunDark);
+  uziBody.position.z = 0.32;
+  const uziBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.42, 8), gunMetal);
+  uziBarrel.rotation.x = Math.PI / 2;
+  uziBarrel.position.z = 0.82;
+  const uziClip = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.48, 0.14), plasmaGlow);
+  uziClip.position.set(0, -0.3, 0.34);
+  const uziSight = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.09, 0.16), plasmaGlow);
+  uziSight.position.set(0, 0.16, 0.34);
+  microSmgMesh.add(uziBody, uziBarrel, uziClip, uziSight);
+
+  // 1: SMG
   const smgMesh = new THREE.Group();
   const smgBody = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 1.05), gunMetal);
   smgBody.position.z = 0.45;
@@ -222,7 +248,7 @@ export function createPapaPauRig(shadowTex: THREE.Texture): PapaPauRig {
   smgMag.position.set(0, -0.24, 0.5);
   smgMesh.add(smgBody, smgBarrel, smgMag);
 
-  // Shotgun
+  // 2: Shotgun
   const shotgunMesh = new THREE.Group();
   const sgBody = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 1.25), gunMetal);
   sgBody.position.z = 0.55;
@@ -230,7 +256,43 @@ export function createPapaPauRig(shadowTex: THREE.Texture): PapaPauRig {
   sgPump.position.set(0, -0.06, 0.85);
   shotgunMesh.add(sgBody, sgPump);
 
-  // Rocket Launcher
+  // 3: Heavy Rotary Minigun
+  const minigunMesh = new THREE.Group();
+  const mgHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.28, 0.72, 10), gunDark);
+  mgHousing.rotation.x = Math.PI / 2;
+  mgHousing.position.z = 0.38;
+  const mgDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.34, 12), gunAccent);
+  mgDrum.position.set(-0.22, -0.18, 0.4);
+  const minigunBarrels = new THREE.Group();
+  minigunBarrels.position.z = 1.05;
+  for (let b = 0; b < 6; b++) {
+    const a = (Math.PI * 2 * b) / 6;
+    const brl = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.95, 6), gunMetal);
+    brl.rotation.x = Math.PI / 2;
+    brl.position.set(Math.cos(a) * 0.13, Math.sin(a) * 0.13, 0);
+    minigunBarrels.add(brl);
+  }
+  const mgClamp = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.1, 10), gunAccent);
+  mgClamp.rotation.x = Math.PI / 2;
+  mgClamp.position.z = 0.32;
+  minigunBarrels.add(mgClamp);
+  minigunMesh.add(mgHousing, mgDrum, minigunBarrels);
+
+  // 4: Plasma Cannon
+  const plasmaMesh = new THREE.Group();
+  const plBody = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 1.35), gunDark);
+  plBody.position.z = 0.58;
+  for (let c = 0; c < 3; c++) {
+    const coil = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.045, 6, 12), plasmaGlow);
+    coil.position.z = 0.62 + c * 0.32;
+    plasmaMesh.add(coil);
+  }
+  const plCore = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 1.15, 8), plasmaGlow);
+  plCore.rotation.x = Math.PI / 2;
+  plCore.position.z = 0.9;
+  plasmaMesh.add(plBody, plCore);
+
+  // 5: Rocket Launcher
   const rocketMesh = new THREE.Group();
   const rlTube = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 1.75, 12), gunMetal);
   rlTube.rotation.x = Math.PI / 2;
@@ -240,7 +302,38 @@ export function createPapaPauRig(shadowTex: THREE.Texture): PapaPauRig {
   rlWarhead.position.z = 1.55;
   rocketMesh.add(rlTube, rlWarhead);
 
-  weaponMount.add(smgMesh, shotgunMesh, rocketMesh);
+  // 6: Admin Minigun (8-barrel crimson-gold super Gatling)
+  const adminMinigunMesh = new THREE.Group();
+  const adminGlow = new THREE.MeshStandardMaterial({
+    color: 0xf43f5e,
+    emissive: 0xe11d48,
+    emissiveIntensity: 2.0,
+    roughness: 0.18,
+  });
+  const amHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.36, 0.9, 12), gunDark);
+  amHousing.rotation.x = Math.PI / 2;
+  amHousing.position.z = 0.42;
+  const amCore = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.36, 0.56), adminGlow);
+  amCore.position.set(0, 0.14, 0.48);
+  const amDrumL = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.38, 12), gunAccent);
+  amDrumL.position.set(-0.34, -0.18, 0.45);
+  const amDrumR = amDrumL.clone();
+  amDrumR.position.x = 0.34;
+  const adminMinigunBarrels = new THREE.Group();
+  adminMinigunBarrels.position.z = 1.25;
+  for (let b = 0; b < 8; b++) {
+    const a = (Math.PI * 2 * b) / 8;
+    const brl = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 1.25, 6), b % 2 === 0 ? gunAccent : gunMetal);
+    brl.rotation.x = Math.PI / 2;
+    brl.position.set(Math.cos(a) * 0.17, Math.sin(a) * 0.17, 0);
+    adminMinigunBarrels.add(brl);
+  }
+  const amRing = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.045, 6, 14), adminGlow);
+  amRing.position.z = 0.46;
+  adminMinigunBarrels.add(amRing);
+  adminMinigunMesh.add(amHousing, amCore, amDrumL, amDrumR, adminMinigunBarrels);
+
+  weaponMount.add(microSmgMesh, smgMesh, shotgunMesh, minigunMesh, plasmaMesh, rocketMesh, adminMinigunMesh);
 
   // Fury Aura Ring
   const furyAura = new THREE.Mesh(
@@ -282,9 +375,15 @@ export function createPapaPauRig(shadowTex: THREE.Texture): PapaPauRig {
     rightArm,
     jaw,
     weaponMount,
+    microSmgMesh,
     smgMesh,
     shotgunMesh,
+    minigunMesh,
+    minigunBarrels,
+    plasmaMesh,
     rocketMesh,
+    adminMinigunMesh,
+    adminMinigunBarrels,
     skinMats: [skinMat],
     eyeMats: [eyeMat],
     furyAura,
@@ -1818,3 +1917,926 @@ export function createLootCrateGroup(accentHex: string): THREE.Group {
 
   return group;
 }
+
+// ============================================================
+// PHASE 4: CAYO PERICO ISLAND LANDMARKS (3-12 part composite groups)
+// ============================================================
+
+export function createCayoAirstripHangarGroup(corrugatedTex: THREE.Texture): THREE.Group {
+  const group = new THREE.Group();
+  const wallMat = new THREE.MeshStandardMaterial({
+    map: corrugatedTex,
+    color: 0xd6d3d1,
+    roughness: 0.68,
+    metalness: 0.38,
+  });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.55, metalness: 0.45 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.4, metalness: 0.2 });
+  const darkBayMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.85, metalness: 0.1 });
+
+  const foundation = new THREE.Mesh(new THREE.BoxGeometry(14.5, 0.5, 11.5), roofMat);
+  foundation.position.y = 0.25;
+  foundation.receiveShadow = true;
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(13.6, 5.4, 10.6), wallMat);
+  body.position.y = 2.95;
+  body.castShadow = true;
+  body.receiveShadow = true;
+
+  const roof = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 5.6, 13.8, 12, 1, false, 0, Math.PI), roofMat);
+  roof.rotation.z = Math.PI / 2;
+  roof.scale.set(0.38, 1, 1);
+  roof.position.y = 5.6;
+  roof.castShadow = true;
+
+  const bayOpening = new THREE.Mesh(new THREE.BoxGeometry(8.8, 4.2, 0.35), darkBayMat);
+  bayOpening.position.set(0, 2.35, 5.25);
+
+  const redStripe = new THREE.Mesh(new THREE.BoxGeometry(13.8, 0.65, 10.8), trimMat);
+  redStripe.position.y = 5.35;
+
+  group.add(foundation, body, roof, bayOpening, redStripe);
+  return group;
+}
+
+export function createCayoControlTowerGroup(): { group: THREE.Group; radar: THREE.Group } {
+  const group = new THREE.Group();
+  const stuccoMat = new THREE.MeshStandardMaterial({ color: 0xf5f5f4, roughness: 0.85, metalness: 0.05 });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.55,
+    roughness: 0.12,
+    metalness: 0.4,
+  });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.65, metalness: 0.15 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.35, metalness: 0.78 });
+
+  const base = new THREE.Mesh(new THREE.BoxGeometry(5.8, 1.4, 5.8), stuccoMat);
+  base.position.y = 0.7;
+  base.castShadow = true;
+
+  const shaft = new THREE.Mesh(new THREE.BoxGeometry(3.8, 7.6, 3.8), stuccoMat);
+  shaft.position.y = 5.2;
+  shaft.castShadow = true;
+
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.6, 6.4), roofMat);
+  deck.position.y = 9.2;
+
+  const cab = new THREE.Mesh(new THREE.CylinderGeometry(2.7, 2.3, 2.1, 8), glassMat);
+  cab.position.y = 10.4;
+
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(3.5, 1.5, 8), roofMat);
+  cap.position.y = 12.1;
+
+  const radar = new THREE.Group();
+  radar.position.set(0, 13.3, 0);
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 1.4, 6), steelMat);
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.38, 0.24), steelMat);
+  bar.position.y = 0.55;
+  radar.add(mast, bar);
+
+  group.add(base, shaft, deck, cab, cap, radar);
+  return { group, radar };
+}
+
+export function createCayoMansionGroup(): THREE.Group {
+  const group = new THREE.Group();
+  const stuccoMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.82, metalness: 0.05 });
+  const terracottaMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.68, metalness: 0.12 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.7, metalness: 0.1 });
+  const poolMat = new THREE.MeshStandardMaterial({
+    color: 0x22d3ee,
+    emissive: 0x0891b2,
+    emissiveIntensity: 0.45,
+    roughness: 0.1,
+    metalness: 0.35,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.25, metalness: 0.85 });
+
+  // Plinth & main villa body
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(24, 0.9, 17), trimMat);
+  plinth.position.y = 0.45;
+  plinth.receiveShadow = true;
+
+  const mainHall = new THREE.Mesh(new THREE.BoxGeometry(16, 6.2, 10.5), stuccoMat);
+  mainHall.position.set(0, 4.0, -1.5);
+  mainHall.castShadow = true;
+  mainHall.receiveShadow = true;
+
+  const mainRoof = new THREE.Mesh(new THREE.ConeGeometry(10.8, 3.2, 4), terracottaMat);
+  mainRoof.rotation.y = Math.PI / 4;
+  mainRoof.scale.set(1.25, 1, 0.9);
+  mainRoof.position.set(0, 8.6, -1.5);
+  mainRoof.castShadow = true;
+
+  // Left & Right colonnade wings
+  [-9.5, 9.5].forEach((wx) => {
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(5.5, 4.8, 12), stuccoMat);
+    wing.position.set(wx, 3.3, 0.5);
+    wing.castShadow = true;
+    const wingRoof = new THREE.Mesh(new THREE.BoxGeometry(6.1, 0.9, 12.6), terracottaMat);
+    wingRoof.position.set(wx, 6.1, 0.5);
+    group.add(wing, wingRoof);
+  });
+
+  // Front courtyard infinity pool + gold balcony finial
+  const pool = new THREE.Mesh(new THREE.BoxGeometry(9.5, 0.4, 4.4), poolMat);
+  pool.position.set(0, 0.95, 5.8);
+
+  const finial = new THREE.Mesh(new THREE.SphereGeometry(0.65, 10, 10), goldMat);
+  finial.position.set(0, 10.35, -1.5);
+
+  group.add(plinth, mainHall, mainRoof, pool, finial);
+  return group;
+}
+
+export function createCayoLighthouseGroup(): THREE.Group {
+  const group = new THREE.Group();
+  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72, metalness: 0.08 });
+  const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.65, metalness: 0.12 });
+  const beaconMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: 0xfacc15,
+    emissiveIntensity: 2.0,
+    roughness: 0.1,
+  });
+
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(2.7, 3.1, 1.4, 12), whiteMat);
+  base.position.y = 0.7;
+  base.castShadow = true;
+
+  const seg1 = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.5, 4.0, 12), redMat);
+  seg1.position.y = 3.4;
+  seg1.castShadow = true;
+
+  const seg2 = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 2.1, 4.0, 12), whiteMat);
+  seg2.position.y = 7.4;
+  seg2.castShadow = true;
+
+  const seg3 = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.7, 3.2, 12), redMat);
+  seg3.position.y = 11.0;
+
+  const gallery = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.1, 0.45, 12), whiteMat);
+  gallery.position.y = 12.7;
+
+  const lantern = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 1.8, 10), beaconMat);
+  lantern.position.y = 13.8;
+
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(1.6, 1.5, 10), redMat);
+  cap.position.y = 15.4;
+
+  group.add(base, seg1, seg2, seg3, gallery, lantern, cap);
+  return group;
+}
+
+export function createCayoDockWarehouseGroup(): THREE.Group {
+  const group = new THREE.Group();
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.86, metalness: 0.06 });
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.7, metalness: 0.25 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.55, metalness: 0.4 });
+  const crateMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.78, metalness: 0.08 });
+
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.55, 8.6), woodMat);
+  deck.position.y = 0.27;
+  deck.receiveShadow = true;
+
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(10.8, 4.4, 7.2), wallMat);
+  hull.position.y = 2.75;
+  hull.castShadow = true;
+
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.7, 8.0), roofMat);
+  roof.position.y = 5.25;
+  roof.castShadow = true;
+
+  const crate = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.4, 1.6), crateMat);
+  crate.position.set(5.4, 1.2, 2.6);
+
+  group.add(deck, hull, roof, crate);
+  return group;
+}
+
+export function createCayoBoatGroup(): THREE.Group {
+  const group = new THREE.Group();
+  const hullMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35, metalness: 0.25 });
+  const stripeMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.4, metalness: 0.2 });
+  const cabinMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.2, metalness: 0.6 });
+
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.0, 6.4), hullMat);
+  hull.position.y = 0.55;
+  hull.castShadow = true;
+
+  const bow = new THREE.Mesh(new THREE.ConeGeometry(1.45, 2.4, 4), hullMat);
+  bow.rotation.x = Math.PI / 2;
+  bow.rotation.y = Math.PI / 4;
+  bow.scale.set(1, 1, 0.65);
+  bow.position.set(0, 0.55, 4.1);
+
+  const trim = new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.25, 6.2), stripeMat);
+  trim.position.y = 0.85;
+
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.85, 1.15, 2.4), cabinMat);
+  cabin.position.set(0, 1.45, -0.3);
+
+  group.add(hull, bow, trim, cabin);
+  return group;
+}
+
+export function createCayoBeachStageGroup(): THREE.Group {
+  const group = new THREE.Group();
+  const deckMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.85, metalness: 0.06 });
+  const trussMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.78 });
+  const neonPink = new THREE.MeshStandardMaterial({
+    color: 0xf472b6,
+    emissive: 0xec4899,
+    emissiveIntensity: 1.5,
+    roughness: 0.25,
+  });
+  const neonCyan = new THREE.MeshStandardMaterial({
+    color: 0x22d3ee,
+    emissive: 0x06b6d4,
+    emissiveIntensity: 1.5,
+    roughness: 0.25,
+  });
+
+  const stage = new THREE.Mesh(new THREE.BoxGeometry(12.0, 1.1, 7.6), deckMat);
+  stage.position.y = 0.55;
+  stage.castShadow = true;
+
+  [-5.2, 5.2].forEach((px) => {
+    const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.65, 5.4, 0.65), trussMat);
+    pillar.position.set(px, 3.6, -2.5);
+    const speaker = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.2, 1.2), trussMat);
+    speaker.position.set(px * 0.78, 2.2, -1.9);
+    group.add(pillar, speaker);
+  });
+
+  const topBeam = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.85, 0.9), neonPink);
+  topBeam.position.set(0, 6.2, -2.5);
+
+  const booth = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.4, 1.6), neonCyan);
+  booth.position.set(0, 1.8, 0.8);
+
+  group.add(stage, topBeam, booth);
+  return group;
+}
+
+export function createCayoCommsTowerGroup(): THREE.Group {
+  const group = new THREE.Group();
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.42, metalness: 0.72 });
+  const shelterMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.75, metalness: 0.2 });
+  const beaconMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+
+  const shelter = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.4, 4.2), shelterMat);
+  shelter.position.set(0, 1.2, 2.2);
+  shelter.castShadow = true;
+
+  const lowerMast = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.65, 9.0, 6), steelMat);
+  lowerMast.position.set(0, 4.5, -0.8);
+  lowerMast.castShadow = true;
+
+  const upperMast = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.95, 8.5, 6), steelMat);
+  upperMast.position.set(0, 13.0, -0.8);
+
+  const dish = new THREE.Mesh(new THREE.ConeGeometry(1.5, 0.9, 10), shelterMat);
+  dish.rotation.x = Math.PI / 2;
+  dish.position.set(0, 10.5, 0.1);
+
+  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.5, 8, 8), beaconMat);
+  beacon.position.set(0, 17.6, -0.8);
+
+  group.add(shelter, lowerMast, upperMast, dish, beacon);
+  return group;
+}
+
+export function createCayoWeedShedGroup(): THREE.Group {
+  const group = new THREE.Group();
+  const timberMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.88, metalness: 0.05 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x3f6212, roughness: 0.65, metalness: 0.25 });
+  const leafMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.8 });
+
+  const walls = new THREE.Mesh(new THREE.BoxGeometry(9.6, 3.8, 6.4), timberMat);
+  walls.position.y = 1.9;
+  walls.castShadow = true;
+
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(6.8, 2.2, 4), roofMat);
+  roof.rotation.y = Math.PI / 4;
+  roof.scale.set(1.15, 1, 0.85);
+  roof.position.y = 4.9;
+  roof.castShadow = true;
+
+  const bales = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.3, 1.5), leafMat);
+  bales.position.set(3.2, 0.65, 3.6);
+
+  group.add(walls, roof, bales);
+  return group;
+}
+
+export function createCayoIslandHouseGroup(accentColor = 0xfb7185): THREE.Group {
+  const group = new THREE.Group();
+  const wallMat = new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.78, metalness: 0.06 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.7, metalness: 0.1 });
+  const porchMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 });
+
+  const porch = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.45, 7.2), porchMat);
+  porch.position.y = 0.22;
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(6.8, 3.6, 5.8), wallMat);
+  body.position.y = 2.25;
+  body.castShadow = true;
+
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(5.2, 2.1, 4), roofMat);
+  roof.rotation.y = Math.PI / 4;
+  roof.position.y = 5.05;
+  roof.castShadow = true;
+
+  group.add(porch, body, roof);
+  return group;
+}
+
+export function createCayoSmugglerPlaneGroup(): THREE.Group {
+  const group = new THREE.Group();
+  const fuselageMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35, metalness: 0.3 });
+  const stripeMat = new THREE.MeshStandardMaterial({ color: 0x059669, roughness: 0.45, metalness: 0.2 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.65 });
+
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.55, 6.2, 10), fuselageMat);
+  body.rotation.x = Math.PI / 2;
+  body.position.y = 1.45;
+  body.castShadow = true;
+
+  const wing = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.22, 1.55), fuselageMat);
+  wing.position.set(0, 1.95, 0.35);
+  wing.castShadow = true;
+
+  const tailWing = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.18, 0.9), stripeMat);
+  tailWing.position.set(0, 1.8, -2.5);
+
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.5, 1.1), stripeMat);
+  fin.position.set(0, 2.35, -2.45);
+
+  const prop = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 0.12), darkMat);
+  prop.position.set(0, 1.45, 3.25);
+
+  group.add(body, wing, tailWing, fin, prop);
+  return group;
+}
+
+// ============================================================
+// PHASE 5: VULCÃO ABISSAL LANDMARKS & BOSS
+// ============================================================
+
+export function createObsidianReactorGroup(): THREE.Group {
+  const group = new THREE.Group();
+  const obsidianMat = new THREE.MeshStandardMaterial({ color: 0x1c1417, roughness: 0.72, metalness: 0.35 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x3f2e2b, roughness: 0.45, metalness: 0.7 });
+  const magmaMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    emissive: 0xea580c,
+    emissiveIntensity: 1.4,
+    roughness: 0.35,
+  });
+
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(11.5, 13.0, 2.6, 8), obsidianMat);
+  plinth.position.y = 1.3;
+  plinth.castShadow = true;
+  plinth.receiveShadow = true;
+
+  const coreCol = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.6, 17, 12), magmaMat);
+  coreCol.position.y = 11.0;
+
+  const cageMat = new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.4, metalness: 0.8 });
+  for (let i = 0; i < 4; i++) {
+    const ang = (Math.PI * i) / 2;
+    const pylon = new THREE.Mesh(new THREE.BoxGeometry(2.2, 20, 2.2), steelMat);
+    pylon.position.set(Math.cos(ang) * 7.2, 11.5, Math.sin(ang) * 7.2);
+    pylon.castShadow = true;
+    group.add(pylon);
+  }
+
+  const ring1 = new THREE.Mesh(new THREE.TorusGeometry(6.6, 0.7, 8, 20), cageMat);
+  ring1.rotation.x = Math.PI / 2;
+  ring1.position.y = 8.5;
+
+  const ring2 = ring1.clone();
+  ring2.position.y = 15.5;
+
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(8.2, 5.2, 8), obsidianMat);
+  cap.position.y = 22.8;
+  cap.castShadow = true;
+
+  group.add(plinth, coreCol, ring1, ring2, cap);
+  return group;
+}
+
+export function createVolcanoSpireGroup(height = 38): THREE.Group {
+  const group = new THREE.Group();
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0x221718, roughness: 0.92, metalness: 0.1 });
+  const rimMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    emissive: 0xdc2626,
+    emissiveIntensity: 1.2,
+    roughness: 0.4,
+  });
+
+  const baseCone = new THREE.Mesh(new THREE.ConeGeometry(16, height, 9, 1, true), rockMat);
+  baseCone.position.y = height * 0.5;
+  baseCone.castShadow = true;
+  baseCone.receiveShadow = true;
+
+  const shoulder = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 12.2, height * 0.42, 8), rockMat);
+  shoulder.position.y = height * 0.21;
+  shoulder.castShadow = true;
+
+  const caldera = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 3.8, 1.4, 12), rimMat);
+  caldera.position.y = height * 0.88;
+
+  const plumeGlow = new THREE.Mesh(new THREE.DodecahedronGeometry(3.4, 0), rimMat);
+  plumeGlow.position.y = height * 0.96;
+
+  group.add(shoulder, baseCone, caldera, plumeGlow);
+  return group;
+}
+
+export function createBasaltBunkerGroup(): THREE.Group {
+  const group = new THREE.Group();
+  const basaltMat = new THREE.MeshStandardMaterial({ color: 0x292021, roughness: 0.88, metalness: 0.18 });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0xea580c,
+    emissiveIntensity: 0.85,
+    roughness: 0.4,
+  });
+
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(20, 7.5, 16), basaltMat);
+  hull.position.y = 3.75;
+  hull.castShadow = true;
+  hull.receiveShadow = true;
+
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(17, 2.4, 13), basaltMat);
+  roof.position.y = 8.6;
+  roof.castShadow = true;
+
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(14, 1.2, 16.4), trimMat);
+  visor.position.y = 5.4;
+
+  const ventL = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.9, 5.2, 8), basaltMat);
+  ventL.position.set(-5.2, 11.8, 0);
+  const ventR = ventL.clone();
+  ventR.position.x = 5.2;
+
+  group.add(hull, roof, visor, ventL, ventR);
+  return group;
+}
+
+export function createLavaCrystalClusterGroup(): THREE.Group {
+  const group = new THREE.Group();
+  const baseMat = new THREE.MeshStandardMaterial({ color: 0x1f1718, roughness: 0.9 });
+  const crystalMat = new THREE.MeshStandardMaterial({
+    color: 0xfb923c,
+    emissive: 0xea580c,
+    emissiveIntensity: 0.95,
+    roughness: 0.28,
+    metalness: 0.3,
+  });
+
+  const mound = new THREE.Mesh(new THREE.DodecahedronGeometry(4.5, 0), baseMat);
+  mound.scale.set(1.2, 0.55, 1.2);
+  mound.position.y = 1.1;
+  group.add(mound);
+
+  const offsets: [number, number, number, number, number][] = [
+    [0, 12, 0, 0, 0],
+    [-2.4, 8.5, 1.5, 0.28, -0.22],
+    [2.5, 9.2, -1.2, -0.24, 0.26],
+    [1.4, 7.0, 2.4, 0.3, 0.2],
+  ];
+  offsets.forEach(([ox, h, oz, rx, rz]) => {
+    const shard = new THREE.Mesh(new THREE.ConeGeometry(1.65, h, 5), crystalMat);
+    shard.position.set(ox, h * 0.45 + 1.2, oz);
+    shard.rotation.set(rx, ox, rz);
+    shard.castShadow = true;
+    group.add(shard);
+  });
+  return group;
+}
+
+export function createMagmaTitanRig(shadowTex: THREE.Texture) {
+  const group = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0x2c1410,
+    emissive: 0x9a3412,
+    emissiveIntensity: 0.55,
+    roughness: 0.55,
+    metalness: 0.35,
+  });
+  const magmaMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    emissive: 0xf97316,
+    emissiveIntensity: 1.5,
+    roughness: 0.3,
+  });
+  const hornMat = new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.4, metalness: 0.65 });
+
+  const shadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(11, 11),
+    new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.72, depthWrite: false }),
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.06;
+
+  const torso = new THREE.Mesh(new THREE.DodecahedronGeometry(2.6, 0), bodyMat);
+  torso.scale.set(1.15, 1.25, 0.95);
+  torso.position.y = 3.8;
+  torso.castShadow = true;
+
+  const coreMesh = new THREE.Mesh(new THREE.OctahedronGeometry(1.15, 0), magmaMat);
+  coreMesh.position.set(0, 3.9, 1.5);
+
+  const head = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.6, 1.7), bodyMat);
+  head.position.set(0, 6.7, 0.25);
+
+  const eyeGeo = new THREE.BoxGeometry(0.42, 0.26, 0.2);
+  const eyeL = new THREE.Mesh(eyeGeo, magmaMat);
+  eyeL.position.set(-0.45, 6.85, 1.05);
+  const eyeR = eyeL.clone();
+  eyeR.position.x = 0.45;
+
+  const hornL = new THREE.Mesh(new THREE.ConeGeometry(0.45, 2.1, 6), hornMat);
+  hornL.position.set(-1.1, 7.8, 0);
+  hornL.rotation.z = 0.42;
+  const hornR = hornL.clone();
+  hornR.position.x = 1.1;
+  hornR.rotation.z = -0.42;
+
+  const shoulderL = new THREE.Mesh(new THREE.DodecahedronGeometry(1.3, 0), bodyMat);
+  shoulderL.position.set(-3.1, 4.9, 0);
+  const shoulderR = shoulderL.clone();
+  shoulderR.position.x = 3.1;
+
+  const armL = new THREE.Mesh(new THREE.BoxGeometry(1.25, 3.3, 1.25), bodyMat);
+  armL.position.set(-3.3, 2.7, 0.4);
+  const armR = armL.clone();
+  armR.position.x = 3.3;
+
+  const legL = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.95, 2.4, 7), bodyMat);
+  legL.position.set(-1.3, 1.2, 0);
+  const legR = legL.clone();
+  legR.position.x = 1.3;
+
+  const auraRing = new THREE.Mesh(
+    new THREE.RingGeometry(4.4, 5.2, 32),
+    new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.72, side: THREE.DoubleSide }),
+  );
+  auraRing.rotation.x = -Math.PI / 2;
+  auraRing.position.y = 0.14;
+
+  group.add(shadow, torso, coreMesh, head, eyeL, eyeR, hornL, hornR, shoulderL, shoulderR, armL, armR, legL, legR, auraRing);
+  return { group, auraRing, coreMesh, bodyMat };
+}
+
+// ============================================================
+// PHASE 6: BASE ORBITAL ESPACIAL LANDMARKS & BOSS
+// ============================================================
+
+export function createOrbitalCoreTowerGroup(height = 46): THREE.Group {
+  const group = new THREE.Group();
+  const hullMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.38, metalness: 0.78 });
+  const panelMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.65 });
+  const cyanMat = new THREE.MeshStandardMaterial({
+    color: 0x22d3ee,
+    emissive: 0x06b6d4,
+    emissiveIntensity: 1.35,
+    roughness: 0.25,
+  });
+
+  const pad = new THREE.Mesh(new THREE.CylinderGeometry(11, 13, 2.5, 8), panelMat);
+  pad.position.y = 1.25;
+  pad.receiveShadow = true;
+
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 6.2, height, 8), hullMat);
+  shaft.position.y = height * 0.5 + 2;
+  shaft.castShadow = true;
+
+  const energyStrip = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 4.5, height * 0.7, 8), cyanMat);
+  energyStrip.position.y = height * 0.52;
+
+  const halo1 = new THREE.Mesh(new THREE.TorusGeometry(8.2, 0.7, 8, 24), cyanMat);
+  halo1.rotation.x = Math.PI / 2;
+  halo1.position.y = height * 0.68;
+
+  const crown = new THREE.Mesh(new THREE.ConeGeometry(5.5, 9.5, 6), hullMat);
+  crown.position.y = height + 6.5;
+  crown.castShadow = true;
+
+  group.add(pad, shaft, energyStrip, halo1, crown);
+  return group;
+}
+
+export function createAlienMonolithGroup(height = 36): THREE.Group {
+  const group = new THREE.Group();
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.85 });
+  const violetMat = new THREE.MeshStandardMaterial({
+    color: 0xc084fc,
+    emissive: 0x9333ea,
+    emissiveIntensity: 1.35,
+    roughness: 0.25,
+  });
+
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(14, 2.4, 14), stoneMat);
+  plinth.position.y = 1.2;
+
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(6.8, height, 3.2), stoneMat);
+  slab.position.y = height * 0.5 + 2.4;
+  slab.castShadow = true;
+
+  const runeBar = new THREE.Mesh(new THREE.BoxGeometry(1.6, height * 0.76, 3.5), violetMat);
+  runeBar.position.y = height * 0.52 + 2.4;
+
+  const orb = new THREE.Mesh(new THREE.OctahedronGeometry(3.2, 0), violetMat);
+  orb.position.y = height + 6.8;
+
+  group.add(plinth, slab, runeBar, orb);
+  return group;
+}
+
+export function createSpaceSolarArrayGroup(): THREE.Group {
+  const group = new THREE.Group();
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.4, metalness: 0.75 });
+  const cellMat = new THREE.MeshStandardMaterial({
+    color: 0x1d4ed8,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.45,
+    roughness: 0.28,
+    metalness: 0.55,
+  });
+
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.6, 3.0, 8), frameMat);
+  base.position.y = 1.5;
+
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.2, 11.5, 8), frameMat);
+  mast.position.y = 7.2;
+  mast.castShadow = true;
+
+  const wingL = new THREE.Mesh(new THREE.BoxGeometry(12.5, 0.35, 6.2), cellMat);
+  wingL.position.set(-7.6, 11.2, 0);
+  wingL.rotation.x = 0.35;
+  wingL.castShadow = true;
+
+  const wingR = wingL.clone();
+  wingR.position.x = 7.6;
+
+  const hub = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.2, 3.2), frameMat);
+  hub.position.y = 11.2;
+
+  group.add(base, mast, hub, wingL, wingR);
+  return group;
+}
+
+export function createCosmicEmperorRig(shadowTex: THREE.Texture) {
+  const group = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0x1e1b4b,
+    emissive: 0x312e81,
+    emissiveIntensity: 0.5,
+    roughness: 0.32,
+    metalness: 0.78,
+  });
+  const cyanMat = new THREE.MeshStandardMaterial({
+    color: 0x22d3ee,
+    emissive: 0x06b6d4,
+    emissiveIntensity: 1.5,
+    roughness: 0.25,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.3, metalness: 0.85 });
+
+  const shadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(12, 12),
+    new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.7, depthWrite: false }),
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.06;
+
+  const robe = new THREE.Mesh(new THREE.ConeGeometry(2.6, 5.4, 8), bodyMat);
+  robe.position.y = 2.8;
+  robe.castShadow = true;
+
+  const chest = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.6, 1.9), bodyMat);
+  chest.position.y = 4.6;
+
+  const chestCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.95, 0), cyanMat);
+  chestCore.position.set(0, 4.7, 1.05);
+
+  const head = new THREE.Mesh(new THREE.OctahedronGeometry(1.2, 0), bodyMat);
+  head.position.set(0, 6.8, 0.1);
+
+  const crown = new THREE.Mesh(new THREE.ConeGeometry(1.3, 1.6, 5), goldMat);
+  crown.position.set(0, 8.2, 0.1);
+
+  const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.22, 0.25), cyanMat);
+  eyeL.position.set(-0.38, 6.85, 1.05);
+  const eyeR = eyeL.clone();
+  eyeR.position.x = 0.38;
+
+  const armL = new THREE.Mesh(new THREE.BoxGeometry(0.95, 3.2, 0.95), bodyMat);
+  armL.position.set(-2.35, 4.2, 0.3);
+  armL.rotation.z = 0.25;
+  const armR = armL.clone();
+  armR.position.x = 2.35;
+  armR.rotation.z = -0.25;
+
+  const haloGroup = new THREE.Group();
+  haloGroup.position.set(0, 5.2, -0.8);
+  const haloRing = new THREE.Mesh(new THREE.TorusGeometry(3.6, 0.24, 8, 28), cyanMat);
+  haloGroup.add(haloRing);
+  for (let i = 0; i < 6; i++) {
+    const a = (Math.PI * 2 * i) / 6;
+    const node = new THREE.Mesh(new THREE.OctahedronGeometry(0.48, 0), goldMat);
+    node.position.set(Math.cos(a) * 3.6, Math.sin(a) * 3.6, 0);
+    haloGroup.add(node);
+  }
+
+  const auraRing = new THREE.Mesh(
+    new THREE.RingGeometry(4.6, 5.4, 32),
+    new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.75, side: THREE.DoubleSide }),
+  );
+  auraRing.rotation.x = -Math.PI / 2;
+  auraRing.position.y = 0.14;
+
+  group.add(shadow, robe, chest, chestCore, head, crown, eyeL, eyeR, armL, armR, haloGroup, auraRing);
+  return { group, auraRing, haloGroup, bodyMat };
+}
+
+export type BiomeLandmarkStyle =
+  | 'hydro_dome'
+  | 'cyber_pyramid'
+  | 'cryo_spire'
+  | 'neon_tower'
+  | 'toxic_vat'
+  | 'prism_monolith'
+  | 'lunar_habitat'
+  | 'mars_dome'
+  | 'asteroid_rig'
+  | 'pulsar_pylon'
+  | 'warp_gate'
+  | 'dyson_forge'
+  | 'chaos_obelisk'
+  | 'eternal_temple';
+
+export function createBiomeLandmarkGroup(
+  style: BiomeLandmarkStyle,
+  accentHex: number,
+  seed: number,
+): { group: THREE.Group; height: number; radius: number } {
+  const group = new THREE.Group();
+  const baseMat = new THREE.MeshStandardMaterial({
+    color: style === 'cryo_spire' ? 0xcffafe : style === 'eternal_temple' ? 0xfef3c7 : 0x1e293b,
+    roughness: style === 'cryo_spire' ? 0.25 : 0.72,
+    metalness: style === 'cyber_pyramid' || style === 'dyson_forge' ? 0.78 : 0.28,
+  });
+  const midMat = new THREE.MeshStandardMaterial({
+    color: style === 'mars_dome' ? 0x9a3412 : style === 'toxic_vat' ? 0x365314 : 0x334155,
+    roughness: 0.55,
+    metalness: 0.45,
+  });
+  const glowMat = new THREE.MeshStandardMaterial({
+    color: accentHex,
+    emissive: accentHex,
+    emissiveIntensity: 1.35,
+    roughness: 0.2,
+    metalness: 0.35,
+  });
+
+  const scale = 0.9 + (seed % 5) * 0.14;
+  let height = 18 * scale;
+  let radius = 7.5 * scale;
+
+  if (style === 'hydro_dome' || style === 'lunar_habitat' || style === 'mars_dome') {
+    const pad = new THREE.Mesh(new THREE.CylinderGeometry(7.2 * scale, 8.2 * scale, 2.2, 12), baseMat);
+    pad.position.y = 1.1;
+    pad.castShadow = true;
+    pad.receiveShadow = true;
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(6.2 * scale, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      midMat,
+    );
+    dome.position.y = 2.0;
+    dome.castShadow = true;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(6.25 * scale, 0.35, 8, 24), glowMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 2.2;
+    const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.9, 6.5 * scale, 8), glowMat);
+    spire.position.y = 2.0 + 6.2 * scale;
+    group.add(pad, dome, ring, spire);
+    height = 14 * scale;
+    radius = 8 * scale;
+  } else if (style === 'cyber_pyramid' || style === 'chaos_obelisk') {
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(12 * scale, 2.4, 12 * scale), baseMat);
+    plinth.position.y = 1.2;
+    plinth.castShadow = true;
+    const pyr = new THREE.Mesh(
+      new THREE.ConeGeometry(7.5 * scale, 16 * scale, 4),
+      style === 'chaos_obelisk' ? baseMat : midMat,
+    );
+    pyr.position.y = 2.4 + 8 * scale;
+    pyr.rotation.y = Math.PI / 4;
+    pyr.castShadow = true;
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(3.8 * scale, 0.38, 8, 16), glowMat);
+    halo.rotation.x = Math.PI / 2;
+    halo.position.y = 12 * scale;
+    const tip = new THREE.Mesh(new THREE.OctahedronGeometry(1.6 * scale, 0), glowMat);
+    tip.position.y = 20 * scale;
+    group.add(plinth, pyr, halo, tip);
+    height = 21 * scale;
+    radius = 8.4 * scale;
+  } else if (style === 'warp_gate' || style === 'dyson_forge') {
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(11 * scale, 2.6, 7 * scale), baseMat);
+    plinth.position.y = 1.3;
+    plinth.castShadow = true;
+    const arch = new THREE.Mesh(new THREE.TorusGeometry(6.8 * scale, 0.9 * scale, 10, 28), midMat);
+    arch.position.y = 9.2 * scale;
+    arch.castShadow = true;
+    const portal = new THREE.Mesh(new THREE.TorusGeometry(5.3 * scale, 0.32 * scale, 8, 28), glowMat);
+    portal.position.y = 9.2 * scale;
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(2.0 * scale, 0), glowMat);
+    core.position.y = 9.2 * scale;
+    group.add(plinth, arch, portal, core);
+    height = 17 * scale;
+    radius = 7.2 * scale;
+  } else {
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(5.6 * scale, 6.8 * scale, 2.4, 8), baseMat);
+    plinth.position.y = 1.2;
+    plinth.castShadow = true;
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(7.6 * scale, 18 * scale, 7.6 * scale), midMat);
+    shaft.position.y = 2.4 + 9 * scale;
+    shaft.castShadow = true;
+    const crown = new THREE.Mesh(new THREE.ConeGeometry(5.2 * scale, 5.5 * scale, 6), glowMat);
+    crown.position.y = 2.4 + 20.5 * scale;
+    for (let b = 0; b < 3; b++) {
+      const band = new THREE.Mesh(new THREE.BoxGeometry(8.2 * scale, 0.7, 8.2 * scale), glowMat);
+      band.position.y = 6 * scale + b * 5.2 * scale;
+      group.add(band);
+    }
+    group.add(plinth, shaft, crown);
+    height = 24 * scale;
+    radius = 7.4 * scale;
+  }
+
+  return { group, height, radius };
+}
+
+export function createPhaseBossRig(accentHex: number, shadowTex: THREE.Texture) {
+  const group = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0x18181b,
+    emissive: accentHex,
+    emissiveIntensity: 0.35,
+    roughness: 0.34,
+    metalness: 0.74,
+  });
+  const glowMat = new THREE.MeshStandardMaterial({
+    color: accentHex,
+    emissive: accentHex,
+    emissiveIntensity: 1.75,
+    roughness: 0.2,
+  });
+
+  const shadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(13, 13),
+    new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.7, depthWrite: false }),
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.06;
+
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 3.2, 5.2, 8), bodyMat);
+  torso.position.y = 3.0;
+  torso.castShadow = true;
+
+  const chest = new THREE.Mesh(new THREE.OctahedronGeometry(1.15, 0), glowMat);
+  chest.position.set(0, 3.8, 2.35);
+
+  const head = new THREE.Mesh(new THREE.DodecahedronGeometry(1.55, 0), bodyMat);
+  head.position.set(0, 6.6, 0.2);
+
+  const crown = new THREE.Mesh(new THREE.ConeGeometry(1.6, 2.0, 6), glowMat);
+  crown.position.set(0, 8.4, 0.2);
+
+  const armL = new THREE.Mesh(new THREE.BoxGeometry(1.1, 3.8, 1.1), bodyMat);
+  armL.position.set(-2.9, 3.8, 0.3);
+  armL.rotation.z = 0.22;
+  const armR = armL.clone();
+  armR.position.x = 2.9;
+  armR.rotation.z = -0.22;
+
+  const auraRing = new THREE.Mesh(
+    new THREE.RingGeometry(4.8, 5.8, 32),
+    new THREE.MeshBasicMaterial({ color: accentHex, transparent: true, opacity: 0.78, side: THREE.DoubleSide }),
+  );
+  auraRing.rotation.x = -Math.PI / 2;
+  auraRing.position.y = 0.14;
+
+  group.add(shadow, torso, chest, head, crown, armL, armR, auraRing);
+  return { group, auraRing, bodyMat };
+}
+
+
