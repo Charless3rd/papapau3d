@@ -22,6 +22,7 @@ import {
   Palette,
   Radio,
   Rocket,
+  RotateCcw,
   Send,
   Settings,
   Shield,
@@ -57,6 +58,7 @@ interface GameHUDProps {
   onToggleMute: () => void;
   onToggleMusic: () => void;
   onToggleCamera: () => void;
+  onResetCamera: () => void;
   onCycleWeapon: () => void;
   onSelectWeapon: (index: number) => void;
   onOpenInventory: () => void;
@@ -133,6 +135,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onToggleMute,
   onToggleMusic,
   onToggleCamera,
+  onResetCamera,
   onCycleWeapon,
   onSelectWeapon,
   onOpenInventory,
@@ -635,10 +638,24 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                         onToggleCamera();
                         setMobileMenuOpen(false);
                       }}
-                      className="w-full bg-zinc-900 hover:bg-zinc-800 border border-sky-400/50 rounded-xl px-2.5 py-1.5 text-sky-200 font-game text-xs flex items-center gap-2"
+                      className={`w-full bg-zinc-900 hover:bg-zinc-800 border rounded-xl px-2.5 py-1.5 font-game text-xs flex items-center gap-2 ${
+                        hud.cameraMode === 'fly'
+                          ? 'border-amber-400 text-amber-200'
+                          : 'border-sky-400/50 text-sky-200'
+                      }`}
                     >
                       <Camera className="w-4 h-4 shrink-0" />
-                      <span>Câmera: {hud.cameraMode === 'chase' ? 'Perto' : 'Tática'}</span>
+                      <span>Câmera: {hud.cameraMode === 'free' ? 'Livre 360°' : 'Voo Solto'}</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        onResetCamera();
+                        setMobileMenuOpen(false);
+                      }}
+                      className="w-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-600 rounded-xl px-2.5 py-1.5 text-zinc-200 font-game text-xs flex items-center gap-2"
+                    >
+                      <RotateCcw className="w-4 h-4 shrink-0 text-sky-300" />
+                      <span>Centralizar Câmera</span>
                     </button>
                     <button
                       onClick={() => {
@@ -758,15 +775,33 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </div>
             ) : (
               <>
-                <button
-                  onClick={onToggleCamera}
-                  className="theme-surface hover:brightness-110 border rounded-xl px-2.5 py-2 text-sky-200 font-game text-xs flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer"
-                  style={themeUi ? { color: themeUi.secondaryHex } : { borderColor: 'rgba(56, 189, 248, 0.6)' }}
-                  title="Alternar Câmera (V)"
-                >
-                  <Camera className="w-4 h-4" />
-                  <span>{hud.cameraMode === 'chase' ? '3D Perto' : 'Tática'}</span>
-                </button>
+                <div className="flex items-center shrink-0">
+                  <button
+                    onClick={onToggleCamera}
+                    className={`theme-surface hover:brightness-110 border rounded-l-xl px-2.5 py-2 font-game text-xs flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap cursor-pointer ${
+                      hud.cameraMode === 'fly' ? 'border-amber-400 text-amber-200' : 'text-sky-200'
+                    }`}
+                    style={
+                      hud.cameraMode === 'free'
+                        ? themeUi
+                          ? { color: themeUi.secondaryHex }
+                          : { borderColor: 'rgba(56, 189, 248, 0.6)' }
+                        : undefined
+                    }
+                    title="Alternar Câmera Livre 360° / Voo Solto (V) · Botão Direito gira e Scroll dá zoom"
+                  >
+                    <Camera className="w-4 h-4" />
+                    <span>{hud.cameraMode === 'free' ? 'Câmera Livre' : 'Voo Livre'}</span>
+                  </button>
+                  <button
+                    onClick={onResetCamera}
+                    className="theme-surface hover:brightness-110 border border-l-0 rounded-r-xl px-2 py-2 text-sky-300 transition active:scale-95 cursor-pointer"
+                    style={themeUi ? { color: themeUi.secondaryHex } : { borderColor: 'rgba(56, 189, 248, 0.6)' }}
+                    title="Centralizar Câmera (voltar ângulo e zoom padrão)"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                </div>
 
                 <button
                   onClick={onOpenInventory}
@@ -893,13 +928,30 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       </div>
 
-      {/* Active Global Theme & Room Admin Abuse Event Pills */}
-      {(hud.globalTheme || (isMp && activeEvent && eventRemainingSec > 0)) && (
+      {/* Active Voo Livre Banner, Global Theme & Room Admin Abuse Event Pills */}
+      {(hud.cameraMode === 'fly' || hud.globalTheme || (isMp && activeEvent && eventRemainingSec > 0)) && (
         <div
           className={`fixed ${
             vp.isShortLandscape ? 'top-2' : 'top-14 sm:top-16'
-          } left-1/2 -translate-x-1/2 z-20 pointer-events-none max-w-[92vw] flex flex-col items-center gap-1`}
+          } left-1/2 -translate-x-1/2 z-20 pointer-events-none max-w-[92vw] flex flex-col items-center gap-1.5`}
         >
+          {hud.cameraMode === 'fly' && (
+            <button
+              type="button"
+              onClick={onToggleCamera}
+              className="pointer-events-auto bg-cyan-950/90 hover:bg-cyan-900 border border-cyan-400/80 rounded-xl px-3.5 py-1.5 shadow-xl flex items-center gap-2 text-[11px] sm:text-xs text-cyan-100 transition active:scale-95 cursor-pointer"
+              title="Clique ou pressione V para voltar a acompanhar o personagem"
+            >
+              <Camera className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+              <span className="font-game font-bold text-cyan-200">VOO LIVRE</span>
+              <span className="text-cyan-100/85 hidden sm:inline">
+                · WASD voa · Espaço sobe · Shift desce · Arraste gira · Clique ou V volta
+              </span>
+              <span className="text-cyan-100/85 sm:hidden">
+                · Toque aqui p/ voltar
+              </span>
+            </button>
+          )}
           {hud.globalTheme && (
             <div
               style={{ borderColor: hud.globalTheme.accent }}

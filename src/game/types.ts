@@ -379,7 +379,7 @@ export interface HudSnapshot {
   invisibleLeft: number;
   unlimitedDash: boolean;
   weaponsPhase1: boolean;
-  cameraMode: 'chase' | 'tactical';
+  cameraMode: 'free' | 'fly';
   globalTheme: ActiveGlobalThemeState | null;
   multiplayer: MultiplayerHudState;
 }

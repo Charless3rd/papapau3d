@@ -466,7 +466,17 @@ export class PapaPau3DEngine {
   private labelIdSeq = 1;
   private bannerTimeout: number | null = null;
 
-  private cameraMode: 'chase' | 'tactical' = 'chase';
+  private cameraMode: 'free' | 'fly' = 'free';
+  private camYaw = 0;
+  private camPitch = 0.62;
+  private camZoom = 1.0;
+  private flyCamPos = new THREE.Vector3(0, 22, 26);
+  private orbitDragActive = false;
+  private orbitDragLastX = 0;
+  private orbitDragLastY = 0;
+  private activeCanvasTouches = new Map<number, { x: number; y: number }>();
+  private pinchStartDist = 0;
+  private pinchStartZoom = 1.0;
   private camPos = new THREE.Vector3(0, 18, 22);
   private camLook = new THREE.Vector3(0, 1.5, 0);
 
@@ -675,6 +685,7 @@ export class PapaPau3DEngine {
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.touchAction = 'none';
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -3708,6 +3719,9 @@ export class PapaPau3DEngine {
     this.netError = errorMsg ?? null;
 
     this.resetRunValues();
+    this.cameraMode = 'free';
+    this.orbitDragActive = false;
+    this.activeCanvasTouches.clear();
     this.status = 'MENU';
     this.playerRig.group.position.set(0, 0, 0);
     this.playerRig.group.visible = true;
@@ -5182,8 +5196,16 @@ export class PapaPau3DEngine {
     if (actionId === 'adm_m_sky_neon') { this.applySkyTheme('neon'); return; }
     if (actionId === 'adm_m_sky_emerald') { this.applySkyTheme('emerald'); return; }
     if (actionId === 'adm_m_sky_blood') { this.applySkyTheme('blood'); return; }
-    if (actionId === 'adm_m_cam_chase') { this.cameraMode = 'chase'; this.emitHudSnapshot(); return; }
-    if (actionId === 'adm_m_cam_tactical') { this.cameraMode = 'tactical'; this.emitHudSnapshot(); return; }
+    if (actionId === 'adm_m_cam_chase') { this.cameraMode = 'free'; this.emitHudSnapshot(); return; }
+    if (actionId === 'adm_m_cam_tactical') {
+      if (this.cameraMode !== 'fly') {
+        this.flyCamPos.copy(this.camPos);
+      }
+      this.cameraMode = 'fly';
+      this.pointerDown = false;
+      this.emitHudSnapshot();
+      return;
+    }
     if (actionId === 'adm_m_fog_dense') { this.setFogMode('dense'); return; }
     if (actionId === 'adm_m_fog_clear') { this.setFogMode('clear'); return; }
 
@@ -7197,11 +7219,15 @@ export class PapaPau3DEngine {
       case 'adm_s_fog_dense': this.setFogMode('dense'); return;
       case 'adm_s_fog_clear': this.setFogMode('clear'); return;
       case 'adm_s_cam_chase':
-        this.cameraMode = 'chase';
+        this.cameraMode = 'free';
         this.emitHudSnapshot();
         return;
       case 'adm_s_cam_tactical':
-        this.cameraMode = 'tactical';
+        if (this.cameraMode !== 'fly') {
+          this.flyCamPos.copy(this.camPos);
+        }
+        this.cameraMode = 'fly';
+        this.pointerDown = false;
         this.emitHudSnapshot();
         return;
       case 'adm_s_clear_particles':
@@ -7792,7 +7818,21 @@ export class PapaPau3DEngine {
   }
 
   public toggleCameraMode(): void {
-    this.cameraMode = this.cameraMode === 'chase' ? 'tactical' : 'chase';
+    if (this.cameraMode === 'free') {
+      this.flyCamPos.copy(this.camPos);
+      this.cameraMode = 'fly';
+      this.pointerDown = false;
+    } else {
+      this.cameraMode = 'free';
+    }
+    this.emitHudSnapshot();
+  }
+
+  public resetCamera(): void {
+    this.cameraMode = 'free';
+    this.camYaw = 0;
+    this.camPitch = 0.62;
+    this.camZoom = 1.0;
     this.emitHudSnapshot();
   }
 
@@ -8891,7 +8931,11 @@ export class PapaPau3DEngine {
       this.touchMove.aimActive &&
       (Math.abs(this.touchMove.aimDx) > 0.08 || Math.abs(this.touchMove.aimDy) > 0.08)
     ) {
-      this.player.aimAngle = Math.atan2(this.touchMove.aimDx, this.touchMove.aimDy);
+      const cosY = Math.cos(this.camYaw);
+      const sinY = Math.sin(this.camYaw);
+      const aimWx = this.touchMove.aimDx * cosY + this.touchMove.aimDy * sinY;
+      const aimWz = -this.touchMove.aimDx * sinY + this.touchMove.aimDy * cosY;
+      this.player.aimAngle = Math.atan2(aimWx, aimWz);
       this.aimReticleMesh.position.set(
         this.player.x + Math.sin(this.player.aimAngle) * 26,
         0.16,
@@ -9325,7 +9369,10 @@ export class PapaPau3DEngine {
               : Math.min(60, this.player.meters);
       const moveSpeed = (28 + effMeters * 0.72) * furyBoost * dashBoost * relicSpeed * adminSpeed * mpSpeedMult * gravSpeedMult;
 
-      if (isSurging) {
+      if (this.cameraMode === 'fly') {
+        this.player.vx *= 0.8;
+        this.player.vz *= 0.8;
+      } else if (isSurging) {
         const surgeSpd = moveSpeed * 2.8 + 42;
         this.player.vx = Math.sin(sk.surge.angle) * surgeSpd;
         this.player.vz = Math.cos(sk.surge.angle) * surgeSpd;
@@ -9345,10 +9392,15 @@ export class PapaPau3DEngine {
           mz = this.touchMove.dy;
         }
 
-        const len = Math.hypot(mx, mz);
+        const cosY = Math.cos(this.camYaw);
+        const sinY = Math.sin(this.camYaw);
+        const rmx = mx * cosY + mz * sinY;
+        const rmz = -mx * sinY + mz * cosY;
+
+        const len = Math.hypot(rmx, rmz);
         if (len > 0.05) {
-          const nx = mx / Math.max(1, len);
-          const nz = mz / Math.max(1, len);
+          const nx = rmx / Math.max(1, len);
+          const nz = rmz / Math.max(1, len);
           this.player.vx = nx * moveSpeed;
           this.player.vz = nz * moveSpeed;
           this.player.facingAngle = Math.atan2(nx, nz);
@@ -9360,7 +9412,7 @@ export class PapaPau3DEngine {
       }
 
       this.updateAimAngle();
-      if (this.isWeaponsUnlocked() && (this.pointerDown || this.keys['Space'] || this.touchMove.firing)) {
+      if (this.cameraMode === 'free' && this.isWeaponsUnlocked() && (this.pointerDown || this.keys['Space'] || this.touchMove.firing)) {
         this.firePlayerWeapon();
       }
 
@@ -9596,33 +9648,82 @@ export class PapaPau3DEngine {
       }
     }
 
-    // Update Camera (Damped 3D Chase / Tactical View — lower grounded framing so skyscrapers & landmarks tower high)
+    // Update Camera (Full 360-degree Free Orbit + Pitch + Zoom, or Detached Free-Fly Camera)
     const visualScale = this.getPlayerVisualScale();
-    const camHeight =
-      this.cameraMode === 'tactical'
-        ? 34 + visualScale * 8.8
-        : 14.5 + visualScale * 4.6;
-    const camDist =
-      this.cameraMode === 'tactical'
-        ? 24 + visualScale * 5.2
-        : 20 + visualScale * 5.4;
-
     const shakeX = this.screenShake > 0 ? (Math.random() - 0.5) * this.screenShake : 0;
     const shakeZ = this.screenShake > 0 ? (Math.random() - 0.5) * this.screenShake : 0;
 
-    this.camPos.x = THREE.MathUtils.damp(this.camPos.x, this.player.x + shakeX, 6.5, dt);
-    this.camPos.y = THREE.MathUtils.damp(this.camPos.y, camHeight, 5.0, dt);
-    this.camPos.z = THREE.MathUtils.damp(this.camPos.z, this.player.z + camDist + shakeZ, 6.5, dt);
+    if (this.cameraMode === 'fly') {
+      let fx = 0;
+      let fz = 0;
+      let fy = 0;
+      if (this.keys['KeyW'] || this.keys['ArrowUp']) fz -= 1;
+      if (this.keys['KeyS'] || this.keys['ArrowDown']) fz += 1;
+      if (this.keys['KeyA'] || this.keys['ArrowLeft']) fx -= 1;
+      if (this.keys['KeyD'] || this.keys['ArrowRight']) fx += 1;
+      if (this.touchMove.active) {
+        fx = this.touchMove.dx;
+        fz = this.touchMove.dy;
+      }
+      if (this.keys['Space']) fy += 1;
+      if (this.keys['ShiftLeft'] || this.keys['ShiftRight'] || this.keys['ControlLeft']) fy -= 1;
 
-    this.camLook.x = THREE.MathUtils.damp(this.camLook.x, this.player.x, 8.5, dt);
-    this.camLook.y = THREE.MathUtils.damp(this.camLook.y, visualScale * 1.5, 8.5, dt);
-    this.camLook.z = THREE.MathUtils.damp(this.camLook.z, this.player.z, 8.5, dt);
+      const flySpeed = 72 * Math.max(0.6, Math.min(2.2, this.camZoom));
+      const cosY = Math.cos(this.camYaw);
+      const sinY = Math.sin(this.camYaw);
+      const moveHorizX = fx * cosY + fz * sinY * Math.cos(this.camPitch * 0.65);
+      const moveHorizZ = -fx * sinY + fz * cosY * Math.cos(this.camPitch * 0.65);
+      const moveVertY = -fz * Math.sin(this.camPitch * 0.65) + fy;
 
-    this.camera.position.copy(this.camPos);
-    this.camera.lookAt(this.camLook);
+      const fLen = Math.hypot(moveHorizX, moveVertY, moveHorizZ);
+      if (fLen > 0.05) {
+        const norm = Math.max(1, fLen);
+        this.flyCamPos.x += (moveHorizX / norm) * flySpeed * dt;
+        this.flyCamPos.y += (moveVertY / norm) * flySpeed * dt;
+        this.flyCamPos.z += (moveHorizZ / norm) * flySpeed * dt;
+      }
+      const flyBound = HALF_WORLD + 75;
+      this.flyCamPos.x = Math.max(-flyBound, Math.min(flyBound, this.flyCamPos.x));
+      this.flyCamPos.y = Math.max(3, Math.min(240, this.flyCamPos.y));
+      this.flyCamPos.z = Math.max(-flyBound, Math.min(flyBound, this.flyCamPos.z));
 
-    this.keyLight.position.set(this.player.x + 65, 130, this.player.z + 45);
-    this.keyLight.target.position.set(this.player.x, 0, this.player.z);
+      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, this.flyCamPos.x + shakeX, 12, dt);
+      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, this.flyCamPos.y, 12, dt);
+      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, this.flyCamPos.z + shakeZ, 12, dt);
+
+      const lookDist = 30;
+      const lx = this.camPos.x - Math.sin(this.camYaw) * Math.cos(this.camPitch) * lookDist;
+      const ly = this.camPos.y - Math.sin(this.camPitch) * lookDist;
+      const lz = this.camPos.z - Math.cos(this.camYaw) * Math.cos(this.camPitch) * lookDist;
+      this.camLook.set(lx, ly, lz);
+
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
+
+      this.keyLight.position.set(this.flyCamPos.x + 65, 130, this.flyCamPos.z + 45);
+      this.keyLight.target.position.set(this.flyCamPos.x, 0, this.flyCamPos.z);
+    } else {
+      const baseDist = (25 + visualScale * 7.2) * this.camZoom;
+      const horizDist = Math.cos(this.camPitch) * baseDist;
+      const camHeight = Math.max(2.5, Math.sin(this.camPitch) * baseDist + visualScale * 1.5);
+      const offsetX = Math.sin(this.camYaw) * horizDist;
+      const offsetZ = Math.cos(this.camYaw) * horizDist;
+
+      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, this.player.x + offsetX + shakeX, 8.0, dt);
+      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, camHeight, 7.0, dt);
+      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, this.player.z + offsetZ + shakeZ, 8.0, dt);
+
+      this.camLook.x = THREE.MathUtils.damp(this.camLook.x, this.player.x, 10.0, dt);
+      this.camLook.y = THREE.MathUtils.damp(this.camLook.y, visualScale * 1.5, 10.0, dt);
+      this.camLook.z = THREE.MathUtils.damp(this.camLook.z, this.player.z, 10.0, dt);
+
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
+
+      this.keyLight.position.set(this.player.x + 65, 130, this.player.z + 45);
+      this.keyLight.target.position.set(this.player.x, 0, this.player.z);
+    }
+
     this.playerLight.position.set(this.player.x, 4 + visualScale * 2.5, this.player.z);
 
     // Update Sponges / Prey (Phase 1, Multiplayer Open Arena, or Phase 3+ devour_swarm mode)
@@ -10848,7 +10949,9 @@ export class PapaPau3DEngine {
     this.keys[e.code] = true;
     if (e.code === 'Space') {
       e.preventDefault();
-      if (this.status === 'PLAYING' && !this.isWeaponsUnlocked()) this.triggerDash();
+      if (this.status === 'PLAYING' && this.cameraMode === 'free' && !this.isWeaponsUnlocked()) {
+        this.triggerDash();
+      }
     }
     if (this.status !== 'PLAYING') return;
     if (e.code === 'KeyQ' || e.code === 'Digit1') this.useSkill('s1');
@@ -10890,9 +10993,13 @@ export class PapaPau3DEngine {
   };
 
   private onWheel = (e: WheelEvent): void => {
-    if (this.status === 'PLAYING' && this.isWeaponsUnlocked()) {
+    if (this.status !== 'PLAYING') return;
+    if (e.shiftKey && this.isWeaponsUnlocked()) {
       this.cycleWeapon(e.deltaY > 0 ? 1 : -1);
+      return;
     }
+    const factor = e.deltaY > 0 ? 1.1 : 0.91;
+    this.camZoom = Math.max(0.38, Math.min(3.2, this.camZoom * factor));
   };
 
   private onKeyUp = (e: KeyboardEvent): void => {
@@ -10917,6 +11024,9 @@ export class PapaPau3DEngine {
   private onBlur = (): void => {
     this.keys = {};
     this.pointerDown = false;
+    this.orbitDragActive = false;
+    this.activeCanvasTouches.clear();
+    this.pinchStartDist = 0;
     this.touchMove.active = false;
     this.touchMove.firing = false;
     if (this.tabHoldTimer !== null) {
@@ -10930,14 +11040,36 @@ export class PapaPau3DEngine {
     }
   };
 
+  private onContextMenu = (e: MouseEvent): void => {
+    if (this.status === 'PLAYING') {
+      e.preventDefault();
+    }
+  };
+
   private onPointerMove = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') return;
     this.pointerClientX = e.clientX;
     this.pointerClientY = e.clientY;
     this.pointerActive = true;
+    if (this.orbitDragActive && this.status === 'PLAYING') {
+      const dx = e.clientX - this.orbitDragLastX;
+      const dy = e.clientY - this.orbitDragLastY;
+      this.orbitDragLastX = e.clientX;
+      this.orbitDragLastY = e.clientY;
+      this.camYaw -= dx * 0.0065;
+      this.camPitch = Math.max(0.14, Math.min(1.42, this.camPitch + dy * 0.0055));
+    }
   };
 
   private onPointerDown = (e: PointerEvent): void => {
-    if (e.button === 0 && this.status === 'PLAYING') {
+    if (e.pointerType === 'touch' || this.status !== 'PLAYING') return;
+    if (e.button === 2 || e.button === 1 || (e.button === 0 && e.altKey)) {
+      this.orbitDragActive = true;
+      this.orbitDragLastX = e.clientX;
+      this.orbitDragLastY = e.clientY;
+      return;
+    }
+    if (e.button === 0 && this.cameraMode === 'free') {
       this.pointerDown = true;
       this.pointerActive = true;
       this.pointerClientX = e.clientX;
@@ -10949,6 +11081,60 @@ export class PapaPau3DEngine {
 
   private onPointerUp = (): void => {
     this.pointerDown = false;
+    this.orbitDragActive = false;
+  };
+
+  private onCanvasTouchStart = (e: TouchEvent): void => {
+    if (this.status !== 'PLAYING') return;
+    e.preventDefault();
+    for (const t of Array.from(e.changedTouches)) {
+      this.activeCanvasTouches.set(t.identifier, { x: t.clientX, y: t.clientY });
+    }
+    if (this.activeCanvasTouches.size === 2) {
+      const pts = Array.from(this.activeCanvasTouches.values());
+      this.pinchStartDist = Math.max(10, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
+      this.pinchStartZoom = this.camZoom;
+    }
+  };
+
+  private onCanvasTouchMove = (e: TouchEvent): void => {
+    if (this.status !== 'PLAYING') return;
+    e.preventDefault();
+    if (this.activeCanvasTouches.size === 1) {
+      for (const t of Array.from(e.changedTouches)) {
+        const prev = this.activeCanvasTouches.get(t.identifier);
+        if (prev) {
+          const dx = t.clientX - prev.x;
+          const dy = t.clientY - prev.y;
+          prev.x = t.clientX;
+          prev.y = t.clientY;
+          this.camYaw -= dx * 0.0075;
+          this.camPitch = Math.max(0.14, Math.min(1.42, this.camPitch + dy * 0.006));
+        }
+      }
+    } else if (this.activeCanvasTouches.size >= 2) {
+      for (const t of Array.from(e.changedTouches)) {
+        const entry = this.activeCanvasTouches.get(t.identifier);
+        if (entry) {
+          entry.x = t.clientX;
+          entry.y = t.clientY;
+        }
+      }
+      const pts = Array.from(this.activeCanvasTouches.values());
+      if (pts.length >= 2 && this.pinchStartDist > 0) {
+        const curDist = Math.max(10, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
+        this.camZoom = Math.max(0.38, Math.min(3.2, this.pinchStartZoom * (this.pinchStartDist / curDist)));
+      }
+    }
+  };
+
+  private onCanvasTouchEnd = (e: TouchEvent): void => {
+    for (const t of Array.from(e.changedTouches)) {
+      this.activeCanvasTouches.delete(t.identifier);
+    }
+    if (this.activeCanvasTouches.size < 2) {
+      this.pinchStartDist = 0;
+    }
   };
 
   private onResize = (): void => {
@@ -10965,9 +11151,14 @@ export class PapaPau3DEngine {
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
     window.addEventListener('resize', this.onResize);
-    this.renderer.domElement.addEventListener('pointermove', this.onPointerMove);
+    window.addEventListener('pointermove', this.onPointerMove);
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
+    this.renderer.domElement.addEventListener('contextmenu', this.onContextMenu);
     this.renderer.domElement.addEventListener('wheel', this.onWheel, { passive: true });
+    this.renderer.domElement.addEventListener('touchstart', this.onCanvasTouchStart, { passive: false });
+    this.renderer.domElement.addEventListener('touchmove', this.onCanvasTouchMove, { passive: false });
+    this.renderer.domElement.addEventListener('touchend', this.onCanvasTouchEnd);
+    this.renderer.domElement.addEventListener('touchcancel', this.onCanvasTouchEnd);
     window.addEventListener('pointerup', this.onPointerUp);
     window.addEventListener('pointercancel', this.onPointerUp);
   }
@@ -11129,9 +11320,14 @@ export class PapaPau3DEngine {
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
     window.removeEventListener('resize', this.onResize);
-    this.renderer.domElement.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pointermove', this.onPointerMove);
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
+    this.renderer.domElement.removeEventListener('contextmenu', this.onContextMenu);
     this.renderer.domElement.removeEventListener('wheel', this.onWheel);
+    this.renderer.domElement.removeEventListener('touchstart', this.onCanvasTouchStart);
+    this.renderer.domElement.removeEventListener('touchmove', this.onCanvasTouchMove);
+    this.renderer.domElement.removeEventListener('touchend', this.onCanvasTouchEnd);
+    this.renderer.domElement.removeEventListener('touchcancel', this.onCanvasTouchEnd);
     window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('pointercancel', this.onPointerUp);
 

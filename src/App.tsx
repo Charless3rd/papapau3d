@@ -127,7 +127,7 @@ const INITIAL_HUD: HudSnapshot = {
   invisibleLeft: 0,
   unlimitedDash: false,
   weaponsPhase1: false,
-  cameraMode: 'chase',
+  cameraMode: 'free',
   globalTheme: null,
   multiplayer: {
     mode: 'solo',
@@ -981,6 +981,7 @@ export default function App() {
             setMusicOn(eng.sound.toggleMusic());
           }}
           onToggleCamera={() => engineRef.current?.toggleCameraMode()}
+          onResetCamera={() => engineRef.current?.resetCamera()}
           onCycleWeapon={() => engineRef.current?.cycleWeapon()}
           onSelectWeapon={(idx) => engineRef.current?.selectWeapon(idx)}
           onOpenInventory={() => setShowInventory(true)}
@@ -1494,7 +1495,7 @@ export default function App() {
           </div>
 
           <div className="hidden sm:block [@media(max-height:520px)]:hidden theme-surface backdrop-blur-md border rounded-xl px-4 py-1.5 text-xs text-zinc-200 text-center shrink-0">
-            WASD Mover · Espaço / Clique Bote ou Atirar · Q E R F X Z G T Y U Habilidades · Tab/Scroll Arma · V Câmera
+            WASD Mover · Botão Direito / Scroll Câmera Livre · Espaço / Clique Bote ou Atirar · Q-U Habilidades · Tab/C Arma · V Voo Livre
           </div>
         </div>
       )}

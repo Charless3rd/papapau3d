@@ -93,7 +93,7 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "revision": "3d3b754a7f9750ca4b5e7acf85081d37"
   }, {
     "url": "index.html",
-    "revision": "1d412fd469168364972331bfd3cddab8"
+    "revision": "bb72f6d687d4e2ff0ed1d0e0b9c56946"
   }, {
     "url": "icon.svg",
     "revision": "8e436d023e6aa3863b191a87d5fdd7f4"
@@ -101,10 +101,10 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "url": "apple-touch-icon.png",
     "revision": "bcfb0f6b3d3746ca9343ae3b6d14cfd5"
   }, {
-    "url": "assets/index-bs6sC_ps.css",
+    "url": "assets/index-DZkHKk-S.css",
     "revision": null
   }, {
-    "url": "assets/index--MgIB8SG.js",
+    "url": "assets/index-C2w2JvYh.js",
     "revision": null
   }, {
     "url": "assets/aistudio/minigun_dcbb30e7.png",
