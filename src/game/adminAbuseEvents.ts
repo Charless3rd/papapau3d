@@ -15,7 +15,14 @@ export type AbuseEventTheme =
   | 'toxic'
   | 'cosmic'
   | 'gold'
-  | 'eclipse';
+  | 'eclipse'
+  | 'independencia'
+  | 'copa'
+  | 'dia_criancas'
+  | 'consciencia_negra'
+  | 'proclamacao'
+  | 'verao_praia'
+  | 'sakura_primavera';
 
 export type AbuseParticleMode =
   | 'none'
@@ -56,6 +63,243 @@ export interface AdminAbuseEventDef {
   durationSec: number;
   grantsFreeAdmin?: boolean;
 }
+
+export type GlobalThemeId =
+  | 'independencia'
+  | 'natal'
+  | 'halloween'
+  | 'ano_novo'
+  | 'carnaval'
+  | 'pascoa'
+  | 'sao_joao'
+  | 'copa'
+  | 'dia_criancas'
+  | 'dia_mortos'
+  | 'consciencia_negra'
+  | 'proclamacao'
+  | 'verao_praia'
+  | 'sakura_primavera'
+  | 'cyberpunk_futuro'
+  | 'eclipse';
+
+export interface GlobalThemeDef {
+  id: GlobalThemeId;
+  name: string;
+  badge: string;
+  desc: string;
+  theme: AbuseEventTheme;
+  particleMode: AbuseParticleMode;
+  accent: string;
+  moonHex: number;
+  floorTintHex: number;
+  propsLabel: string;
+}
+
+export interface ActiveGlobalThemeState {
+  id: GlobalThemeId;
+  name: string;
+  badge: string;
+  theme: AbuseEventTheme;
+  particleMode: AbuseParticleMode;
+  accent: string;
+  activatedAt: number;
+  byName: string;
+}
+
+export const GLOBAL_THEME_EVENTS: GlobalThemeDef[] = [
+  {
+    id: 'independencia',
+    name: 'Independência do Brasil',
+    badge: '7 DE SETEMBRO',
+    desc: 'Bandeiras do Brasil gigantes, arcos verde e amarelo, chuva de confetes e fogos patrióticos no céu!',
+    theme: 'independencia',
+    particleMode: 'confetti',
+    accent: '#22c55e',
+    moonHex: 0xfde047,
+    floorTintHex: 0xbbf7d0,
+    propsLabel: 'Bandeiras do Brasil e Arcos Verde/Amarelo 3D',
+  },
+  {
+    id: 'copa',
+    name: 'Copa do Mundo (Hexa)',
+    badge: 'COPA HEXA',
+    desc: 'Troféus dourados gigantes, bolas de futebol flutuantes, torres de estádio e festa da torcida!',
+    theme: 'copa',
+    particleMode: 'confetti',
+    accent: '#facc15',
+    moonHex: 0xfef08a,
+    floorTintHex: 0x86efac,
+    propsLabel: 'Troféus Dourados, Bolas e Refletores 3D',
+  },
+  {
+    id: 'natal',
+    name: 'Natal Nevado',
+    badge: 'NATAL',
+    desc: 'Árvores de Natal iluminadas, presentes gigantes, chão nevado e nevasca para todos!',
+    theme: 'natal',
+    particleMode: 'snow',
+    accent: '#38bdf8',
+    moonHex: 0xe0f2fe,
+    floorTintHex: 0xdbeafe,
+    propsLabel: 'Árvores de Natal, Presentes e Neve 3D',
+  },
+  {
+    id: 'halloween',
+    name: 'Noite de Halloween',
+    badge: 'HALLOWEEN',
+    desc: 'Abóboras iluminadas, lápides assombradas, caldeirões, lua laranja e neblina sombria!',
+    theme: 'halloween',
+    particleMode: 'bats',
+    accent: '#f97316',
+    moonHex: 0xfb923c,
+    floorTintHex: 0xd8b4fe,
+    propsLabel: 'Abóboras, Lápides e Caldeirões 3D',
+  },
+  {
+    id: 'ano_novo',
+    name: 'Virada de Ano Novo',
+    badge: 'ANO NOVO',
+    desc: 'Céu dourado festivo, pilares de celebração, fogos de artifício no céu e chuva de confetes!',
+    theme: 'ano_novo',
+    particleMode: 'confetti',
+    accent: '#facc15',
+    moonHex: 0xfef08a,
+    floorTintHex: 0xfef9c3,
+    propsLabel: 'Totens Dourados e Fogos 3D',
+  },
+  {
+    id: 'carnaval',
+    name: 'Carnaval Neon',
+    badge: 'CARNAVAL',
+    desc: 'Totens neon coloridos, arcos festivos vibrantes e chuva infinita de confetes pela arena!',
+    theme: 'carnaval',
+    particleMode: 'confetti',
+    accent: '#e879f9',
+    moonHex: 0xf0abfc,
+    floorTintHex: 0xf5d0fe,
+    propsLabel: 'Totens Neon e Confetes 3D',
+  },
+  {
+    id: 'sao_joao',
+    name: 'Arraiá de São João',
+    badge: 'SÃO JOÃO',
+    desc: 'Fogueiras crepitantes, mastros de bandeirinhas coloridas e balões juninos luminosos!',
+    theme: 'sao_joao',
+    particleMode: 'fire',
+    accent: '#fb923c',
+    moonHex: 0xfdba74,
+    floorTintHex: 0xfed7aa,
+    propsLabel: 'Fogueiras, Bandeirinhas e Balões 3D',
+  },
+  {
+    id: 'pascoa',
+    name: 'Páscoa Mágica',
+    badge: 'PÁSCOA',
+    desc: 'Ovos de Páscoa gigantes decorados, clima pastel primaveril e confetes coloridos!',
+    theme: 'pascoa',
+    particleMode: 'confetti',
+    accent: '#f472b6',
+    moonHex: 0xfbcfe8,
+    floorTintHex: 0xd1fae5,
+    propsLabel: 'Ovos Gigantes Pintados 3D',
+  },
+  {
+    id: 'dia_criancas',
+    name: 'Dia das Crianças',
+    badge: 'CRIANÇAS',
+    desc: 'Pirulitos gigantes, blocos coloridos de brinquedo, balões alegres e clima festivo!',
+    theme: 'dia_criancas',
+    particleMode: 'confetti',
+    accent: '#38bdf8',
+    moonHex: 0xfde047,
+    floorTintHex: 0xe0f2fe,
+    propsLabel: 'Pirulitos Gigantes, Blocos e Balões 3D',
+  },
+  {
+    id: 'dia_mortos',
+    name: 'Dia dos Mortos',
+    badge: 'DIA DOS MORTOS',
+    desc: 'Altares iluminados com velas, flores douradas, totens místicos e neblina violeta!',
+    theme: 'dia_mortos',
+    particleMode: 'fire',
+    accent: '#c084fc',
+    moonHex: 0xe879f9,
+    floorTintHex: 0xf3e8ff,
+    propsLabel: 'Altares, Velas e Totens Místicos 3D',
+  },
+  {
+    id: 'consciencia_negra',
+    name: 'Consciência Negra',
+    badge: '20 DE NOVEMBRO',
+    desc: 'Tambores ancestrais, tochas douradas e escudos luminosos sob céu âmbar ritualístico!',
+    theme: 'consciencia_negra',
+    particleMode: 'fire',
+    accent: '#f59e0b',
+    moonHex: 0xfbbf24,
+    floorTintHex: 0xfef3c7,
+    propsLabel: 'Tambores, Tochas e Escudos Dourados 3D',
+  },
+  {
+    id: 'proclamacao',
+    name: 'Proclamação da República',
+    badge: '15 DE NOVEMBRO',
+    desc: 'Monumentos cívicos com colunas clássicas, chamas eternas e céu azul-celeste estrelado!',
+    theme: 'proclamacao',
+    particleMode: 'stars',
+    accent: '#60a5fa',
+    moonHex: 0xfef08a,
+    floorTintHex: 0xdbeafe,
+    propsLabel: 'Monumentos Cívicos e Chamas Eternas 3D',
+  },
+  {
+    id: 'verao_praia',
+    name: 'Verão & Praia Tropical',
+    badge: 'VERÃO',
+    desc: 'Coqueiros tropicais, guarda-sóis gigantes, bolas de praia e sol radiante por toda a arena!',
+    theme: 'verao_praia',
+    particleMode: 'stars',
+    accent: '#fbbf24',
+    moonHex: 0xfef08a,
+    floorTintHex: 0xfef3c7,
+    propsLabel: 'Coqueiros, Guarda-Sóis e Bolas de Praia 3D',
+  },
+  {
+    id: 'sakura_primavera',
+    name: 'Primavera & Sakura',
+    badge: 'PRIMAVERA',
+    desc: 'Cerejeiras floridas em rosa vibrante, lanternas orientais flutuantes e pétalas no ar!',
+    theme: 'sakura_primavera',
+    particleMode: 'confetti',
+    accent: '#f472b6',
+    moonHex: 0xfbcfe8,
+    floorTintHex: 0xfce7f3,
+    propsLabel: 'Cerejeiras Floridas e Lanternas 3D',
+  },
+  {
+    id: 'cyberpunk_futuro',
+    name: 'Futuro Cyber 2099',
+    badge: 'CYBER 2099',
+    desc: 'Torres holográficas neon, anéis de energia giratórios e tempestade elétrica futurista!',
+    theme: 'neon',
+    particleMode: 'lightning',
+    accent: '#22d3ee',
+    moonHex: 0x38bdf8,
+    floorTintHex: 0xcffafe,
+    propsLabel: 'Torres Holográficas e Anéis Neon 3D',
+  },
+  {
+    id: 'eclipse',
+    name: 'Eclipse Sombrio',
+    badge: 'ECLIPSE',
+    desc: 'Lua de sangue escarlate, obeliscos rituais com cristais flutuantes e trevas intensas!',
+    theme: 'eclipse',
+    particleMode: 'bats',
+    accent: '#ef4444',
+    moonHex: 0xef4444,
+    floorTintHex: 0x94a3b8,
+    propsLabel: 'Obeliscos e Cristais Rubis 3D',
+  },
+];
 
 export const ADMIN_ABUSE_CATEGORIES: AbuseEventCategory[] = [
   'Feriados',

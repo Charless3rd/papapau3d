@@ -756,7 +756,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   <button
                     onClick={onOpenAdminAbuse}
                     className="bg-orange-950/85 hover:bg-orange-900 border border-orange-400 rounded-xl px-3 py-2 text-orange-200 flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 shadow-[0_0_12px_rgba(249,115,22,0.4)] cursor-pointer"
-                    title="Admin Abuse · Eventos Ao Vivo (Exclusivo Owner)"
+                    title="Admin Abuse · Temas Globais, Eventos & Anúncio Global (Exclusivo Owner)"
                   >
                     <Flame className="w-4 h-4 text-orange-400" />
                     <span className="font-game text-xs text-orange-200">Admin Abuse</span>
@@ -811,25 +811,44 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       </div>
 
-      {/* Active Admin Abuse Event Pill */}
-      {isMp && activeEvent && eventRemainingSec > 0 && (
+      {/* Active Global Theme & Room Admin Abuse Event Pills */}
+      {(hud.globalTheme || (isMp && activeEvent && eventRemainingSec > 0)) && (
         <div
           className={`fixed ${
             vp.isShortLandscape ? 'top-2' : 'top-14 sm:top-16'
-          } left-1/2 -translate-x-1/2 z-20 pointer-events-none max-w-[92vw]`}
+          } left-1/2 -translate-x-1/2 z-20 pointer-events-none max-w-[92vw] flex flex-col items-center gap-1`}
         >
-          <div className="bg-zinc-950/90 border border-orange-400/80 rounded-full px-3.5 py-1 shadow-xl flex items-center gap-2 text-[11px] sm:text-xs">
-            <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-            <span className="font-game text-orange-200 truncate">{activeEvent.name}</span>
-            {activeEvent.freeAdmin && (
-              <span className="bg-rose-500 text-white text-[9px] font-bold px-1.5 py-0.2 rounded shrink-0">
-                FREE ADMIN
+          {hud.globalTheme && (
+            <div
+              style={{ borderColor: hud.globalTheme.accent }}
+              className="bg-zinc-950/90 border rounded-full px-3.5 py-1 shadow-xl flex items-center gap-2 text-[11px] sm:text-xs"
+            >
+              <Sparkles
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: hud.globalTheme.accent }}
+              />
+              <span className="bg-amber-400 text-zinc-950 text-[9px] font-bold px-1.5 py-0.2 rounded shrink-0">
+                {hud.globalTheme.badge}
               </span>
-            )}
-            <span className="font-num text-amber-300 font-bold shrink-0">
-              {eventRemainingSec}s
-            </span>
-          </div>
+              <span className="font-game text-white truncate">
+                {hud.globalTheme.name}
+              </span>
+            </div>
+          )}
+          {isMp && activeEvent && eventRemainingSec > 0 && (
+            <div className="bg-zinc-950/90 border border-orange-400/80 rounded-full px-3.5 py-1 shadow-xl flex items-center gap-2 text-[11px] sm:text-xs">
+              <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+              <span className="font-game text-orange-200 truncate">{activeEvent.name}</span>
+              {activeEvent.freeAdmin && (
+                <span className="bg-rose-500 text-white text-[9px] font-bold px-1.5 py-0.2 rounded shrink-0">
+                  FREE ADMIN
+                </span>
+              )}
+              <span className="font-num text-amber-300 font-bold shrink-0">
+                {eventRemainingSec}s
+              </span>
+            </div>
+          )}
         </div>
       )}
 

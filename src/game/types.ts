@@ -25,7 +25,11 @@ export type GameStatus = 'MENU' | 'PLAYING' | 'GAMEOVER';
 export * from './weapons';
 export * from './panelActions';
 export * from './adminAbuseEvents';
-import type { ActiveRoomEvent } from './adminAbuseEvents';
+import type {
+  ActiveGlobalThemeState,
+  ActiveRoomEvent,
+  GlobalThemeId,
+} from './adminAbuseEvents';
 import type { AnnouncementAudience, PanelRole, RoomTier } from './panelActions';
 
 export type ItemId =
@@ -247,6 +251,7 @@ export interface AdminRoomSettings {
   slowChat?: boolean;
   fastRespawn?: boolean;
   activeEvent?: ActiveRoomEvent | null;
+  globalTheme?: ActiveGlobalThemeState | null;
   freeAdminActive?: boolean;
   freeAdminEndsAt?: number;
 }
@@ -254,6 +259,7 @@ export interface AdminRoomSettings {
 export type AdminMpAction =
   | { action: 'panel_action'; role: PanelRole; actionId: string; targetId?: string }
   | { action: 'admin_abuse'; eventId: string }
+  | { action: 'set_global_theme'; themeId: GlobalThemeId | null }
   | { action: 'announce'; text: string }
   | { action: 'global_announce'; title?: string; text: string; audience?: AnnouncementAudience }
   | { action: 'set_visibility'; visibility: RoomVisibility }
@@ -374,6 +380,7 @@ export interface HudSnapshot {
   unlimitedDash: boolean;
   weaponsPhase1: boolean;
   cameraMode: 'chase' | 'tactical';
+  globalTheme: ActiveGlobalThemeState | null;
   multiplayer: MultiplayerHudState;
 }
 

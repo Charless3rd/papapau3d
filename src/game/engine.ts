@@ -82,6 +82,7 @@ import { AdminSyncPayload, MultiplayerClient } from './net';
 import {
   AbuseEventTheme,
   AbuseParticleMode,
+  ActiveGlobalThemeState,
   ActiveRoomEvent,
   ADMIN_ABUSE_EVENTS,
   AdminMpAction,
@@ -92,7 +93,9 @@ import {
   GameMode,
   GamePhase,
   GameStatus,
+  GLOBAL_THEME_EVENTS,
   GlobalAnnouncementBanner,
+  GlobalThemeId,
   HEAVY_FALLBACK_WEAPON_INDEX,
   HudSnapshot,
   ITEM_CATALOG,
@@ -398,6 +401,13 @@ export class PapaPau3DEngine {
 
   // Dynamic Groups & animated base props
   private worldPropsGroup = new THREE.Group();
+  private thematicPropsGroup = new THREE.Group();
+  private thematicAnimatedMeshes: Array<{
+    mesh: THREE.Object3D;
+    kind: 'bob' | 'spin' | 'flicker';
+    baseY: number;
+    phase: number;
+  }> = [];
   private actorsGroup = new THREE.Group();
   private fxGroup = new THREE.Group();
   private baseRotors: { mainRotor: THREE.Group; tailRotor: THREE.Group }[] = [];
@@ -572,6 +582,8 @@ export class PapaPau3DEngine {
   private netFastRespawn = false;
   private netHostName = '';
   private netActiveEvent: ActiveRoomEvent | null = null;
+  private globalTheme: ActiveGlobalThemeState | null = null;
+  private thematicFireworkTimer = 0;
   private netFreeAdminActive = false;
   private netFreeAdminEndsAt = 0;
   private netBossHitAccum = 0;
@@ -817,7 +829,7 @@ export class PapaPau3DEngine {
     );
     this.scene.add(this.fireflyPoints);
 
-    this.scene.add(this.worldPropsGroup, this.actorsGroup, this.fxGroup);
+    this.scene.add(this.worldPropsGroup, this.thematicPropsGroup, this.actorsGroup, this.fxGroup);
 
     // Hero Rig + Skill FX meshes
     this.playerRig = createPapaPauRig(this.shadowTex);
@@ -1009,11 +1021,19 @@ export class PapaPau3DEngine {
         this.syncPlayerScale();
 
         this.buildOpenArenaWorld(data.worldSeed);
+        if (data.settings && 'globalTheme' in data.settings) {
+          this.globalTheme = data.settings.globalTheme ?? null;
+        }
         if (this.netActiveEvent) {
+          this.syncGlobalThemeVisuals(true);
           this.applyEventAtmosphere(this.netActiveEvent.theme, this.netActiveEvent.particleMode, true);
+        } else if (this.globalTheme) {
+          this.syncGlobalThemeVisuals(true);
         } else {
           this.currentEventTheme = 'night';
           this.currentParticleMode = 'none';
+          this.clearGroup(this.thematicPropsGroup);
+          this.thematicAnimatedMeshes = [];
         }
         this.spawnInitialActors(true);
         this.reconcileRemotePlayers(data.players);
@@ -1047,6 +1067,13 @@ export class PapaPau3DEngine {
           if (typeof settings.slowChat === 'boolean') this.netSlowChat = settings.slowChat;
           if (typeof settings.fastRespawn === 'boolean') this.netFastRespawn = settings.fastRespawn;
           if (settings.hostName) this.netHostName = settings.hostName;
+          if (settings && 'globalTheme' in settings) {
+            const prevThemeId = this.globalTheme?.id ?? null;
+            const nextTheme = settings.globalTheme ?? null;
+            if (prevThemeId !== (nextTheme?.id ?? null)) {
+              this.setGlobalTheme(nextTheme, true);
+            }
+          }
           const prevEvId = this.netActiveEvent?.id ?? null;
           this.netActiveEvent = settings.activeEvent ?? null;
           this.netFreeAdminActive = Boolean(settings.freeAdminActive);
@@ -1055,8 +1082,10 @@ export class PapaPau3DEngine {
           if (prevEvId !== nextEvId) {
             if (this.netActiveEvent) {
               this.applyEventAtmosphere(this.netActiveEvent.theme, this.netActiveEvent.particleMode, true);
+            } else if (this.globalTheme) {
+              this.syncGlobalThemeVisuals(true);
             } else {
-              this.applyEventAtmosphere('night', 'none', true);
+              this.restoreBaseAtmosphere();
             }
           }
         }
@@ -1319,14 +1348,19 @@ export class PapaPau3DEngine {
         this.netFreeAdminEndsAt = event?.freeAdmin ? event.endsAt : 0;
         if (event) {
           this.applyEventAtmosphere(event.theme, event.particleMode, true);
+        } else if (this.globalTheme) {
+          this.syncGlobalThemeVisuals(true);
         } else {
-          this.applyEventAtmosphere('night', 'none', true);
+          this.restoreBaseAtmosphere();
         }
         if (soundKind !== 'stop') {
           this.sound.playMilestone();
           this.screenShake = Math.max(this.screenShake, 1.2);
         }
         this.emitHudSnapshot();
+      },
+      onGlobalTheme: (theme) => {
+        this.setGlobalTheme(theme, false);
       },
       onRoomReset: (data) => {
         if (this.gameMode !== 'multiplayer') return;
@@ -1694,6 +1728,13 @@ export class PapaPau3DEngine {
       this.buildPhaseBiomeMap(targetPhase, cfg, seed);
     }
     this.fogBaseDensity = (this.scene.fog as THREE.FogExp2).density;
+    if (this.globalTheme) {
+      this.syncGlobalThemeVisuals(true);
+    } else {
+      this.clearGroup(this.thematicPropsGroup);
+      this.thematicAnimatedMeshes = [];
+      (this.moonMesh.material as THREE.MeshBasicMaterial).color.setHex(0xe0f2fe);
+    }
   }
 
   private buildPhaseBiomeMap(phase: GamePhase, cfg: PhaseBiomeConfig, seed?: number): void {
@@ -1986,6 +2027,13 @@ export class PapaPau3DEngine {
         radar: null,
       });
       placed++;
+    }
+    if (this.globalTheme) {
+      this.syncGlobalThemeVisuals(true);
+    } else {
+      this.clearGroup(this.thematicPropsGroup);
+      this.thematicAnimatedMeshes = [];
+      (this.moonMesh.material as THREE.MeshBasicMaterial).color.setHex(0xe0f2fe);
     }
   }
 
@@ -5109,6 +5157,13 @@ export class PapaPau3DEngine {
       cosmic: { bg: 0x05081f, fog: 0x0d1440, dens: 0.0024, sky: 0x818cf8, gnd: 0x1e1b4b, key: 0x38bdf8, label: 'Cosmos' },
       gold: { bg: 0x241903, fog: 0x3b2a06, dens: 0.0025, sky: 0xfef08a, gnd: 0x422006, key: 0xfde047, label: 'Ouro Supremo' },
       eclipse: { bg: 0x030308, fog: 0x090912, dens: 0.0062, sky: 0xef4444, gnd: 0x09090b, key: 0x991b1b, label: 'Eclipse Total' },
+      independencia: { bg: 0x052e16, fog: 0x064e3b, dens: 0.0021, sky: 0xfde047, gnd: 0x14532d, key: 0xfef08a, label: 'Independência do Brasil' },
+      copa: { bg: 0x041f12, fog: 0x064e3b, dens: 0.0022, sky: 0x86efac, gnd: 0x14532d, key: 0xfef9c3, label: 'Copa do Mundo' },
+      dia_criancas: { bg: 0x172554, fog: 0x1e3a8a, dens: 0.0020, sky: 0x7dd3fc, gnd: 0x065f46, key: 0xfef08a, label: 'Dia das Crianças' },
+      consciencia_negra: { bg: 0x211105, fog: 0x361c08, dens: 0.0027, sky: 0xfbbf24, gnd: 0x451a03, key: 0xfde68a, label: 'Consciência Negra' },
+      proclamacao: { bg: 0x09193b, fog: 0x122b5c, dens: 0.0023, sky: 0x93c5fd, gnd: 0x1e3a8a, key: 0xfef08a, label: 'Proclamação da República' },
+      verao_praia: { bg: 0x0369a1, fog: 0x38bdf8, dens: 0.0014, sky: 0xe0f2fe, gnd: 0xca8a04, key: 0xfef9c3, label: 'Verão Tropical' },
+      sakura_primavera: { bg: 0x2b1238, fog: 0x4a1d5e, dens: 0.0023, sky: 0xfbcfe8, gnd: 0x3b0764, key: 0xf9a8d4, label: 'Primavera & Sakura' },
     };
     const t = map[theme] ?? map.night;
     this.currentEventTheme = theme;
@@ -5128,6 +5183,761 @@ export class PapaPau3DEngine {
       this.addFloatingText(this.player.x, 8, this.player.z, `CLIMA: ${t.label.toUpperCase()}!`, '#38bdf8');
     }
     this.emitHudSnapshot();
+  }
+
+  public setGlobalTheme(theme: ActiveGlobalThemeState | null, silent = true): void {
+    const prevId = this.globalTheme?.id ?? null;
+    const nextId = theme?.id ?? null;
+    this.globalTheme = theme;
+    if (prevId !== nextId) {
+      this.syncGlobalThemeVisuals(silent);
+      if (!silent) {
+        if (theme) {
+          this.sound.playMilestone();
+          if (this.status === 'PLAYING') {
+            this.screenShake = Math.max(this.screenShake, 1.1);
+            this.showBanner(
+              `EVENTO TEMÁTICO: ${theme.name.toUpperCase()}`,
+              'O mapa foi transformado para todos os jogadores!',
+              this.phase,
+              3200,
+            );
+          }
+        } else if (this.status === 'PLAYING') {
+          this.showBanner(
+            'EVENTO TEMÁTICO ENCERRADO',
+            'O jogo foi restaurado ao visual padrão.',
+            this.phase,
+            2400,
+          );
+        }
+      }
+    }
+    this.emitHudSnapshot();
+  }
+
+  private restoreBaseAtmosphere(): void {
+    const floorMat = this.floorMesh.material as THREE.MeshStandardMaterial;
+    const moonMat = this.moonMesh.material as THREE.MeshBasicMaterial;
+    moonMat.color.setHex(0xe0f2fe);
+    this.currentEventTheme = 'night';
+    this.currentParticleMode = 'none';
+
+    if (this.gameMode === 'multiplayer') {
+      floorMat.color.setHex(0xd8f3dc);
+      this.scene.background = new THREE.Color(0x06101c);
+      (this.scene.fog as THREE.FogExp2).color.setHex(0x06101c);
+      (this.scene.fog as THREE.FogExp2).density = 0.0024;
+      this.hemiLight.color.setHex(0x7dd3fc);
+      this.hemiLight.groundColor.setHex(0x12261a);
+      this.keyLight.color.setHex(0xe0f2fe);
+      this.fogBaseDensity = 0.0024;
+      return;
+    }
+
+    const p = this.phase;
+    if (p === 1) {
+      floorMat.color.setHex(0xffffff);
+      this.scene.background = new THREE.Color(0x070d1b);
+      (this.scene.fog as THREE.FogExp2).color.setHex(0x070d1b);
+      (this.scene.fog as THREE.FogExp2).density = 0.0046;
+      this.hemiLight.color.setHex(0x60a5fa);
+      this.hemiLight.groundColor.setHex(0x0f1f14);
+      this.keyLight.color.setHex(0xc7d2fe);
+    } else if (p === 2) {
+      floorMat.color.setHex(0xffffff);
+      this.scene.background = new THREE.Color(0x131712);
+      (this.scene.fog as THREE.FogExp2).color.setHex(0x131712);
+      (this.scene.fog as THREE.FogExp2).density = 0.0028;
+      this.hemiLight.color.setHex(0xd9f99d);
+      this.hemiLight.groundColor.setHex(0x1f241d);
+      this.keyLight.color.setHex(0xfef08a);
+    } else if (p === 3) {
+      floorMat.color.setHex(0xffffff);
+      this.scene.background = new THREE.Color(0x080c17);
+      (this.scene.fog as THREE.FogExp2).color.setHex(0x080c17);
+      (this.scene.fog as THREE.FogExp2).density = 0.002;
+      this.hemiLight.color.setHex(0x818cf8);
+      this.hemiLight.groundColor.setHex(0x0f172a);
+      this.keyLight.color.setHex(0xfde68a);
+    } else if (p === 4) {
+      floorMat.color.setHex(0xffffff);
+      this.scene.background = new THREE.Color(0x0284c7);
+      (this.scene.fog as THREE.FogExp2).color.setHex(0x38bdf8);
+      (this.scene.fog as THREE.FogExp2).density = 0.0011;
+      this.hemiLight.color.setHex(0xe0f2fe);
+      this.hemiLight.groundColor.setHex(0x3f6212);
+      this.keyLight.color.setHex(0xfffbeb);
+    } else if (p === 5) {
+      floorMat.color.setHex(0xffffff);
+      this.scene.background = new THREE.Color(0x160705);
+      (this.scene.fog as THREE.FogExp2).color.setHex(0x1f0a06);
+      (this.scene.fog as THREE.FogExp2).density = 0.0024;
+      this.hemiLight.color.setHex(0xfb923c);
+      this.hemiLight.groundColor.setHex(0x450a0a);
+      this.keyLight.color.setHex(0xfdba74);
+    } else if (p === 6) {
+      floorMat.color.setHex(0xffffff);
+      this.scene.background = new THREE.Color(0x02040a);
+      (this.scene.fog as THREE.FogExp2).color.setHex(0x030712);
+      (this.scene.fog as THREE.FogExp2).density = 0.0011;
+      this.hemiLight.color.setHex(0x67e8f9);
+      this.hemiLight.groundColor.setHex(0x1e1b4b);
+      this.keyLight.color.setHex(0xe0f2fe);
+    } else {
+      const cfg = PHASE_BIOMES[p] ?? PHASE_BIOMES[20];
+      floorMat.color.setHex(cfg.floorTint);
+      this.scene.background = new THREE.Color(cfg.bgHex);
+      (this.scene.fog as THREE.FogExp2).color.setHex(cfg.fogHex);
+      (this.scene.fog as THREE.FogExp2).density = cfg.fogDensity;
+      this.hemiLight.color.setHex(cfg.hemiSky);
+      this.hemiLight.groundColor.setHex(cfg.hemiGround);
+      this.keyLight.color.setHex(cfg.keyHex);
+    }
+    this.fogBaseDensity = (this.scene.fog as THREE.FogExp2).density;
+  }
+
+  private syncGlobalThemeVisuals(silent = true): void {
+    this.clearGroup(this.thematicPropsGroup);
+    this.thematicAnimatedMeshes = [];
+
+    if (!this.globalTheme) {
+      if (!this.netActiveEvent) {
+        this.restoreBaseAtmosphere();
+      }
+      return;
+    }
+
+    const def = GLOBAL_THEME_EVENTS.find((t) => t.id === this.globalTheme?.id);
+    if (!def) return;
+
+    this.buildThematicDecorations(def.id);
+
+    if (!this.netActiveEvent) {
+      const floorMat = this.floorMesh.material as THREE.MeshStandardMaterial;
+      floorMat.color.setHex(def.floorTintHex);
+      (this.moonMesh.material as THREE.MeshBasicMaterial).color.setHex(def.moonHex);
+      this.applyEventAtmosphere(def.theme, def.particleMode, silent);
+    }
+  }
+
+  private buildThematicDecorations(themeId: GlobalThemeId): void {
+    const rand = createSeededRng(777 + themeId.split('').reduce((a, c) => a + c.charCodeAt(0), 0));
+    const spots: Array<{ x: number; z: number; rot: number; sc: number }> = [];
+
+    // 5 signature spots near center/menu view + 24 across the arena
+    for (let i = 0; i < 29; i++) {
+      const near = i < 5;
+      const ang = near ? (Math.PI * 2 * i) / 5 + 0.35 : rand() * Math.PI * 2;
+      const dist = near ? 26 + rand() * 14 : 52 + rand() * (HALF_WORLD * 0.72);
+      spots.push({
+        x: Math.cos(ang) * dist,
+        z: Math.sin(ang) * dist,
+        rot: rand() * Math.PI * 2,
+        sc: near ? 1.15 : 0.95 + rand() * 0.55,
+      });
+    }
+
+    if (themeId === 'natal') {
+      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.9 });
+      const pineMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.78 });
+      const snowMat = new THREE.MeshStandardMaterial({ color: 0xf0f9ff, roughness: 0.65 });
+      const starMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+      const giftMats = [
+        new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.45 }),
+        new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.45 }),
+        new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.45 }),
+      ];
+      const ribbonMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+
+      spots.forEach((sp, idx) => {
+        const g = new THREE.Group();
+        g.position.set(sp.x, 0, sp.z);
+        g.rotation.y = sp.rot;
+        g.scale.setScalar(sp.sc);
+
+        if (idx % 2 === 0) {
+          // Decorated Christmas Tree
+          const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.2, 4, 8), trunkMat);
+          trunk.position.y = 2;
+          g.add(trunk);
+
+          const tiers = [
+            { r: 4.8, h: 6.2, y: 6.2 },
+            { r: 3.7, h: 5.2, y: 10.2 },
+            { r: 2.5, h: 4.2, y: 13.6 },
+          ];
+          tiers.forEach((t, ti) => {
+            const cone = new THREE.Mesh(new THREE.ConeGeometry(t.r, t.h, 8), pineMat);
+            cone.position.y = t.y;
+            cone.castShadow = true;
+            g.add(cone);
+            const cap = new THREE.Mesh(new THREE.ConeGeometry(t.r * 0.55, t.h * 0.35, 8), snowMat);
+            cap.position.y = t.y + t.h * 0.33;
+            g.add(cap);
+            for (let b = 0; b < 4; b++) {
+              const ba = (Math.PI * 2 * b) / 4 + ti * 0.6;
+              const orb = new THREE.Mesh(
+                new THREE.SphereGeometry(0.45, 8, 8),
+                new THREE.MeshBasicMaterial({ color: (b + ti) % 2 === 0 ? 0xef4444 : 0x38bdf8 }),
+              );
+              orb.position.set(Math.cos(ba) * (t.r * 0.72), t.y - 1.2, Math.sin(ba) * (t.r * 0.72));
+              g.add(orb);
+            }
+          });
+
+          const star = new THREE.Mesh(new THREE.OctahedronGeometry(1.1, 0), starMat);
+          star.position.y = 16.4;
+          g.add(star);
+          this.thematicAnimatedMeshes.push({ mesh: star, kind: 'spin', baseY: 16.4, phase: idx });
+
+          // Gift box beside tree
+          const gift = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.1, 2.6), giftMats[idx % giftMats.length]);
+          gift.position.set(3.6, 1.05, 1.2);
+          const rib = new THREE.Mesh(new THREE.BoxGeometry(2.72, 2.18, 0.45), ribbonMat);
+          rib.position.copy(gift.position);
+          g.add(gift, rib);
+        } else {
+          // Giant Present Stack + Candy Cane Post
+          const gift1 = new THREE.Mesh(new THREE.BoxGeometry(3.8, 3.0, 3.8), giftMats[idx % giftMats.length]);
+          gift1.position.y = 1.5;
+          const rib1 = new THREE.Mesh(new THREE.BoxGeometry(3.92, 3.08, 0.6), ribbonMat);
+          rib1.position.y = 1.5;
+          const rib2 = new THREE.Mesh(new THREE.BoxGeometry(0.6, 3.08, 3.92), ribbonMat);
+          rib2.position.y = 1.5;
+          const snowBase = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.8, 0.35, 12), snowMat);
+          snowBase.position.y = 0.17;
+          g.add(snowBase, gift1, rib1, rib2);
+        }
+        this.thematicPropsGroup.add(g);
+      });
+      return;
+    }
+
+    if (themeId === 'halloween') {
+      const pumpkinMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.65 });
+      const glowMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+      const stemMat = new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.9 });
+      const stoneMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.92 });
+      const cauldronMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.4, metalness: 0.6 });
+      const brewMat = new THREE.MeshBasicMaterial({ color: 0xa3e635 });
+
+      spots.forEach((sp, idx) => {
+        const g = new THREE.Group();
+        g.position.set(sp.x, 0, sp.z);
+        g.rotation.y = sp.rot;
+        g.scale.setScalar(sp.sc);
+
+        if (idx % 3 !== 2) {
+          // Giant Glowing Jack-o'-Lantern
+          const body = new THREE.Mesh(new THREE.SphereGeometry(2.8, 12, 10), pumpkinMat);
+          body.scale.set(1.15, 0.85, 1.15);
+          body.position.y = 2.3;
+          const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.55, 1.3, 6), stemMat);
+          stem.position.y = 4.9;
+          stem.rotation.z = 0.25;
+          const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.55, 0.4), glowMat);
+          eyeL.position.set(-0.95, 2.75, 2.95);
+          const eyeR = eyeL.clone();
+          eyeR.position.x = 0.95;
+          const mouth = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.55, 0.4), glowMat);
+          mouth.position.set(0, 1.75, 2.92);
+          g.add(body, stem, eyeL, eyeR, mouth);
+        } else {
+          // Haunted Tombstone + Bubbling Cauldron
+          const slab = new THREE.Mesh(new THREE.BoxGeometry(3.2, 5.2, 1.0), stoneMat);
+          slab.position.set(-1.6, 2.5, 0);
+          slab.rotation.z = 0.08;
+          const pot = new THREE.Mesh(new THREE.SphereGeometry(2.0, 12, 10), cauldronMat);
+          pot.position.set(2.2, 1.7, 0.6);
+          const brew = new THREE.Mesh(new THREE.CircleGeometry(1.55, 14), brewMat);
+          brew.rotation.x = -Math.PI / 2;
+          brew.position.set(2.2, 3.25, 0.6);
+          g.add(slab, pot, brew);
+          this.thematicAnimatedMeshes.push({ mesh: brew, kind: 'flicker', baseY: 3.25, phase: idx });
+        }
+        this.thematicPropsGroup.add(g);
+      });
+      return;
+    }
+
+    if (themeId === 'sao_joao') {
+      const logMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.95 });
+      const flameMat1 = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+      const flameMat2 = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+      const poleMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.85 });
+      const balloonMats = [
+        new THREE.MeshBasicMaterial({ color: 0xef4444 }),
+        new THREE.MeshBasicMaterial({ color: 0xfacc15 }),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
+        new THREE.MeshBasicMaterial({ color: 0xe879f9 }),
+      ];
+
+      spots.forEach((sp, idx) => {
+        const g = new THREE.Group();
+        g.position.set(sp.x, 0, sp.z);
+        g.rotation.y = sp.rot;
+        g.scale.setScalar(sp.sc);
+
+        if (idx % 2 === 0) {
+          // Crackling Bonfire + Floating Paper Lantern
+          for (let l = 0; l < 4; l++) {
+            const log = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 4.6, 6), logMat);
+            log.position.y = 0.7;
+            log.rotation.z = Math.PI / 2.6;
+            log.rotation.y = (Math.PI / 2) * l;
+            g.add(log);
+          }
+          const outerFlame = new THREE.Mesh(new THREE.ConeGeometry(1.8, 4.8, 7), flameMat1);
+          outerFlame.position.y = 2.6;
+          const innerFlame = new THREE.Mesh(new THREE.ConeGeometry(1.0, 3.1, 7), flameMat2);
+          innerFlame.position.y = 2.1;
+          g.add(outerFlame, innerFlame);
+          this.thematicAnimatedMeshes.push({ mesh: outerFlame, kind: 'flicker', baseY: 2.6, phase: idx });
+        } else {
+          // Bandeirinha Pole + Floating Paper Balloon
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 11, 6), poleMat);
+          pole.position.y = 5.5;
+          g.add(pole);
+          const lantern = new THREE.Mesh(new THREE.OctahedronGeometry(1.85, 0), balloonMats[idx % balloonMats.length]);
+          lantern.scale.set(0.85, 1.35, 0.85);
+          lantern.position.y = 12.2;
+          g.add(lantern);
+          this.thematicAnimatedMeshes.push({ mesh: lantern, kind: 'bob', baseY: 12.2, phase: idx * 0.7 });
+        }
+        this.thematicPropsGroup.add(g);
+      });
+      return;
+    }
+
+    if (themeId === 'independencia') {
+      const poleMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35, metalness: 0.75 });
+      const greenMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.55 });
+      const yellowMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.45 });
+      const blueMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.45 });
+      const whiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const goldMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+
+      spots.forEach((sp, idx) => {
+        const g = new THREE.Group();
+        g.position.set(sp.x, 0, sp.z);
+        g.rotation.y = sp.rot;
+        g.scale.setScalar(sp.sc);
+
+        if (idx % 3 !== 2) {
+          // Tall Brazilian Flagpole
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 15, 8), poleMat);
+          pole.position.y = 7.5;
+          const finial = new THREE.Mesh(new THREE.OctahedronGeometry(0.85, 0), goldMat);
+          finial.position.y = 15.6;
+
+          const flagGroup = new THREE.Group();
+          flagGroup.position.set(3.4, 12.2, 0);
+          const rect = new THREE.Mesh(new THREE.BoxGeometry(6.4, 4.1, 0.25), greenMat);
+          const diamond = new THREE.Mesh(new THREE.BoxGeometry(2.7, 2.7, 0.34), yellowMat);
+          diamond.rotation.z = Math.PI / 4;
+          const globe = new THREE.Mesh(new THREE.SphereGeometry(1.05, 12, 10), blueMat);
+          globe.scale.set(1, 1, 0.32);
+          const band = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.28, 0.72), whiteMat);
+          band.rotation.z = -0.18;
+          flagGroup.add(rect, diamond, globe, band);
+
+          g.add(pole, finial, flagGroup);
+          this.thematicAnimatedMeshes.push({ mesh: finial, kind: 'spin', baseY: 15.6, phase: idx });
+        } else {
+          // Patriotic Green & Yellow Monument Arch
+          const colL = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.95, 9.5, 8), greenMat);
+          colL.position.set(-3.2, 4.75, 0);
+          const colR = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.95, 9.5, 8), yellowMat);
+          colR.position.set(3.2, 4.75, 0);
+          const arch = new THREE.Mesh(new THREE.TorusGeometry(3.2, 0.65, 8, 20, Math.PI), greenMat);
+          arch.position.y = 9.5;
+          const star = new THREE.Mesh(new THREE.OctahedronGeometry(1.15, 0), goldMat);
+          star.position.y = 13.6;
+          g.add(colL, colR, arch, star);
+          this.thematicAnimatedMeshes.push({ mesh: star, kind: 'spin', baseY: 13.6, phase: idx });
+        }
+        this.thematicPropsGroup.add(g);
+      });
+      return;
+    }
+
+    if (themeId === 'copa') {
+      const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.25, metalness: 0.8 });
+      const pedMat = new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.5 });
+      const whiteBallMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 });
+      const blackPatchMat = new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.6 });
+      const neonRingMat = new THREE.MeshBasicMaterial({ color: 0x4ade80 });
+
+      spots.forEach((sp, idx) => {
+        const g = new THREE.Group();
+        g.position.set(sp.x, 0, sp.z);
+        g.rotation.y = sp.rot;
+        g.scale.setScalar(sp.sc);
+
+        if (idx % 2 === 0) {
+          // Giant World Cup Trophy
+          const base = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 2.3, 2.2, 10), pedMat);
+          base.position.y = 1.1;
+          const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.35, 5.2, 10), goldMat);
+          stem.position.y = 4.6;
+          const cup = new THREE.Mesh(new THREE.SphereGeometry(2.15, 14, 12), goldMat);
+          cup.position.y = 8.4;
+          const halo = new THREE.Mesh(new THREE.TorusGeometry(2.8, 0.22, 8, 20), neonRingMat);
+          halo.rotation.x = Math.PI / 2;
+          halo.position.y = 8.4;
+          g.add(base, stem, cup, halo);
+          this.thematicAnimatedMeshes.push({ mesh: halo, kind: 'spin', baseY: 8.4, phase: idx });
+        } else {
+          // Giant Floating Soccer Ball over Pitch Pedestal
+          const ped = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.8, 0.6, 12), pedMat);
+          ped.position.y = 0.3;
+          const ballGroup = new THREE.Group();
+          ballGroup.position.y = 4.6;
+          const sphere = new THREE.Mesh(new THREE.IcosahedronGeometry(2.55, 1), whiteBallMat);
+          const band1 = new THREE.Mesh(new THREE.TorusGeometry(2.45, 0.24, 6, 12), blackPatchMat);
+          const band2 = band1.clone();
+          band2.rotation.y = Math.PI / 2;
+          ballGroup.add(sphere, band1, band2);
+          g.add(ped, ballGroup);
+          this.thematicAnimatedMeshes.push({ mesh: ballGroup, kind: 'bob', baseY: 4.6, phase: idx });
+        }
+        this.thematicPropsGroup.add(g);
+      });
+      return;
+    }
+
+    if (themeId === 'dia_criancas') {
+      const stickMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 });
+      const toyColors = [0x38bdf8, 0xf472b6, 0xfacc15, 0x34d399, 0xa855f7];
+
+      spots.forEach((sp, idx) => {
+        const g = new THREE.Group();
+        g.position.set(sp.x, 0, sp.z);
+        g.rotation.y = sp.rot;
+        g.scale.setScalar(sp.sc);
+
+        if (idx % 2 === 0) {
+          // Giant Swirl Lollipop
+          const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 7.5, 8), stickMat);
+          stick.position.y = 3.75;
+          const candy = new THREE.Mesh(
+            new THREE.CylinderGeometry(2.7, 2.7, 0.9, 18),
+            new THREE.MeshStandardMaterial({ color: toyColors[idx % toyColors.length], roughness: 0.3 }),
+          );
+          candy.rotation.x = Math.PI / 2;
+          candy.position.y = 9.8;
+          const swirl = new THREE.Mesh(
+            new THREE.TorusGeometry(1.5, 0.32, 8, 18),
+            new THREE.MeshBasicMaterial({ color: 0xffffff }),
+          );
+          swirl.position.set(0, 9.8, 0.45);
+          g.add(stick, candy, swirl);
+        } else {
+          // Stacked Toy Blocks + Floating Balloon
+          const b1 = new THREE.Mesh(
+            new THREE.BoxGeometry(3.2, 3.2, 3.2),
+            new THREE.MeshStandardMaterial({ color: toyColors[idx % toyColors.length], roughness: 0.45 }),
+          );
+          b1.position.y = 1.6;
+          const b2 = new THREE.Mesh(
+            new THREE.BoxGeometry(2.5, 2.5, 2.5),
+            new THREE.MeshStandardMaterial({ color: toyColors[(idx + 2) % toyColors.length], roughness: 0.45 }),
+          );
+          b2.position.y = 4.45;
+          b2.rotation.y = 0.45;
+          const balloon = new THREE.Mesh(
+            new THREE.SphereGeometry(1.5, 12, 10),
+            new THREE.MeshBasicMaterial({ color: toyColors[(idx + 1) % toyColors.length] }),
+          );
+          balloon.scale.set(0.95, 1.2, 0.95);
+          balloon.position.y = 9.2;
+          g.add(b1, b2, balloon);
+          this.thematicAnimatedMeshes.push({ mesh: balloon, kind: 'bob', baseY: 9.2, phase: idx });
+        }
+        this.thematicPropsGroup.add(g);
+      });
+      return;
+    }
+
+    if (themeId === 'dia_mortos') {
+      const altarMat = new THREE.MeshStandardMaterial({ color: 0x581c87, roughness: 0.7 });
+      const flowerMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+      const candleMat = new THREE.MeshStandardMaterial({ color: 0xfef9c3, roughness: 0.5 });
+      const flameMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+      const skullMat = new THREE.MeshStandardMaterial({ color: 0xfaf5ff, roughness: 0.4 });
+      const eyeMat = new THREE.MeshBasicMaterial({ color: 0xe879f9 });
+
+      spots.forEach((sp, idx) => {
+        const g = new THREE.Group();
+        g.position.set(sp.x, 0, sp.z);
+        g.rotation.y = sp.rot;
+        g.scale.setScalar(sp.sc);
+
+        const step1 = new THREE.Mesh(new THREE.BoxGeometry(5.2, 1.4, 5.2), altarMat);
+        step1.position.y = 0.7;
+        const step2 = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.4, 3.4), altarMat);
+        step2.position.y = 2.1;
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(2.5, 0.28, 8, 18), flowerMat);
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = 1.5;
+
+        for (let c = 0; c < 4; c++) {
+          const ca = (Math.PI * 2 * c) / 4 + 0.4;
+          const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 1.3, 6), candleMat);
+          candle.position.set(Math.cos(ca) * 1.9, 2.0, Math.sin(ca) * 1.9);
+          const fl = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.65, 6), flameMat);
+          fl.position.set(Math.cos(ca) * 1.9, 2.9, Math.sin(ca) * 1.9);
+          g.add(candle, fl);
+          if (c === 0) {
+            this.thematicAnimatedMeshes.push({ mesh: fl, kind: 'flicker', baseY: 2.9, phase: idx });
+          }
+        }
+
+        const skull = new THREE.Group();
+        skull.position.y = 4.9;
+        const cranium = new THREE.Mesh(new THREE.SphereGeometry(1.55, 12, 10), skullMat);
+        const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.36, 8, 8), eyeMat);
+        eyeL.position.set(-0.55, 0.2, 1.35);
+        const eyeR = eyeL.clone();
+        eyeR.position.x = 0.55;
+        skull.add(cranium, eyeL, eyeR);
+
+        g.add(step1, step2, ring, skull);
+        this.thematicAnimatedMeshes.push({ mesh: skull, kind: 'bob', baseY: 4.9, phase: idx });
+        this.thematicPropsGroup.add(g);
+      });
+      return;
+    }
+
+    if (themeId === 'consciencia_negra') {
+      const woodMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.85 });
+      const goldBandMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.35, metalness: 0.65 });
+      const headMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.7 });
+      const flameMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+
+      spots.forEach((sp, idx) => {
+        const g = new THREE.Group();
+        g.position.set(sp.x, 0, sp.z);
+        g.rotation.y = sp.rot;
+        g.scale.setScalar(sp.sc);
+
+        if (idx % 2 === 0) {
+          // Ancestral Ceremonial Drum
+          const body = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 1.5, 5.2, 12), woodMat);
+          body.position.y = 2.6;
+          const top = new THREE.Mesh(new THREE.CylinderGeometry(2.25, 2.25, 0.25, 12), headMat);
+          top.position.y = 5.25;
+          const band = new THREE.Mesh(new THREE.TorusGeometry(2.05, 0.24, 8, 18), goldBandMat);
+          band.rotation.x = Math.PI / 2;
+          band.position.y = 3.6;
+          g.add(body, top, band);
+        } else {
+          // Golden Ritual Torch + Shield
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.6, 8.2, 8), woodMat);
+          post.position.y = 4.1;
+          const bowl = new THREE.Mesh(new THREE.ConeGeometry(1.45, 1.6, 8), goldBandMat);
+          bowl.rotation.x = Math.PI;
+          bowl.position.y = 8.4;
+          const flame = new THREE.Mesh(new THREE.ConeGeometry(1.05, 3.0, 7), flameMat);
+          flame.position.y = 10.2;
+          g.add(post, bowl, flame);
+          this.thematicAnimatedMeshes.push({ mesh: flame, kind: 'flicker', baseY: 10.2, phase: idx });
+        }
+        this.thematicPropsGroup.add(g);
+      });
+      return;
+    }
+
+    if (themeId === 'proclamacao') {
+      const marbleMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45 });
+      const navyMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.5 });
+      const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.3, metalness: 0.7 });
+      const flameMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+
+      spots.forEach((sp, idx) => {
+        const g = new THREE.Group();
+        g.position.set(sp.x, 0, sp.z);
+        g.rotation.y = sp.rot;
+        g.scale.setScalar(sp.sc);
+
+        const base = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.5, 4.4), navyMat);
+        base.position.y = 0.75;
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.35, 8.6, 12), marbleMat);
+        col.position.y = 5.8;
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.9, 3.1), goldMat);
+        cap.position.y = 10.4;
+        const flame = new THREE.Mesh(new THREE.ConeGeometry(1.0, 2.8, 7), flameMat);
+        flame.position.y = 12.1;
+        g.add(base, col, cap, flame);
+        this.thematicAnimatedMeshes.push({ mesh: flame, kind: 'flicker', baseY: 12.1, phase: idx });
+        this.thematicPropsGroup.add(g);
+      });
+      return;
+    }
+
+    if (themeId === 'verao_praia') {
+      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.9 });
+      const leafMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.7 });
+      const poleMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 });
+      const umbrellaColors = [0xef4444, 0x0ea5e9, 0xfacc15, 0xf97316];
+
+      spots.forEach((sp, idx) => {
+        const g = new THREE.Group();
+        g.position.set(sp.x, 0, sp.z);
+        g.rotation.y = sp.rot;
+        g.scale.setScalar(sp.sc);
+
+        if (idx % 2 === 0) {
+          // Tropical Palm Tree
+          const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 1.05, 10.5, 8), trunkMat);
+          trunk.position.y = 5.2;
+          trunk.rotation.z = 0.1;
+          g.add(trunk);
+          for (let f = 0; f < 5; f++) {
+            const frond = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.35, 1.4), leafMat);
+            const fa = (Math.PI * 2 * f) / 5;
+            frond.position.set(Math.cos(fa) * 2.5 - 0.5, 10.2, Math.sin(fa) * 2.5);
+            frond.rotation.y = -fa;
+            frond.rotation.z = -0.25;
+            g.add(frond);
+          }
+        } else {
+          // Giant Beach Umbrella + Beach Ball
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.25, 7.5, 8), poleMat);
+          pole.position.y = 3.75;
+          const canopy = new THREE.Mesh(
+            new THREE.ConeGeometry(4.4, 2.2, 8),
+            new THREE.MeshStandardMaterial({ color: umbrellaColors[idx % umbrellaColors.length], roughness: 0.5 }),
+          );
+          canopy.position.y = 7.4;
+          const ball = new THREE.Mesh(
+            new THREE.SphereGeometry(1.5, 12, 10),
+            new THREE.MeshBasicMaterial({ color: umbrellaColors[(idx + 1) % umbrellaColors.length] }),
+          );
+          ball.position.set(2.8, 1.5, 1.4);
+          g.add(pole, canopy, ball);
+          this.thematicAnimatedMeshes.push({ mesh: ball, kind: 'bob', baseY: 1.5, phase: idx });
+        }
+        this.thematicPropsGroup.add(g);
+      });
+      return;
+    }
+
+    if (themeId === 'sakura_primavera') {
+      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3f2318, roughness: 0.9 });
+      const blossomMat1 = new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.65 });
+      const blossomMat2 = new THREE.MeshStandardMaterial({ color: 0xfbcfe8, roughness: 0.65 });
+      const lanternMat = new THREE.MeshBasicMaterial({ color: 0xfb7185 });
+
+      spots.forEach((sp, idx) => {
+        const g = new THREE.Group();
+        g.position.set(sp.x, 0, sp.z);
+        g.rotation.y = sp.rot;
+        g.scale.setScalar(sp.sc);
+
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 1.25, 6.8, 8), trunkMat);
+        trunk.position.y = 3.4;
+        const c1 = new THREE.Mesh(new THREE.SphereGeometry(3.8, 10, 8), blossomMat1);
+        c1.position.set(0, 7.8, 0);
+        const c2 = new THREE.Mesh(new THREE.SphereGeometry(2.8, 10, 8), blossomMat2);
+        c2.position.set(2.1, 6.8, 1.1);
+        const c3 = new THREE.Mesh(new THREE.SphereGeometry(2.6, 10, 8), blossomMat2);
+        c3.position.set(-2.0, 7.0, -1.0);
+        const lantern = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 1.4, 8), lanternMat);
+        lantern.position.set(2.6, 4.4, 0.8);
+        g.add(trunk, c1, c2, c3, lantern);
+        this.thematicAnimatedMeshes.push({ mesh: lantern, kind: 'bob', baseY: 4.4, phase: idx });
+        this.thematicPropsGroup.add(g);
+      });
+      return;
+    }
+
+    // Ano Novo / Carnaval / Páscoa / Eclipse / Cyber 2099 geometric 3D landmarks
+    spots.forEach((sp, idx) => {
+      const g = new THREE.Group();
+      g.position.set(sp.x, 0, sp.z);
+      g.rotation.y = sp.rot;
+      g.scale.setScalar(sp.sc);
+
+      if (themeId === 'pascoa') {
+        const eggColors = [0xf472b6, 0x38bdf8, 0xfacc15, 0x34d399, 0xc084fc];
+        const eggColor = eggColors[idx % eggColors.length];
+        const egg = new THREE.Mesh(
+          new THREE.SphereGeometry(2.5, 14, 12),
+          new THREE.MeshStandardMaterial({ color: eggColor, roughness: 0.35 }),
+        );
+        egg.scale.set(0.85, 1.32, 0.85);
+        egg.position.y = 3.2;
+        const stripe = new THREE.Mesh(
+          new THREE.TorusGeometry(2.15, 0.32, 8, 20),
+          new THREE.MeshBasicMaterial({ color: 0xfef08a }),
+        );
+        stripe.rotation.x = Math.PI / 2;
+        stripe.position.y = 3.2;
+        g.add(egg, stripe);
+        this.thematicAnimatedMeshes.push({ mesh: stripe, kind: 'spin', baseY: 3.2, phase: idx });
+      } else if (themeId === 'eclipse') {
+        const obelisk = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.9, 2.2, 11, 5),
+          new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.25, metalness: 0.7 }),
+        );
+        obelisk.position.y = 5.5;
+        const crystal = new THREE.Mesh(
+          new THREE.OctahedronGeometry(1.35, 0),
+          new THREE.MeshBasicMaterial({ color: 0xef4444 }),
+        );
+        crystal.position.y = 12.8;
+        g.add(obelisk, crystal);
+        this.thematicAnimatedMeshes.push({ mesh: crystal, kind: 'bob', baseY: 12.8, phase: idx });
+      } else if (themeId === 'cyberpunk_futuro') {
+        const holoCol = idx % 2 === 0 ? 0x22d3ee : 0xe879f9;
+        const spire = new THREE.Mesh(
+          new THREE.BoxGeometry(2.2, 11.5, 2.2),
+          new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.25, metalness: 0.85 }),
+        );
+        spire.position.y = 5.75;
+        const cube = new THREE.Mesh(
+          new THREE.BoxGeometry(2.0, 2.0, 2.0),
+          new THREE.MeshBasicMaterial({ color: holoCol, wireframe: true }),
+        );
+        cube.position.y = 13.4;
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(2.5, 0.2, 8, 20),
+          new THREE.MeshBasicMaterial({ color: holoCol }),
+        );
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = 13.4;
+        g.add(spire, cube, ring);
+        this.thematicAnimatedMeshes.push({ mesh: cube, kind: 'spin', baseY: 13.4, phase: idx });
+      } else {
+        // ano_novo or carnaval festive neon/gold pillars
+        const palette =
+          themeId === 'ano_novo'
+            ? [0xfacc15, 0xfef08a, 0x38bdf8]
+            : [0xe879f9, 0x22d3ee, 0xfacc15, 0x34d399];
+        const col = palette[idx % palette.length];
+        const pillar = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.1, 1.5, 9.5, 8),
+          new THREE.MeshStandardMaterial({ color: 0x1e1b4b, roughness: 0.35, metalness: 0.65 }),
+        );
+        pillar.position.y = 4.75;
+        const crown = new THREE.Mesh(
+          new THREE.OctahedronGeometry(1.6, 0),
+          new THREE.MeshBasicMaterial({ color: col }),
+        );
+        crown.position.y = 11.4;
+        const halo = new THREE.Mesh(
+          new THREE.TorusGeometry(2.3, 0.25, 8, 22),
+          new THREE.MeshBasicMaterial({ color: col }),
+        );
+        halo.rotation.x = Math.PI / 2;
+        halo.position.y = 11.4;
+        g.add(pillar, crown, halo);
+        this.thematicAnimatedMeshes.push({ mesh: crown, kind: 'spin', baseY: 11.4, phase: idx });
+      }
+      this.thematicPropsGroup.add(g);
+    });
   }
 
   private setFogMode(mode: 'dense' | 'clear'): void {
@@ -7881,6 +8691,44 @@ export class PapaPau3DEngine {
       }
     }
 
+    // Animate Global Thematic 3D Props (spinning stars, floating lanterns, flickering bonfires)
+    if (this.thematicAnimatedMeshes.length > 0) {
+      for (const item of this.thematicAnimatedMeshes) {
+        if (item.kind === 'spin') {
+          item.mesh.rotation.y = this.elapsed * 1.6 + item.phase;
+        } else if (item.kind === 'bob') {
+          item.mesh.position.y = item.baseY + Math.sin(this.elapsed * 2.1 + item.phase) * 0.85;
+          item.mesh.rotation.y = this.elapsed * 0.9 + item.phase;
+        } else if (item.kind === 'flicker') {
+          const pulse = 0.88 + Math.sin(this.elapsed * 11 + item.phase * 3) * 0.16;
+          item.mesh.scale.set(pulse, 0.9 + (pulse - 0.88) * 1.6, pulse);
+        }
+      }
+    }
+
+    // Festive Sky Firework Bursts during Ano Novo / Carnaval / Independência / Copa Global Theme
+    if (
+      (this.globalTheme?.id === 'ano_novo' ||
+        this.globalTheme?.id === 'carnaval' ||
+        this.globalTheme?.id === 'independencia' ||
+        this.globalTheme?.id === 'copa') &&
+      !this.netActiveEvent
+    ) {
+      this.thematicFireworkTimer -= dt;
+      if (this.thematicFireworkTimer <= 0) {
+        this.thematicFireworkTimer = 1.45;
+        const fxX = this.player.x + (Math.random() - 0.5) * 110;
+        const fxZ = this.player.z + (Math.random() - 0.5) * 110;
+        const isBrazilTheme =
+          this.globalTheme.id === 'independencia' || this.globalTheme.id === 'copa';
+        const fwPalette = isBrazilTheme
+          ? [0x22c55e, 0xfacc15, 0x3b82f6, 0xffffff]
+          : [0xfacc15, 0x38bdf8, 0xf472b6, 0x34d399, 0xa855f7];
+        const fwColor = fwPalette[Math.floor(Math.random() * fwPalette.length)];
+        this.createParticles(fxX, 24 + Math.random() * 14, fxZ, fwColor, 14, 22);
+      }
+    }
+
     // Ambient Admin Abuse Event Particles
     if (this.currentParticleMode !== 'none') {
       this.eventParticleTimer -= dt;
@@ -8969,6 +9817,7 @@ export class PapaPau3DEngine {
       weaponsPhase1: this.soloWeaponsPhase1,
       panelToggles: { ...this.panelToggles },
       cameraMode: this.cameraMode,
+      globalTheme: this.globalTheme,
       multiplayer: {
         mode: this.gameMode,
         connected: this.netConnected,

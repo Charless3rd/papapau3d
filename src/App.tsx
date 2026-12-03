@@ -8,6 +8,7 @@ import {
   Megaphone,
   Palette,
   RefreshCw,
+  Sparkles,
   Trophy,
   UserCheck,
   Users,
@@ -16,10 +17,12 @@ import {
 import { PapaPau3DEngine } from './game/engine';
 import { getAuthHeaders, getStoredSessionToken, setStoredSessionToken } from './game/sessionToken';
 import {
+  ActiveGlobalThemeState,
   AuthUser,
   ChatBubbleLabel,
   FloatingLabel,
   GlobalAnnouncementBanner,
+  GlobalThemeId,
   HudSnapshot,
   PhaseBannerInfo,
   PublicRoomInfo,
@@ -113,6 +116,7 @@ const INITIAL_HUD: HudSnapshot = {
   unlimitedDash: false,
   weaponsPhase1: false,
   cameraMode: 'chase',
+  globalTheme: null,
   multiplayer: {
     mode: 'solo',
     connected: false,
@@ -277,6 +281,20 @@ export default function App() {
     }
   }, []);
 
+  const fetchGlobalTheme = useCallback(async () => {
+    try {
+      const res = await fetch(`${SERVER_BASE}/api/global-theme`, {
+        credentials: 'include',
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const theme = (data?.theme ?? null) as ActiveGlobalThemeState | null;
+      engineRef.current?.setGlobalTheme(theme, true);
+    } catch {
+      // Ignore offline fetch failure
+    }
+  }, []);
+
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
@@ -321,6 +339,7 @@ export default function App() {
     engine.setSkin(selectedSkin);
     refreshAuth();
     fetchRanking();
+    void fetchGlobalTheme();
 
     return () => {
       if (globalBannerTimerRef.current) {
@@ -330,7 +349,7 @@ export default function App() {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [refreshAuth, fetchRanking]);
+  }, [refreshAuth, fetchRanking, fetchGlobalTheme]);
 
   const handleSelectSkin = useCallback((skinId: SkinId) => {
     setSelectedSkin(skinId);
@@ -368,6 +387,41 @@ export default function App() {
     const id = window.setInterval(fetchRooms, 4500);
     return () => window.clearInterval(id);
   }, [hud.status, fetchRooms]);
+
+  useEffect(() => {
+    if (hud.multiplayer.mode === 'multiplayer' && hud.multiplayer.connected) return;
+    void fetchGlobalTheme();
+    const id = window.setInterval(() => {
+      void fetchGlobalTheme();
+    }, 8000);
+    return () => window.clearInterval(id);
+  }, [hud.multiplayer.mode, hud.multiplayer.connected, fetchGlobalTheme]);
+
+  const handleSetGlobalTheme = useCallback(
+    async (themeId: GlobalThemeId | null): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await fetch(`${SERVER_BASE}/api/owner/global-theme`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: getAuthHeaders({
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          }),
+          body: JSON.stringify({ themeId }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          return { ok: false, error: data.error || 'Falha ao atualizar tema global.' };
+        }
+        const nextTheme = (data.theme ?? null) as ActiveGlobalThemeState | null;
+        engineRef.current?.setGlobalTheme(nextTheme, false);
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Erro de conexão com o servidor.' };
+      }
+    },
+    [],
+  );
 
   const recordRankingProgress = useCallback(
     async (completedRun: boolean, keepalive = false) => {
@@ -849,30 +903,51 @@ export default function App() {
       {/* Title Screen over Live 3D Moonlit Forest */}
       {hud.status === 'MENU' && (
         <div className="fixed inset-0 h-[100dvh] flex flex-col justify-between items-center p-2 sm:p-3.5 [@media(max-height:520px)]:p-1.5 z-30 pointer-events-none overflow-y-auto">
-          <div className="w-full flex justify-end gap-1.5 sm:gap-2 pointer-events-auto shrink-0">
-            {authUser && (
+          <div className="w-full flex justify-between items-center gap-1.5 sm:gap-2 pointer-events-auto shrink-0">
+            <div className="min-w-0">
+              {hud.globalTheme && (
+                <div
+                  style={{ borderColor: hud.globalTheme.accent }}
+                  className="bg-zinc-950/90 border rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 text-xs flex items-center gap-1.5 shadow-lg max-w-[230px] sm:max-w-xs"
+                >
+                  <Sparkles
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: hud.globalTheme.accent }}
+                  />
+                  <span className="bg-amber-400 text-zinc-950 text-[9px] font-bold px-1.5 py-0.2 rounded shrink-0">
+                    {hud.globalTheme.badge}
+                  </span>
+                  <span className="font-game text-white truncate">
+                    {hud.globalTheme.name}
+                  </span>
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-1.5 sm:gap-2 shrink-0">
+              {authUser && (
+                <button
+                  onClick={handleLogout}
+                  className="bg-zinc-950/88 hover:bg-red-950/80 border border-red-500/60 rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 text-red-300 font-game text-xs sm:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  <span>Deslogar</span>
+                </button>
+              )}
               <button
-                onClick={handleLogout}
-                className="bg-zinc-950/88 hover:bg-red-950/80 border border-red-500/60 rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 text-red-300 font-game text-xs sm:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer"
+                onClick={() => setShowSkins(true)}
+                className="bg-zinc-950/88 hover:bg-zinc-900 border border-emerald-400/75 rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 text-emerald-300 font-game text-xs sm:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer"
               >
-                <LogOut className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                <span>Deslogar</span>
+                <Palette className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <span>Skins</span>
               </button>
-            )}
-            <button
-              onClick={() => setShowSkins(true)}
-              className="bg-zinc-950/88 hover:bg-zinc-900 border border-emerald-400/75 rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 text-emerald-300 font-game text-xs sm:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer"
-            >
-              <Palette className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              <span>Skins</span>
-            </button>
-            <button
-              onClick={() => setShowRanking(true)}
-              className="bg-zinc-950/88 hover:bg-zinc-900 border border-amber-400/75 rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 text-amber-300 font-game text-xs sm:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer"
-            >
-              <Trophy className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              <span>Ranking</span>
-            </button>
+              <button
+                onClick={() => setShowRanking(true)}
+                className="bg-zinc-950/88 hover:bg-zinc-900 border border-amber-400/75 rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 text-amber-300 font-game text-xs sm:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer"
+              >
+                <Trophy className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <span>Ranking</span>
+              </button>
+            </div>
           </div>
 
           <div
@@ -1037,7 +1112,7 @@ export default function App() {
                                 type="button"
                                 onClick={() => setShowAdminAbuse(true)}
                                 className="bg-orange-500/20 hover:bg-orange-500/35 border border-orange-400/80 text-orange-200 text-[10px] font-game px-1.5 py-0.5 rounded-md flex items-center gap-0.5 cursor-pointer"
-                                title="Abrir Admin Abuse (Eventos Ao Vivo)"
+                                title="Abrir Admin Abuse (Temas Globais, Eventos & Anúncio Global)"
                               >
                                 <Flame className="w-2.5 h-2.5 text-orange-300" />
                               </button>
@@ -1346,8 +1421,10 @@ export default function App() {
           unlocked={ownerUnlocked}
           hud={hud}
           playerNick={authUser?.nick ?? 'Papa-Pau'}
+          serverBase={SERVER_BASE}
           onClose={() => setShowAdminAbuse(false)}
           onTriggerEvent={(eventId) => engineRef.current?.triggerAdminAbuseEvent(eventId)}
+          onSetGlobalTheme={handleSetGlobalTheme}
           onClearNetError={() => engineRef.current?.clearNetError()}
         />
       )}

@@ -39,6 +39,8 @@ import {
   ADMIN_ABUSE_CATEGORIES,
   ADMIN_ABUSE_EVENTS,
   GamePhase,
+  GLOBAL_THEME_EVENTS,
+  GlobalThemeId,
   HudSnapshot,
   ITEM_CATALOG,
   PHASE_META,
@@ -750,13 +752,6 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
   const [selectedPhase, setSelectedPhase] = useState<GamePhase>(hud.phase);
   const [selectedTargetId, setSelectedTargetId] = useState<string>('');
   const [feedback, setFeedback] = useState<string | null>(null);
-
-  // Announcements state (Owner Exclusive)
-  const [audience, setAudience] = useState<AnnouncementAudience>('special');
-  const [globalTitle, setGlobalTitle] = useState('COMUNICADO DOS DONOS');
-  const [globalText, setGlobalText] = useState('');
-  const [globalBusy, setGlobalBusy] = useState(false);
-  const [globalFeedback, setGlobalFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [roomAnnounceText, setRoomAnnounceText] = useState('');
 
   // Owner & Admin roster state
@@ -864,42 +859,6 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
     }
   };
 
-  const sendOwnerGlobalAnnouncement = async () => {
-    const clean = globalText.trim();
-    if (!clean || globalBusy) return;
-    setGlobalBusy(true);
-    setGlobalFeedback(null);
-    try {
-      const res = await fetch(`${serverBase}/api/owner/global-announce`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: getAuthHeaders({
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-        }),
-        body: JSON.stringify({
-          title: globalTitle.trim() || 'COMUNICADO DOS DONOS',
-          text: clean,
-          audience,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setGlobalFeedback({ ok: false, text: data.error || 'Falha ao disparar anúncio.' });
-        return;
-      }
-      setGlobalText('');
-      setGlobalFeedback({
-        ok: true,
-        text: `Enviado para ${data.delivered ?? 0} jogador(es) em ${data.roomsCount ?? 0} sala(s)!`,
-      });
-    } catch {
-      setGlobalFeedback({ ok: false, text: 'Erro de conexão com o servidor.' });
-    } finally {
-      setGlobalBusy(false);
-    }
-  };
-
   return (
     <div className="fixed inset-0 bg-zinc-950/85 flex items-center justify-center p-3 sm:p-4 z-40">
       <div className="max-w-3xl w-full max-h-[92dvh] flex flex-col bg-zinc-900 border-2 border-amber-400/90 rounded-3xl p-4 sm:p-5 text-white shadow-2xl">
@@ -915,7 +874,7 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
               <p className="text-[11px] text-zinc-400 mt-1 truncate">
                 {isMp
                   ? `Dono: ${playerNick} · Sala ${hud.multiplayer.roomCode} (${hud.multiplayer.roomTier.toUpperCase()})`
-                  : `Exclusivo dos Donos · 70 Solo + 70 MP + Anúncios Globais`}
+                  : `Exclusivo dos Donos · 70 Solo + 70 MP + Gestão de Equipe`}
               </p>
             </div>
           </div>
@@ -990,8 +949,8 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
                     : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
                 }`}
               >
-                <Radio className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Anúncios &amp; Donos</span>
+                <Crown className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Donos &amp; Admins</span>
               </button>
             </div>
 
@@ -1018,113 +977,6 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
             <div className="flex-1 overflow-y-auto pr-1 space-y-3">
               {tab === 'global' ? (
                 <div className="space-y-3">
-                  {/* Global Announcement Exclusively for Owners */}
-                  <div className="bg-zinc-950 border border-amber-400/60 rounded-2xl p-3.5 space-y-2.5">
-                    <div className="flex items-center gap-2 text-amber-300">
-                      <Radio className="w-5 h-5 shrink-0" />
-                      <div>
-                        <div className="font-game text-sm sm:text-base leading-none">
-                          Anúncio Global Exclusivo dos Donos
-                        </div>
-                        <p className="text-[11px] text-zinc-400 mt-0.5">
-                          Escolha enviar para todas as salas ou somente para Salas Especiais (Especial, VIP Owner e Evento).
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                      {(
-                        [
-                          { id: 'special', label: 'Salas Especiais' },
-                          { id: 'all', label: 'Todas as Salas' },
-                          { id: 'public', label: 'Salas Públicas' },
-                          { id: 'private', label: 'Salas Privadas' },
-                        ] as { id: AnnouncementAudience; label: string }[]
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => setAudience(opt.id)}
-                          className={`py-1.5 px-2 rounded-xl border text-[11px] font-game cursor-pointer transition ${
-                            audience === opt.id
-                              ? 'bg-amber-400 text-zinc-950 font-bold border-amber-300'
-                              : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:border-zinc-500'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    <input
-                      type="text"
-                      maxLength={36}
-                      value={globalTitle}
-                      onChange={(e) => setGlobalTitle(e.target.value)}
-                      placeholder="Título do Banner (ex: COMUNICADO DOS DONOS)"
-                      className="w-full bg-zinc-900 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-1.5 text-xs sm:text-sm text-amber-300 font-game outline-none"
-                    />
-
-                    <textarea
-                      rows={2}
-                      maxLength={140}
-                      value={globalText}
-                      onChange={(e) => setGlobalText(e.target.value)}
-                      placeholder="Mensagem global (até 140 caracteres)..."
-                      className="w-full bg-zinc-900 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-1.5 text-xs sm:text-sm text-white outline-none resize-none"
-                    />
-
-                    <div className="flex flex-wrap gap-1">
-                      {[
-                        'Evento VIP na Sala Especial! Entrem agora!',
-                        'Os Donos entraram na arena!',
-                        'Chuva de loot e bênçãos liberadas!',
-                        'Torneio valendo destaque na sala Especial!',
-                      ].map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          onClick={() => setGlobalText(preset)}
-                          className="bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 rounded-lg px-2 py-1 text-[10px] text-zinc-300 cursor-pointer"
-                        >
-                          {preset}
-                        </button>
-                      ))}
-                    </div>
-
-                    {globalFeedback && (
-                      <div
-                        className={`rounded-xl px-3 py-1.5 text-xs font-semibold border ${
-                          globalFeedback.ok
-                            ? 'bg-emerald-950/70 border-emerald-500/60 text-emerald-200'
-                            : 'bg-red-950/70 border-red-500/60 text-red-200'
-                        }`}
-                      >
-                        {globalFeedback.text}
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      disabled={globalBusy || !globalText.trim()}
-                      onClick={sendOwnerGlobalAnnouncement}
-                      className="w-full bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-zinc-950 font-game font-bold text-sm py-2 rounded-xl flex items-center justify-center gap-2 cursor-pointer transition"
-                    >
-                      <Send className="w-4 h-4" />
-                      <span>
-                        {globalBusy
-                          ? 'Disparando...'
-                          : audience === 'special'
-                            ? 'Enviar para Todas as Salas Especiais'
-                            : audience === 'all'
-                              ? 'Enviar para Todas as Salas'
-                              : audience === 'public'
-                                ? 'Enviar para Salas Públicas'
-                                : 'Enviar para Salas Privadas'}
-                      </span>
-                    </button>
-                  </div>
-
                   {/* Quick Room Announce when inside MP */}
                   {isMp && (
                     <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 space-y-2">
@@ -2328,8 +2180,10 @@ interface AdminAbuseModalProps {
   unlocked: boolean;
   hud: HudSnapshot;
   playerNick: string;
+  serverBase: string;
   onClose: () => void;
   onTriggerEvent: (eventId: string) => void;
+  onSetGlobalTheme: (themeId: GlobalThemeId | null) => Promise<{ ok: boolean; error?: string }>;
   onClearNetError?: () => void;
 }
 
@@ -2337,16 +2191,28 @@ export const AdminAbuseModal: React.FC<AdminAbuseModalProps> = ({
   unlocked,
   hud,
   playerNick,
+  serverBase,
   onClose,
   onTriggerEvent,
+  onSetGlobalTheme,
   onClearNetError,
 }) => {
   const isOwnerReady = unlocked || hud.ownerUnlocked;
   const isMp = hud.multiplayer.mode === 'multiplayer';
+  const [tab, setTab] = useState<'themes' | 'events' | 'announce'>('themes');
+  const [themeSearch, setThemeSearch] = useState('');
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<'Todas' | AbuseEventCategory>('Todas');
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [themeBusyId, setThemeBusyId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Global Announcements state (moved from OwnerModal into Admin Abuse)
+  const [audience, setAudience] = useState<AnnouncementAudience>('all');
+  const [globalTitle, setGlobalTitle] = useState('COMUNICADO DOS DONOS');
+  const [globalText, setGlobalText] = useState('');
+  const [globalBusy, setGlobalBusy] = useState(false);
+  const [globalFeedback, setGlobalFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 500);
@@ -2355,6 +2221,19 @@ export const AdminAbuseModal: React.FC<AdminAbuseModalProps> = ({
 
   const activeEv = isMp ? hud.multiplayer.activeEvent : null;
   const remainingSec = activeEv ? Math.max(0, Math.ceil((activeEv.endsAt - nowMs) / 1000)) : 0;
+  const activeGlobalTheme = hud.globalTheme;
+
+  const filteredThemes = useMemo(() => {
+    const q = themeSearch.trim().toLowerCase();
+    if (!q) return GLOBAL_THEME_EVENTS;
+    return GLOBAL_THEME_EVENTS.filter(
+      (th) =>
+        th.name.toLowerCase().includes(q) ||
+        th.badge.toLowerCase().includes(q) ||
+        th.desc.toLowerCase().includes(q) ||
+        th.propsLabel.toLowerCase().includes(q),
+    );
+  }, [themeSearch]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -2368,6 +2247,59 @@ export const AdminAbuseModal: React.FC<AdminAbuseModalProps> = ({
       );
     });
   }, [category, search]);
+
+  const handleToggleGlobalTheme = async (themeId: GlobalThemeId | null, label: string) => {
+    if (themeBusyId) return;
+    setThemeBusyId(themeId ?? 'off');
+    setFeedback(null);
+    const res = await onSetGlobalTheme(themeId);
+    setThemeBusyId(null);
+    if (!res.ok) {
+      setFeedback(res.error || 'Falha ao atualizar tema global.');
+      return;
+    }
+    setFeedback(
+      themeId
+        ? `Tema "${label}" ATIVADO para todos os jogadores!`
+        : 'Tema global DESATIVADO. O jogo voltou ao normal para todos!',
+    );
+  };
+
+  const sendOwnerGlobalAnnouncement = async () => {
+    const clean = globalText.trim();
+    if (!clean || globalBusy) return;
+    setGlobalBusy(true);
+    setGlobalFeedback(null);
+    try {
+      const res = await fetch(`${serverBase}/api/owner/global-announce`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: getAuthHeaders({
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        }),
+        body: JSON.stringify({
+          title: globalTitle.trim() || 'COMUNICADO DOS DONOS',
+          text: clean,
+          audience,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setGlobalFeedback({ ok: false, text: data.error || 'Falha ao disparar anúncio.' });
+        return;
+      }
+      setGlobalText('');
+      setGlobalFeedback({
+        ok: true,
+        text: `Enviado para ${data.delivered ?? 0} jogador(es) em ${data.roomsCount ?? 0} sala(s)!`,
+      });
+    } catch {
+      setGlobalFeedback({ ok: false, text: 'Erro de conexão com o servidor.' });
+    } finally {
+      setGlobalBusy(false);
+    }
+  };
 
   if (!isOwnerReady) {
     return (
@@ -2399,10 +2331,10 @@ export const AdminAbuseModal: React.FC<AdminAbuseModalProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="font-game text-lg sm:text-2xl text-orange-300 leading-none truncate">
-                Admin Abuse · {ADMIN_ABUSE_EVENTS.length} Eventos Ao Vivo
+                Admin Abuse · Temas, Eventos &amp; Anúncios
               </h2>
               <p className="text-[11px] text-zinc-400 mt-1 truncate">
-                Exclusivo Owner ({playerNick}) · {isMp ? `Sala ${hud.multiplayer.roomCode}` : 'Modo Solo (Prévia Visual)'}
+                Exclusivo Owner ({playerNick}) · {isMp ? `Sala ${hud.multiplayer.roomCode}` : 'Menu / Modo Solo'}
               </p>
             </div>
           </div>
@@ -2414,13 +2346,13 @@ export const AdminAbuseModal: React.FC<AdminAbuseModalProps> = ({
                 onClick={() => {
                   onClearNetError?.();
                   onTriggerEvent('ev_stop_events');
-                  setFeedback('Eventos encerrados e arena restaurada!');
+                  setFeedback('Eventos da sala encerrados e arena restaurada!');
                 }}
                 className="bg-red-950/80 hover:bg-red-900 border border-red-500/70 rounded-xl px-2.5 py-1.5 text-xs font-game text-red-200 flex items-center gap-1 cursor-pointer"
-                title="Encerrar evento ativo e restaurar clima/regras"
+                title="Encerrar evento ativo da sala e restaurar clima/regras"
               >
                 <Ban className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Encerrar</span>
+                <span className="hidden sm:inline">Encerrar Sala</span>
               </button>
             )}
             <button
@@ -2433,6 +2365,78 @@ export const AdminAbuseModal: React.FC<AdminAbuseModalProps> = ({
           </div>
         </div>
 
+        {/* Section Tabs */}
+        <div className="grid grid-cols-3 gap-1.5 mb-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setTab('themes')}
+            className={`py-2 px-2 rounded-xl font-game text-[11px] sm:text-xs flex items-center justify-center gap-1.5 transition cursor-pointer ${
+              tab === 'themes'
+                ? 'bg-amber-400 text-zinc-950 font-bold shadow'
+                : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Temas Globais ({GLOBAL_THEME_EVENTS.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('events')}
+            className={`py-2 px-2 rounded-xl font-game text-[11px] sm:text-xs flex items-center justify-center gap-1.5 transition cursor-pointer ${
+              tab === 'events'
+                ? 'bg-orange-500 text-zinc-950 font-bold shadow'
+                : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+            }`}
+          >
+            <Flame className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Eventos ({ADMIN_ABUSE_EVENTS.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('announce')}
+            className={`py-2 px-2 rounded-xl font-game text-[11px] sm:text-xs flex items-center justify-center gap-1.5 transition cursor-pointer ${
+              tab === 'announce'
+                ? 'bg-rose-500 text-white font-bold shadow'
+                : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+            }`}
+          >
+            <Radio className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Anúncio Global</span>
+          </button>
+        </div>
+
+        {activeGlobalTheme && (
+          <div
+            style={{ borderColor: activeGlobalTheme.accent }}
+            className="mb-2.5 bg-zinc-950/90 border rounded-2xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Sparkles
+                className="w-4 h-4 shrink-0"
+                style={{ color: activeGlobalTheme.accent }}
+              />
+              <span className="bg-amber-400 text-zinc-950 text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0">
+                TEMA ATIVO PARA TODOS
+              </span>
+              <span className="font-game text-xs sm:text-sm text-white truncate">
+                {activeGlobalTheme.name}
+              </span>
+              <span className="text-[11px] text-zinc-400 hidden sm:inline">
+                (por {activeGlobalTheme.byName})
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={Boolean(themeBusyId)}
+              onClick={() => void handleToggleGlobalTheme(null, activeGlobalTheme.name)}
+              className="bg-red-500 hover:bg-red-400 disabled:opacity-60 text-white font-game font-bold text-[11px] px-3 py-1 rounded-xl flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <Ban className="w-3 h-3" />
+              <span>{themeBusyId === 'off' ? 'Desativando...' : 'Desativar Tema'}</span>
+            </button>
+          </div>
+        )}
+
         {activeEv && remainingSec > 0 && (
           <div className="mb-2.5 bg-orange-950/75 border border-orange-400/80 rounded-2xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
@@ -2441,7 +2445,7 @@ export const AdminAbuseModal: React.FC<AdminAbuseModalProps> = ({
                 style={{ backgroundColor: activeEv.freeAdmin ? '#f43f5e' : '#fb923c' }}
               />
               <span className="font-game text-xs sm:text-sm text-orange-100 truncate">
-                EVENTO ATIVO: {activeEv.name}
+                EVENTO NA SALA: {activeEv.name}
               </span>
               {activeEv.freeAdmin && (
                 <span className="bg-rose-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0">
@@ -2475,91 +2479,311 @@ export const AdminAbuseModal: React.FC<AdminAbuseModalProps> = ({
           </div>
         )}
 
-        <div className="space-y-2 mb-2.5 shrink-0">
-          <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
-            <div className="relative flex-1">
-              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+        {tab === 'themes' ? (
+          <div className="flex-1 overflow-y-auto pr-1 space-y-2.5">
+            <div className="bg-zinc-950 border border-amber-400/40 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs text-zinc-300 leading-snug">
+                <span className="font-game text-amber-300 block sm:inline sm:mr-1.5">
+                  Eventos Temáticos Prontos:
+                </span>
+                Ao ativar, muda o céu, clima, partículas e decorações 3D no mundo inteiro (Menu, Solo e todas as Salas) até você desativar!
+              </div>
+              {activeGlobalTheme && (
+                <button
+                  type="button"
+                  disabled={Boolean(themeBusyId)}
+                  onClick={() => void handleToggleGlobalTheme(null, activeGlobalTheme.name)}
+                  className="bg-zinc-800 hover:bg-red-950 border border-red-500/70 text-red-200 font-game text-xs px-3 py-1.5 rounded-xl cursor-pointer shrink-0"
+                >
+                  Voltar ao Normal
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+              <div className="relative flex-1">
+                <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={themeSearch}
+                  onChange={(e) => setThemeSearch(e.target.value)}
+                  placeholder="Buscar tema (Independência, Copa, Natal, Dia das Crianças, Verão...)"
+                  className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white outline-none"
+                />
+              </div>
+              <span className="text-[11px] font-num text-zinc-400 shrink-0 text-right">
+                {filteredThemes.length}/{GLOBAL_THEME_EVENTS.length} temas
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {filteredThemes.map((theme) => {
+                const isActive = activeGlobalTheme?.id === theme.id;
+                const isBusy = themeBusyId === theme.id || (isActive && themeBusyId === 'off');
+                return (
+                  <div
+                    key={theme.id}
+                    style={{
+                      borderColor: isActive ? theme.accent : undefined,
+                    }}
+                    className={`rounded-2xl border p-3.5 transition flex flex-col justify-between gap-2.5 ${
+                      isActive ? 'bg-zinc-950 shadow-lg' : 'bg-zinc-950/90 border-zinc-800'
+                    }`}
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-3 h-3 rounded-full shrink-0"
+                            style={{ backgroundColor: theme.accent }}
+                          />
+                          <span className="font-game text-sm sm:text-base text-white truncate">
+                            {theme.name}
+                          </span>
+                        </div>
+                        <span
+                          style={{
+                            borderColor: theme.accent,
+                            color: theme.accent,
+                          }}
+                          className="bg-zinc-900 border text-[10px] font-bold px-2 py-0.5 rounded-md shrink-0"
+                        >
+                          {isActive ? 'ATIVO' : theme.badge}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-zinc-400 leading-snug">{theme.desc}</p>
+                      <div className="text-[10px] text-amber-200/90 font-semibold">
+                        Cenário 3D: {theme.propsLabel}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={Boolean(themeBusyId)}
+                      onClick={() =>
+                        void handleToggleGlobalTheme(isActive ? null : theme.id, theme.name)
+                      }
+                      className={`w-full py-2 rounded-xl font-game font-bold text-xs sm:text-sm transition cursor-pointer disabled:opacity-60 flex items-center justify-center gap-1.5 ${
+                        isActive
+                          ? 'bg-red-500 hover:bg-red-400 text-white'
+                          : 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
+                      }`}
+                    >
+                      {isActive ? (
+                        <>
+                          <Ban className="w-3.5 h-3.5" />
+                          <span>{isBusy ? 'Desativando...' : 'Desativar para Todos'}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>{isBusy ? 'Ativando...' : 'Ativar para Todos'}</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : tab === 'events' ? (
+          <>
+            <div className="space-y-2 mb-2.5 shrink-0">
+              <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+                <div className="relative flex-1">
+                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Buscar evento (Halloween, Natal, Free Admin, Minigun, Exu...)"
+                    className="w-full bg-zinc-950 border border-zinc-700 focus:border-orange-400 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white outline-none"
+                  />
+                </div>
+                <span className="text-[11px] font-num text-zinc-400 shrink-0 text-right">
+                  {filtered.length}/{ADMIN_ABUSE_EVENTS.length} eventos
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-1">
+                {(['Todas', ...ADMIN_ABUSE_CATEGORIES] as const).map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setCategory(cat)}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-game transition cursor-pointer ${
+                      category === cat
+                        ? 'bg-orange-400 text-zinc-950 font-bold border-orange-300'
+                        : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-600'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 gap-2 content-start">
+              {filtered.map((ev) => {
+                const isActive = activeEv?.id === ev.id && remainingSec > 0;
+                return (
+                  <button
+                    key={ev.id}
+                    type="button"
+                    onClick={() => {
+                      onClearNetError?.();
+                      onTriggerEvent(ev.id);
+                      setFeedback(`Evento ativado: ${ev.name}`);
+                    }}
+                    className={`text-left rounded-2xl border p-3 transition cursor-pointer flex flex-col justify-between gap-1.5 ${
+                      isActive
+                        ? 'bg-orange-500/20 border-orange-400 shadow-lg'
+                        : 'bg-zinc-950 hover:bg-zinc-800/90 border-zinc-800 hover:border-orange-400/70'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: ev.accent }}
+                        />
+                        <span className="font-game text-xs sm:text-sm text-white truncate">
+                          {ev.name}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {ev.grantsFreeAdmin && (
+                          <span className="bg-rose-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded">
+                            FREE ADM
+                          </span>
+                        )}
+                        <span className="bg-zinc-900 border border-zinc-700 text-zinc-300 font-num text-[10px] px-1.5 py-0.5 rounded">
+                          {ev.durationSec > 0 ? `${ev.durationSec}s` : 'Reset'}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-zinc-400 leading-snug">{ev.desc}</p>
+                    <div className="flex items-center justify-between text-[10px] text-zinc-500 pt-0.5">
+                      <span>{ev.category}</span>
+                      <span className="text-orange-300 font-semibold">
+                        {isActive ? 'ATIVO AGORA' : isMp ? 'Disparar na Sala' : 'Prévia Visual'}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        ) : (
+          <div className="flex-1 overflow-y-auto pr-1 space-y-3">
+            {/* Global Announcement Exclusively for Owners (Moved into Admin Abuse) */}
+            <div className="bg-zinc-950 border border-amber-400/60 rounded-2xl p-4 space-y-3">
+              <div className="flex items-center gap-2.5 text-amber-300">
+                <Radio className="w-5 h-5 shrink-0" />
+                <div>
+                  <div className="font-game text-sm sm:text-base leading-none">
+                    Anúncio Global Exclusivo dos Donos
+                  </div>
+                  <p className="text-[11px] text-zinc-400 mt-1">
+                    Escolha enviar um banner com som para todas as salas ou somente para Salas Especiais, Públicas ou Privadas.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: 'Todas as Salas' },
+                    { id: 'special', label: 'Salas Especiais' },
+                    { id: 'public', label: 'Salas Públicas' },
+                    { id: 'private', label: 'Salas Privadas' },
+                  ] as { id: AnnouncementAudience; label: string }[]
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setAudience(opt.id)}
+                    className={`py-2 px-2 rounded-xl border text-[11px] font-game cursor-pointer transition ${
+                      audience === opt.id
+                        ? 'bg-amber-400 text-zinc-950 font-bold border-amber-300'
+                        : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:border-zinc-500'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
               <input
                 type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Buscar evento (Halloween, Natal, Free Admin, Minigun, Exu...)"
-                className="w-full bg-zinc-950 border border-zinc-700 focus:border-orange-400 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white outline-none"
+                maxLength={36}
+                value={globalTitle}
+                onChange={(e) => setGlobalTitle(e.target.value)}
+                placeholder="Título do Banner (ex: COMUNICADO DOS DONOS)"
+                className="w-full bg-zinc-900 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-2 text-xs sm:text-sm text-amber-300 font-game outline-none"
               />
+
+              <textarea
+                rows={3}
+                maxLength={140}
+                value={globalText}
+                onChange={(e) => setGlobalText(e.target.value)}
+                placeholder="Mensagem global (até 140 caracteres)..."
+                className="w-full bg-zinc-900 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-2 text-xs sm:text-sm text-white outline-none resize-none"
+              />
+
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  'Evento temático ativado para todos! Aproveitem!',
+                  'Evento VIP na Sala Especial! Entrem agora!',
+                  'Os Donos entraram na arena!',
+                  'Chuva de loot e bênçãos liberadas!',
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setGlobalText(preset)}
+                    className="bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 rounded-lg px-2.5 py-1 text-[10px] text-zinc-300 cursor-pointer"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+
+              {globalFeedback && (
+                <div
+                  className={`rounded-xl px-3 py-2 text-xs font-semibold border ${
+                    globalFeedback.ok
+                      ? 'bg-emerald-950/70 border-emerald-500/60 text-emerald-200'
+                      : 'bg-red-950/70 border-red-500/60 text-red-200'
+                  }`}
+                >
+                  {globalFeedback.text}
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={globalBusy || !globalText.trim()}
+                onClick={sendOwnerGlobalAnnouncement}
+                className="w-full bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-zinc-950 font-game font-bold text-sm py-2.5 rounded-xl flex items-center justify-center gap-2 cursor-pointer transition"
+              >
+                <Send className="w-4 h-4" />
+                <span>
+                  {globalBusy
+                    ? 'Disparando...'
+                    : audience === 'special'
+                      ? 'Enviar para Todas as Salas Especiais'
+                      : audience === 'all'
+                        ? 'Enviar para Todas as Salas'
+                        : audience === 'public'
+                          ? 'Enviar para Salas Públicas'
+                          : 'Enviar para Salas Privadas'}
+                </span>
+              </button>
             </div>
-            <span className="text-[11px] font-num text-zinc-400 shrink-0 text-right">
-              {filtered.length}/{ADMIN_ABUSE_EVENTS.length} eventos
-            </span>
           </div>
-
-          <div className="flex flex-wrap gap-1">
-            {(['Todas', ...ADMIN_ABUSE_CATEGORIES] as const).map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setCategory(cat)}
-                className={`px-2.5 py-1 rounded-lg border text-[11px] font-game transition cursor-pointer ${
-                  category === cat
-                    ? 'bg-orange-400 text-zinc-950 font-bold border-orange-300'
-                    : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-600'
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 gap-2 content-start">
-          {filtered.map((ev) => {
-            const isActive = activeEv?.id === ev.id && remainingSec > 0;
-            return (
-              <button
-                key={ev.id}
-                type="button"
-                onClick={() => {
-                  onClearNetError?.();
-                  onTriggerEvent(ev.id);
-                  setFeedback(`Evento ativado: ${ev.name}`);
-                }}
-                className={`text-left rounded-2xl border p-3 transition cursor-pointer flex flex-col justify-between gap-1.5 ${
-                  isActive
-                    ? 'bg-orange-500/20 border-orange-400 shadow-lg'
-                    : 'bg-zinc-950 hover:bg-zinc-800/90 border-zinc-800 hover:border-orange-400/70'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: ev.accent }}
-                    />
-                    <span className="font-game text-xs sm:text-sm text-white truncate">
-                      {ev.name}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    {ev.grantsFreeAdmin && (
-                      <span className="bg-rose-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded">
-                        FREE ADM
-                      </span>
-                    )}
-                    <span className="bg-zinc-900 border border-zinc-700 text-zinc-300 font-num text-[10px] px-1.5 py-0.5 rounded">
-                      {ev.durationSec > 0 ? `${ev.durationSec}s` : 'Reset'}
-                    </span>
-                  </div>
-                </div>
-                <p className="text-[11px] text-zinc-400 leading-snug">{ev.desc}</p>
-                <div className="flex items-center justify-between text-[10px] text-zinc-500 pt-0.5">
-                  <span>{ev.category}</span>
-                  <span className="text-orange-300 font-semibold">
-                    {isActive ? 'ATIVO AGORA' : isMp ? 'Disparar na Sala' : 'Prévia Visual'}
-                  </span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
+        )}
       </div>
     </div>
   );

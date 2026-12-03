@@ -1,4 +1,5 @@
 import type {
+  ActiveGlobalThemeState,
   ActiveRoomEvent,
   AdminMpAction,
   AdminRoomSettings,
@@ -70,6 +71,7 @@ export interface NetCallbacks {
   onBossSpawn?: (boss: NetBossState, byName?: string) => void;
   onBossDefeated?: (bossName: string, killerName: string, rewardMeters: number) => void;
   onAdminAbuseEvent?: (event: ActiveRoomEvent | null, soundKind?: string) => void;
+  onGlobalTheme?: (theme: ActiveGlobalThemeState | null) => void;
   onRoomReset: (data: {
     worldSeed: number;
     loots: NetLootState[];
@@ -302,6 +304,11 @@ export class MultiplayerClient {
           this.callbacks.onAdminAbuseEvent?.(
             (msg.event as ActiveRoomEvent | null | undefined) ?? null,
             typeof msg.soundKind === 'string' ? msg.soundKind : undefined,
+          );
+          break;
+        case 'net:global_theme':
+          this.callbacks.onGlobalTheme?.(
+            (msg.theme as ActiveGlobalThemeState | null | undefined) ?? null,
           );
           break;
         case 'net:room_reset':

@@ -8,7 +8,10 @@ import type { Request, Response } from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   ADMIN_ABUSE_EVENTS,
+  GLOBAL_THEME_EVENTS,
+  type ActiveGlobalThemeState,
   type ActiveRoomEvent,
+  type GlobalThemeId,
 } from './src/game/adminAbuseEvents.ts';
 import {
   ADMIN_MP_OPTIONS,
@@ -105,6 +108,7 @@ interface AccountStore {
   ownerNicks: string[];
   sessions: Record<string, StoredSession>;
   ranking: Record<string, StoredRankEntry>;
+  activeGlobalTheme?: ActiveGlobalThemeState | null;
 }
 
 interface ServerChatMessage {
@@ -233,27 +237,49 @@ interface SocketMeta {
 const rooms = new Map<string, RoomState>();
 const socketMeta = new WeakMap<WebSocket, SocketMeta>();
 
+const GLOBAL_THEME_MAP = new Map(GLOBAL_THEME_EVENTS.map((t) => [t.id, t]));
+
 function ensureStore(): AccountStore {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
   if (!fs.existsSync(STORE_PATH)) {
-    const initial: AccountStore = { users: {}, adminNicks: [], ownerNicks: [], sessions: {}, ranking: {} };
+    const initial: AccountStore = {
+      users: {},
+      adminNicks: [],
+      ownerNicks: [],
+      sessions: {},
+      ranking: {},
+      activeGlobalTheme: null,
+    };
     fs.writeFileSync(STORE_PATH, JSON.stringify(initial, null, 2), 'utf8');
     return initial;
   }
   try {
     const raw = fs.readFileSync(STORE_PATH, 'utf8');
     const parsed = JSON.parse(raw) as Partial<AccountStore>;
+    const savedTheme = parsed.activeGlobalTheme;
+    const validTheme =
+      savedTheme && typeof savedTheme === 'object' && GLOBAL_THEME_MAP.has(savedTheme.id)
+        ? savedTheme
+        : null;
     return {
       users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
       adminNicks: Array.isArray(parsed.adminNicks) ? parsed.adminNicks : [],
       ownerNicks: Array.isArray(parsed.ownerNicks) ? parsed.ownerNicks : [],
       sessions: parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
       ranking: parsed.ranking && typeof parsed.ranking === 'object' ? parsed.ranking : {},
+      activeGlobalTheme: validTheme,
     };
   } catch {
-    return { users: {}, adminNicks: [], ownerNicks: [], sessions: {}, ranking: {} };
+    return {
+      users: {},
+      adminNicks: [],
+      ownerNicks: [],
+      sessions: {},
+      ranking: {},
+      activeGlobalTheme: null,
+    };
   }
 }
 
@@ -599,6 +625,7 @@ function getRoomSettingsPayload(room: RoomState) {
     hostName: room.hostName,
     title: room.title,
     activeEvent: room.activeEvent,
+    globalTheme: accountStore.activeGlobalTheme ?? null,
     freeAdminActive,
     freeAdminEndsAt: freeAdminActive ? room.freeAdminUntil : 0,
   };
@@ -1286,6 +1313,14 @@ async function startServer(): Promise<void> {
     audience?: AnnouncementAudience,
   ) => { delivered: number; roomsCount: number } = () => ({ delivered: 0, roomsCount: 0 });
 
+  let applyGlobalThemeUpdate: (
+    themeId: GlobalThemeId | null,
+    byName: string,
+  ) => { theme: ActiveGlobalThemeState | null; delivered: number } = () => ({
+    theme: accountStore.activeGlobalTheme ?? null,
+    delivered: 0,
+  });
+
   const handleOwnerGlobalAnnounce = (req: Request, res: Response) => {
     if (!verifyMutationRequest(req)) {
       res.status(403).json({ error: 'Requisição bloqueada.' });
@@ -1321,6 +1356,39 @@ async function startServer(): Promise<void> {
 
   app.post('/api/owner/global-announce', handleOwnerGlobalAnnounce);
   app.post('/api/admin/global-announce', handleOwnerGlobalAnnounce);
+
+  app.get('/api/global-theme', (_req, res) => {
+    res.json({ theme: accountStore.activeGlobalTheme ?? null });
+  });
+
+  app.post('/api/owner/global-theme', (req, res) => {
+    if (!verifyMutationRequest(req)) {
+      res.status(403).json({ error: 'Requisição bloqueada.' });
+      return;
+    }
+    const user = getSessionUserFromRequest(req);
+    const envOwnerPass = process.env.OWNER_PASSWORD || '';
+    const supplied = typeof req.body?.ownerKey === 'string' ? req.body.ownerKey.trim() : '';
+    const hasOwnerPass =
+      envOwnerPass.length > 0 &&
+      supplied.length === envOwnerPass.length &&
+      crypto.timingSafeEqual(Buffer.from(supplied, 'utf8'), Buffer.from(envOwnerPass, 'utf8'));
+    if (!user?.isOwner && !hasOwnerPass) {
+      res.status(403).json({ error: 'Eventos temáticos globais são exclusivos dos Owners!' });
+      return;
+    }
+    const rawId = req.body?.themeId;
+    let nextId: GlobalThemeId | null = null;
+    if (typeof rawId === 'string' && rawId.trim() !== '' && rawId !== 'none') {
+      if (!GLOBAL_THEME_MAP.has(rawId as GlobalThemeId)) {
+        res.status(400).json({ error: 'Tema de evento inválido.' });
+        return;
+      }
+      nextId = rawId as GlobalThemeId;
+    }
+    const result = applyGlobalThemeUpdate(nextId, user?.nick || 'Owner');
+    res.json({ ok: true, theme: result.theme, delivered: result.delivered });
+  });
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
@@ -1538,6 +1606,70 @@ async function startServer(): Promise<void> {
       });
     }
     return { delivered, roomsCount };
+  };
+
+  applyGlobalThemeUpdate = (
+    themeId: GlobalThemeId | null,
+    byName: string,
+  ): { theme: ActiveGlobalThemeState | null; delivered: number } => {
+    let nextTheme: ActiveGlobalThemeState | null = null;
+    if (themeId) {
+      const def = GLOBAL_THEME_MAP.get(themeId);
+      if (def) {
+        nextTheme = {
+          id: def.id,
+          name: def.name,
+          badge: def.badge,
+          theme: def.theme,
+          particleMode: def.particleMode,
+          accent: def.accent,
+          activatedAt: Date.now(),
+          byName,
+        };
+      }
+    }
+    accountStore.activeGlobalTheme = nextTheme;
+    saveStore();
+
+    const encoded = JSON.stringify({
+      type: 'net:global_theme',
+      theme: nextTheme,
+    });
+    let delivered = 0;
+    for (const client of wss.clients) {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(encoded);
+        delivered++;
+      }
+    }
+
+    for (const room of rooms.values()) {
+      broadcastRoom(room, {
+        type: 'net:admin_announce',
+        title: nextTheme ? `EVENTO TEMÁTICO: ${nextTheme.name.toUpperCase()}` : 'EVENTO TEMÁTICO ENCERRADO',
+        text: nextTheme
+          ? `${byName} ativou o tema ${nextTheme.name} para todo o servidor!`
+          : `${byName} desativou o evento temático global. Jogo restaurado ao normal!`,
+        byName,
+      });
+      broadcastRoom(room, {
+        type: 'room:feed',
+        id: crypto.randomUUID(),
+        text: nextTheme
+          ? `🎉 EVENTO TEMÁTICO ATIVO (${byName}): ${nextTheme.name}!`
+          : `🔄 ${byName} desativou o evento temático global.`,
+        color: nextTheme ? nextTheme.accent : '#94a3b8',
+      });
+      broadcastRoom(room, {
+        type: 'room:state',
+        players: Array.from(room.players.values()).map((pl) => serializePlayer(pl, room)),
+        loots: room.loots,
+        boss: serializeBoss(room.boss),
+        settings: getRoomSettingsPayload(room),
+      });
+    }
+
+    return { theme: nextTheme, delivered };
   };
 
   wss.on('connection', (ws: WebSocket, req) => {
@@ -1993,6 +2125,7 @@ async function startServer(): Promise<void> {
         // Owner-only gate for legacy OP/announce actions, Admin Abuse events, and any own_m_* / role=owner
         const OWNER_ONLY_LEGACY_ACTIONS = new Set([
           'admin_abuse',
+          'set_global_theme',
           'global_announce',
           'announce',
           'set_room_tier',
@@ -2373,6 +2506,17 @@ async function startServer(): Promise<void> {
         }
 
         // ─── Legacy / Explicit Actions (Owner-protected where applicable) ───
+        if (action === 'set_global_theme') {
+          const rawId = msg.themeId;
+          let nextId: GlobalThemeId | null = null;
+          if (typeof rawId === 'string' && rawId.trim() !== '' && rawId !== 'none') {
+            if (!GLOBAL_THEME_MAP.has(rawId as GlobalThemeId)) return;
+            nextId = rawId as GlobalThemeId;
+          }
+          applyGlobalThemeUpdate(nextId, actor.name);
+          return;
+        }
+
         if (action === 'global_announce') {
           const rawAudience = msg.audience;
           const audience: AnnouncementAudience =
