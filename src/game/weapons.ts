@@ -113,6 +113,9 @@ export interface WeaponDef {
   life?: number;
   radius?: number;
   adminOnly?: boolean;
+  hitscan?: boolean;
+  ballisticGravity?: number;
+  airBurstDist?: number;
 }
 
 export const WEAPONS: WeaponDef[] = [
@@ -212,8 +215,9 @@ export const WEAPONS: WeaponDef[] = [
     spread: 0.035,
     color: '#f97316',
     explosive: true,
+    ballisticGravity: 26,
     radius: 0.66,
-    life: 1.35,
+    life: 1.55,
   },
   {
     id: 'pistola_choque',
@@ -788,22 +792,24 @@ export const WEAPONS: WeaponDef[] = [
     spread: 0.05,
     color: '#84cc16',
     explosive: true,
+    ballisticGravity: 42,
     radius: 0.85,
-    life: 1.25,
+    life: 2.1,
   },
   {
     id: 'lanca_granadas_compacto',
     name: 'Lança-granadas compacto',
     category: 'heavy',
     cooldown: 0.44,
-    speed: 72,
+    speed: 62,
     damage: 90,
     count: 1,
     spread: 0.06,
     color: '#a3e635',
     explosive: true,
+    ballisticGravity: 44,
     radius: 0.78,
-    life: 1.15,
+    life: 1.95,
   },
   {
     id: 'lanca_misseis_teleguiado',
@@ -868,15 +874,16 @@ export const WEAPONS: WeaponDef[] = [
     name: 'Lança-fogos de artifício',
     category: 'heavy',
     cooldown: 0.76,
-    speed: 76,
+    speed: 62,
     damage: 122,
     count: 2,
     spread: 0.12,
     color: '#f472b6',
     explosive: true,
     firework: true,
+    airBurstDist: 24,
     radius: 0.82,
-    life: 1.4,
+    life: 0.9,
   },
   {
     id: 'lanca_pem_compacto',
@@ -916,3 +923,20 @@ export const HEAVY_FALLBACK_WEAPON_INDEX = Math.max(
   0,
   WEAPONS.findIndex((w) => w.id === 'minigun'),
 );
+
+const PROJECTILE_LAUNCHER_IDS = new Set<WeaponId>([
+  'pistola_sinalizadora',
+  'pistola_choque',
+  'up_n_atomizer',
+  'lanca_foguetes',
+  'lanca_granadas',
+  'lanca_granadas_compacto',
+  'lanca_misseis_teleguiado',
+  'lanca_fogos_artificio',
+  'lanca_pem_compacto',
+]);
+
+export function isHitscanFirearm(w: WeaponDef): boolean {
+  if (typeof w.hitscan === 'boolean') return w.hitscan;
+  return !PROJECTILE_LAUNCHER_IDS.has(w.id);
+}

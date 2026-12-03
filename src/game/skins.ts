@@ -53,7 +53,8 @@ export type SkinBodyVariant =
   | 'cyber_armor'
   | 'royal_armor'
   | 'astral_robe'
-  | 'demon_armor';
+  | 'demon_armor'
+  | 'kratos';
 
 export interface SkinDef {
   id: SkinId;
@@ -74,6 +75,7 @@ export interface SkinDef {
   facialHair?: SkinFacialHair;
   bodyVariant?: SkinBodyVariant;
   hasCane?: boolean;
+  ownerOnly?: boolean;
 }
 
 const BASE_SKIN_CATALOG: SkinDef[] = [
@@ -288,8 +290,135 @@ const BASE_SKIN_CATALOG: SkinDef[] = [
   { id: 'omega_alfa', name: 'Entidade Alfa-Ômega', category: 'cosmico', archetype: 'zeus', desc: 'Forma final dourada e violeta com coroa, halo cósmico e asas.', primaryCss: '#fef3c7', secondaryCss: '#3b0764', accentCss: '#facc15', eyeCss: '#22d3ee', shirtCss: '#1e1b4b', backAccessory: 'wings', headgearExtra: 'crown', bodyVariant: 'cosmic_emperor' },
 ];
 
-export const SKIN_CATALOG: SkinDef[] = BASE_SKIN_CATALOG;
+export const KRATOS_SKIN_ID = 'kratos_deus_guerra';
+
+const OWNER_EXCLUSIVE_SKINS: SkinDef[] = [
+  {
+    id: KRATOS_SKIN_ID,
+    name: 'Kratos — Fantasma de Esparta',
+    category: 'chefes',
+    archetype: 'monster',
+    desc: 'EXCLUSIVA OWNER: Cinzas espartanas, tatuagem escarlate, ombreira de guerra, Velocino de Ouro e Arsenal Ragnarök (Leviatã, Lâminas do Caos, Lança Draupnir e Lâmina do Olimpo) evoluíveis na Mochila.',
+    primaryCss: '#e5e7eb',
+    secondaryCss: '#292524',
+    accentCss: '#b91c1c',
+    eyeCss: '#fde047',
+    shirtCss: '#ca8a04',
+    facialHair: 'full_beard',
+    bodyVariant: 'kratos',
+    ownerOnly: true,
+  },
+];
+
+interface ExpansionSpec {
+  idPrefix: string;
+  namePrefix: string;
+  category: SkinCategory;
+  archetype: SkinArchetype;
+  bodyVariant: SkinBodyVariant;
+  desc: string;
+  hatStyle?: SkinHatStyle;
+  eyewear?: SkinEyewear;
+  backAccessory?: SkinBackAccessory;
+  headgearExtra?: SkinHeadgearExtra;
+  pattern?: SkinPattern;
+  facialHair?: SkinFacialHair;
+  hasCane?: boolean;
+  humanSkin?: string;
+}
+
+interface ExpansionPalette {
+  idSuffix: string;
+  label: string;
+  primaryCss: string;
+  secondaryCss: string;
+  accentCss: string;
+  eyeCss: string;
+  shirtCss?: string;
+}
+
+// 25 arquétipos distintos × 16 paletas = 400 skins restauradas (600 skins regulares no total!)
+const EXPANSION_SPECS: ExpansionSpec[] = [
+  { idPrefix: 'exp_viking', namePrefix: 'Guerreiro Viking', category: 'papa', archetype: 'horned', bodyVariant: 'royal_armor', desc: 'Armadura nórdica pesada, elmo com chifres e barba fechada.', hatStyle: 'viking_helm', facialHair: 'full_beard', backAccessory: 'cape', humanSkin: '#e2b68c' },
+  { idPrefix: 'exp_samurai', namePrefix: 'Samurai Shogun', category: 'chefes', archetype: 'horned', bodyVariant: 'royal_armor', desc: 'Armadura feudal laminada e elmo kabuto completo.', hatStyle: 'samurai_helm', facialHair: 'mustache', humanSkin: '#e8be96' },
+  { idPrefix: 'exp_cowboy', namePrefix: 'Pistoleiro do Oeste', category: 'terno', archetype: 'fedora', bodyVariant: 'suit', desc: 'Sobretudo de couro, chapéu cowboy, lenço e bigode.', hatStyle: 'cowboy_hat', backAccessory: 'scarf', facialHair: 'mustache', humanSkin: '#d4a373' },
+  { idPrefix: 'exp_bruxo', namePrefix: 'Mago Arcano', category: 'cosmico', archetype: 'angel', bodyVariant: 'astral_robe', desc: 'Túnica mística estelar, chapéu pontudo e capa longa.', hatStyle: 'wizard_hat', backAccessory: 'cape', facialHair: 'full_beard', humanSkin: '#cbd5e1' },
+  { idPrefix: 'exp_pirata', namePrefix: 'Corsário dos Mares', category: 'terno', archetype: 'fedora', bodyVariant: 'tuxedo_open', desc: 'Casaco de capitão aberto com lenço e barba.', hatStyle: 'cowboy_hat', backAccessory: 'scarf', facialHair: 'goatee', humanSkin: '#c6956c' },
+  { idPrefix: 'exp_cyber_ninja', namePrefix: 'Shinobi Cyber', category: 'militar', archetype: 'cyber', bodyVariant: 'cyber_armor', desc: 'Exoesqueleto furtivo de carbono, visor digital e cachecol.', eyewear: 'neon_visor', backAccessory: 'scarf', pattern: 'neon_trim' },
+  { idPrefix: 'exp_paladino', namePrefix: 'Paladino Real', category: 'chefes', archetype: 'king', bodyVariant: 'royal_armor', desc: 'Couraça templária real com coroa e capa sagrada.', headgearExtra: 'crown', backAccessory: 'cape', facialHair: 'goatee', humanSkin: '#e8be96' },
+  { idPrefix: 'exp_anjo', namePrefix: 'Querubim Alado', category: 'cosmico', archetype: 'angel', bodyVariant: 'astral_robe', desc: 'Manto celeste brilhante com grandes asas e auréola.', headgearExtra: 'halo', backAccessory: 'wings', humanSkin: '#f1f5f9' },
+  { idPrefix: 'exp_demonio', namePrefix: 'Senhor Demoníaco', category: 'papa', archetype: 'horned', bodyVariant: 'demon_armor', desc: 'Armadura abissal de placas pontiagudas, chifres e asas.', headgearExtra: 'horns', backAccessory: 'wings' },
+  { idPrefix: 'exp_mecha', namePrefix: 'Unidade Mecha', category: 'militar', archetype: 'cyber', bodyVariant: 'cyber_armor', desc: 'Chassi mecânico articulado com jetpack e antena orbital.', backAccessory: 'jetpack', headgearExtra: 'antenna', pattern: 'neon_trim' },
+  { idPrefix: 'exp_bicheiro', namePrefix: 'Patrão de Gala', category: 'terno', archetype: 'suit', bodyVariant: 'tuxedo_open', desc: 'Paletó tropical aberto com corrente dourada, panamá e óculos.', hatStyle: 'panama', eyewear: 'gold_shades', facialHair: 'mustache', humanSkin: '#d4a373' },
+  { idPrefix: 'exp_exu', namePrefix: 'Guardião da Encruza', category: 'terno', archetype: 'fedora', bodyVariant: 'suit', desc: 'Terno cerimonial com cartola, capa e bengala dourada.', hatStyle: 'top_hat', backAccessory: 'cape', facialHair: 'goatee', hasCane: true, humanSkin: '#5c3a21' },
+  { idPrefix: 'exp_comando', namePrefix: 'Comando Tático', category: 'militar', archetype: 'general', bodyVariant: 'general_pods', desc: 'Uniforme militar blindado com lançadores nos ombros e boina.', hatStyle: 'beret', pattern: 'camo', humanSkin: '#c6956c' },
+  { idPrefix: 'exp_kaiju', namePrefix: 'Lagarto Kaiju', category: 'papa', archetype: 'horned', bodyVariant: 'kaiju', desc: 'Placas escamosas gigantes, cauda e espinhos dorsais.', backAccessory: 'spikes_back' },
+  { idPrefix: 'exp_tita', namePrefix: 'Colosso Titânico', category: 'cosmico', archetype: 'horned', bodyVariant: 'titan_core', desc: 'Armadura monolítica de rocha viva com núcleo reator no peito.', backAccessory: 'spikes_back' },
+  { idPrefix: 'exp_olimpiano', namePrefix: 'Semideus Olímpico', category: 'chefes', archetype: 'zeus', bodyVariant: 'olympian_robe', desc: 'Manto sagrado do Olimpo com louros dourados e barba.', headgearExtra: 'laurel', facialHair: 'full_beard', humanSkin: '#e8be96' },
+  { idPrefix: 'exp_corvo', namePrefix: 'Corvo de Elite', category: 'chefes', archetype: 'crow', bodyVariant: 'crow_lakers', desc: 'Plumagem real de corvo com asas abertas e uniforme.', backAccessory: 'wings' },
+  { idPrefix: 'exp_lobo', namePrefix: 'Fera Licantropa', category: 'papa', archetype: 'horned', bodyVariant: 'beast_alpha', desc: 'Focinho selvagem, juba espessa e garras afiadas.', facialHair: 'full_beard' },
+  { idPrefix: 'exp_imperador', namePrefix: 'Imperador Estelar', category: 'cosmico', archetype: 'king', bodyVariant: 'cosmic_emperor', desc: 'Monarca galáctico com anel orbital cósmico e coroa.', headgearExtra: 'crown' },
+  { idPrefix: 'exp_lorde_sombrio', namePrefix: 'Lorde Vampiro', category: 'terno', archetype: 'cape_skull', bodyVariant: 'suit', desc: 'Smoking gótico aristocrático com capa longa e monóculo.', eyewear: 'monocle', backAccessory: 'cape', humanSkin: '#e2e8f0' },
+  { idPrefix: 'exp_detetive', namePrefix: 'Inspetor Urbano', category: 'terno', archetype: 'fedora', bodyVariant: 'suit', desc: 'Sobretudo investigador com chapéu fedora e óculos escuros.', hatStyle: 'fedora', eyewear: 'shades', pattern: 'striped', humanSkin: '#e2b68c' },
+  { idPrefix: 'exp_piloto', namePrefix: 'Piloto Supersônico', category: 'militar', archetype: 'cyber', bodyVariant: 'cyber_armor', desc: 'Traje aeroespacial pressurizado com jetpack e visor.', backAccessory: 'jetpack', eyewear: 'neon_visor' },
+  { idPrefix: 'exp_skater', namePrefix: 'Mercenário Urbano', category: 'terno', archetype: 'suit', bodyVariant: 'tuxedo_open', desc: 'Jaqueta estilizada listrada com boné e óculos escuros.', hatStyle: 'cap', eyewear: 'shades', pattern: 'striped', humanSkin: '#d4a373' },
+  { idPrefix: 'exp_farao', namePrefix: 'Guardião Faraônico', category: 'chefes', archetype: 'king', bodyVariant: 'royal_armor', desc: 'Armadura solar antiga com listras reais e coroa.', headgearExtra: 'crown', pattern: 'striped', humanSkin: '#b45309' },
+  { idPrefix: 'exp_papa_raiz', namePrefix: 'Papa-Pau Mutante', category: 'papa', archetype: 'monster', bodyVariant: 'papa', desc: 'Variante selvagem clássica com espinhos e aura vibrante.', backAccessory: 'spikes_back' },
+];
+
+const EXPANSION_PALETTES: ExpansionPalette[] = [
+  { idSuffix: 'rubro', label: 'Carmesim', primaryCss: '#b91c1c', secondaryCss: '#18181b', accentCss: '#f87171', eyeCss: '#fef08a', shirtCss: '#450a0a' },
+  { idSuffix: 'safira', label: 'Safira', primaryCss: '#1d4ed8', secondaryCss: '#0f172a', accentCss: '#38bdf8', eyeCss: '#bae6fd', shirtCss: '#172554' },
+  { idSuffix: 'esmeralda', label: 'Esmeralda', primaryCss: '#047857', secondaryCss: '#064e3b', accentCss: '#34d399', eyeCss: '#a7f3d0', shirtCss: '#022c22' },
+  { idSuffix: 'imperial', label: 'Ouro Imperial', primaryCss: '#ca8a04', secondaryCss: '#1c1917', accentCss: '#fde047', eyeCss: '#fef9c3', shirtCss: '#451a03' },
+  { idSuffix: 'ametista', label: 'Ametista', primaryCss: '#6d28d9', secondaryCss: '#1e1b4b', accentCss: '#e879f9', eyeCss: '#f5d0fe', shirtCss: '#2e1065' },
+  { idSuffix: 'ciano', label: 'Ciano Neon', primaryCss: '#0891b2', secondaryCss: '#09090b', accentCss: '#22d3ee', eyeCss: '#ecfeff', shirtCss: '#083344' },
+  { idSuffix: 'obsidiana', label: 'Obsidiana', primaryCss: '#27272a', secondaryCss: '#09090b', accentCss: '#f97316', eyeCss: '#fb923c', shirtCss: '#18181b' },
+  { idSuffix: 'glacial', label: 'Glacial', primaryCss: '#e2e8f0', secondaryCss: '#334155', accentCss: '#67e8f9', eyeCss: '#ffffff', shirtCss: '#0e7490' },
+  { idSuffix: 'solar', label: 'Solar', primaryCss: '#ea580c', secondaryCss: '#431407', accentCss: '#fbbf24', eyeCss: '#fef08a', shirtCss: '#7c2d12' },
+  { idSuffix: 'toxico', label: 'Tóxico', primaryCss: '#4d7c0f', secondaryCss: '#1a2e05', accentCss: '#a3e635', eyeCss: '#d9f99d', shirtCss: '#3b0764' },
+  { idSuffix: 'magenta', label: 'Synth Magenta', primaryCss: '#be185d', secondaryCss: '#1e1b4b', accentCss: '#f472b6', eyeCss: '#fbcfe8', shirtCss: '#4a044e' },
+  { idSuffix: 'platina', label: 'Platina Real', primaryCss: '#cbd5e1', secondaryCss: '#1e293b', accentCss: '#facc15', eyeCss: '#38bdf8', shirtCss: '#0f172a' },
+  { idSuffix: 'abissal', label: 'Abissal', primaryCss: '#0f766e', secondaryCss: '#042f2e', accentCss: '#2dd4bf', eyeCss: '#99f6e4', shirtCss: '#134e4a' },
+  { idSuffix: 'eclipse', label: 'Eclipse', primaryCss: '#18181b', secondaryCss: '#450a0a', accentCss: '#ef4444', eyeCss: '#fca5a5', shirtCss: '#09090b' },
+  { idSuffix: 'cobre', label: 'Bronze Antigo', primaryCss: '#92400e', secondaryCss: '#292524', accentCss: '#fbbf24', eyeCss: '#fde68a', shirtCss: '#451a03' },
+  { idSuffix: 'celeste', label: 'Celeste', primaryCss: '#f8fafc', secondaryCss: '#0284c7', accentCss: '#fde047', eyeCss: '#38bdf8', shirtCss: '#e0f2fe' },
+];
+
+const EXPANDED_SKIN_CATALOG: SkinDef[] = EXPANSION_SPECS.flatMap((spec) =>
+  EXPANSION_PALETTES.map((pal) => ({
+    id: `${spec.idPrefix}_${pal.idSuffix}`,
+    name: `${spec.namePrefix} ${pal.label}`,
+    category: spec.category,
+    archetype: spec.archetype,
+    desc: `${spec.desc} Edição ${pal.label}.`,
+    primaryCss: spec.humanSkin ?? pal.primaryCss,
+    secondaryCss: spec.humanSkin ? pal.primaryCss : pal.secondaryCss,
+    accentCss: pal.accentCss,
+    eyeCss: pal.eyeCss,
+    shirtCss: pal.shirtCss,
+    hatStyle: spec.hatStyle,
+    eyewear: spec.eyewear,
+    backAccessory: spec.backAccessory,
+    headgearExtra: spec.headgearExtra,
+    pattern: spec.pattern,
+    facialHair: spec.facialHair,
+    bodyVariant: spec.bodyVariant,
+    hasCane: spec.hasCane,
+  })),
+);
+
+export const SKIN_CATALOG: SkinDef[] = [
+  ...OWNER_EXCLUSIVE_SKINS,
+  ...BASE_SKIN_CATALOG,
+  ...EXPANDED_SKIN_CATALOG,
+];
 
 export const SKIN_BY_ID: Record<string, SkinDef> = Object.fromEntries(
   SKIN_CATALOG.map((skin) => [skin.id, skin]),
 );
+
+export function isSkinOwnerOnly(skinId: string | null | undefined): boolean {
+  if (!skinId) return false;
+  return Boolean(SKIN_BY_ID[skinId]?.ownerOnly);
+}

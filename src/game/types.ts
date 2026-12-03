@@ -23,6 +23,7 @@ export type GamePhase =
 export type GameStatus = 'MENU' | 'PLAYING' | 'GAMEOVER';
 
 export * from './weapons';
+export * from './kratosWeapons';
 export * from './panelActions';
 export * from './adminAbuseEvents';
 import type {
@@ -30,6 +31,7 @@ import type {
   ActiveRoomEvent,
   GlobalThemeId,
 } from './adminAbuseEvents';
+import type { KratosLevelsMap, KratosWeaponId } from './kratosWeapons';
 import type { AnnouncementAudience, PanelRole, RoomTier } from './panelActions';
 import type { WeaponCategory } from './weapons';
 
@@ -38,7 +40,11 @@ export type ItemId =
   | 'burger'
   | 'ammo_crate'
   | 'relic_fang'
-  | 'relic_crown';
+  | 'relic_crown'
+  | 'gow_frozen_flame'
+  | 'gow_chaos_flame'
+  | 'gow_gale_flame'
+  | 'gow_olympus_essence';
 
 export interface ItemDef {
   id: ItemId;
@@ -111,6 +117,7 @@ export interface NetPlayerState {
   colorHex: number;
   colorCss: string;
   x: number;
+  y?: number;
   z: number;
   facingAngle: number;
   aimAngle: number;
@@ -121,6 +128,8 @@ export interface NetPlayerState {
   kills: number;
   eaten: number;
   weaponIndex: number;
+  kratosWeapon?: KratosWeaponId;
+  kratosLevel?: number;
   walkSpeed: number;
   biteTimer: number;
   furyActive: boolean;
@@ -166,6 +175,11 @@ export interface NetProjectileEvent {
   colorHex: number;
   explosive: boolean;
   pierce?: boolean;
+  hitscan?: boolean;
+  gravity?: number;
+  firework?: boolean;
+  airBurstDist?: number;
+  tracerLen?: number;
   radius: number;
   life: number;
 }
@@ -452,6 +466,9 @@ export interface HudSnapshot {
   weaponName: string;
   weaponCategory: WeaponCategory;
   weaponsUnlocked: boolean;
+  kratosMode: boolean;
+  kratosEquippedWeapon: KratosWeaponId;
+  kratosLevels: KratosLevelsMap;
   unlockedNextPhase: GamePhase | null;
   phasePromptOpen: boolean;
   boss: BossHudSnapshot;
@@ -609,6 +626,34 @@ export const ITEM_CATALOG: Record<ItemId, ItemDef> = {
     type: 'relic',
     desc: 'Relíquia Equipável: +35% de dano nas armas e habilidades.',
     accent: '#fbbf24',
+  },
+  gow_frozen_flame: {
+    id: 'gow_frozen_flame',
+    name: 'Chama Congelada',
+    type: 'relic',
+    desc: 'Item de Evolução GoW: evolui o Machado Leviatã na Mochila.',
+    accent: '#38bdf8',
+  },
+  gow_chaos_flame: {
+    id: 'gow_chaos_flame',
+    name: 'Chama do Caos',
+    type: 'relic',
+    desc: 'Item de Evolução GoW: evolui as Lâminas do Caos na Mochila.',
+    accent: '#f97316',
+  },
+  gow_gale_flame: {
+    id: 'gow_gale_flame',
+    name: 'Chama do Vendaval',
+    type: 'relic',
+    desc: 'Item de Evolução GoW: evolui a Lança Draupnir na Mochila.',
+    accent: '#eab308',
+  },
+  gow_olympus_essence: {
+    id: 'gow_olympus_essence',
+    name: 'Essência do Olimpo',
+    type: 'relic',
+    desc: 'Item de Evolução GoW: evolui a Lâmina do Olimpo na Mochila.',
+    accent: '#22d3ee',
   },
 };
 
