@@ -189,6 +189,7 @@ export default function App() {
     loadGraphicsSettings(),
   );
   const [weaponWheelOpen, setWeaponWheelOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [selectedSkin, setSelectedSkin] = useState<SkinId>(() => {
     try {
@@ -234,6 +235,24 @@ export default function App() {
 
   const activeThemeDef = hud.globalTheme ? getGlobalThemeDef(hud.globalTheme.id) : null;
 
+  const soloMenuPaused =
+    hud.status === 'PLAYING' &&
+    hud.multiplayer.mode === 'solo' &&
+    (showInventory ||
+      showSkins ||
+      showAdmin ||
+      showOwner ||
+      showAdminAbuse ||
+      showSettings ||
+      showChangelog ||
+      showRanking ||
+      showPublicRooms ||
+      mobileMenuOpen);
+
+  useEffect(() => {
+    engineRef.current?.setSoloMenuPaused(soloMenuPaused);
+  }, [soloMenuPaused]);
+
   useEffect(() => {
     document.body.dataset.gameStatus = hud.status;
     if (
@@ -246,6 +265,7 @@ export default function App() {
       showChangelog ||
       showRanking ||
       showPublicRooms ||
+      mobileMenuOpen ||
       weaponWheelOpen ||
       hud.phasePromptOpen ||
       hud.status !== 'PLAYING'
@@ -262,6 +282,7 @@ export default function App() {
     showChangelog,
     showRanking,
     showPublicRooms,
+    mobileMenuOpen,
     weaponWheelOpen,
     hud.phasePromptOpen,
     hud.status,
@@ -477,6 +498,9 @@ export default function App() {
   }, [authUser]);
 
   useEffect(() => {
+    if (hud.status !== 'PLAYING') {
+      setMobileMenuOpen(false);
+    }
     if (hud.status !== 'PLAYING' || !hud.weaponsUnlocked) {
       setWeaponWheelOpen(false);
     }
@@ -992,7 +1016,9 @@ export default function App() {
           musicOn={musicOn}
           potatoMode={graphicsSettings.potatoMode}
           graphicsSettings={graphicsSettings}
+          soloPaused={soloMenuPaused}
           weaponWheelOpen={weaponWheelOpen}
+          onMobileMenuOpenChange={setMobileMenuOpen}
           onToggleWeaponWheel={() => {
             if (!hud.weaponsUnlocked) return;
             setWeaponWheelOpen((prev) => {

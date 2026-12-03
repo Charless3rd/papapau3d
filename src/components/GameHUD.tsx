@@ -57,7 +57,9 @@ interface GameHUDProps {
   musicOn: boolean;
   potatoMode?: boolean;
   graphicsSettings?: GraphicsSettings;
+  soloPaused?: boolean;
   weaponWheelOpen: boolean;
+  onMobileMenuOpenChange?: (open: boolean) => void;
   onToggleWeaponWheel: () => void;
   onCloseWeaponWheel: () => void;
   onToggleMute: () => void;
@@ -148,7 +150,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   musicOn,
   potatoMode = false,
   graphicsSettings = DEFAULT_GRAPHICS_SETTINGS,
+  soloPaused = false,
   weaponWheelOpen,
+  onMobileMenuOpenChange,
   onToggleWeaponWheel,
   onCloseWeaponWheel,
   onToggleMute,
@@ -198,6 +202,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const lastSeenChatCountRef = useRef(hud.multiplayer.chatMessages.length);
   const [chatInput, setChatInput] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    onMobileMenuOpenChange?.(vp.isCompact && mobileMenuOpen);
+  }, [vp.isCompact, mobileMenuOpen, onMobileMenuOpenChange]);
+
+  useEffect(() => {
+    return () => {
+      onMobileMenuOpenChange?.(false);
+    };
+  }, [onMobileMenuOpenChange]);
 
   const isMp = hud.multiplayer.mode === 'multiplayer';
   const totalInv = hud.inventory.reduce((sum, item) => sum + item.qty, 0);
@@ -398,6 +412,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   return (
     <>
+      {soloPaused && (
+        <div className="fixed top-2 left-1/2 -translate-x-1/2 z-[60] pointer-events-none">
+          <div className="bg-amber-500/95 border border-amber-300 text-zinc-950 font-game text-[11px] font-bold px-3 py-0.5 rounded-full shadow-lg tracking-wide">
+            JOGO PAUSADO · MODO SOLO
+          </div>
+        </div>
+      )}
       {/* Top Perimeter Bar */}
       <div
         style={{ opacity: graphicsSettings.hudOpacity }}

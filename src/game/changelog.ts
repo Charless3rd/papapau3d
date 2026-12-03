@@ -18,6 +18,14 @@ export const CHANGELOG_CATEGORIES: ChangelogCategory[] = [
 
 export const GAME_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.10.2',
+    date: '03/12',
+    area: 'Sistema',
+    title: 'Pause Automático no Modo Solo ao Abrir Menus',
+    details:
+      'No modo Solo, abrir qualquer menu ou painel (Mochila, Skins, Admin, Owner, Admin Abuse, Configurações ou Menu Mobile) agora pausa automaticamente a partida para você não tomar dano enquanto configura o jogo. A Roda de Armas (TAB) continua funcionando em tempo real sem pausar.',
+  },
+  {
     version: '2.10.1',
     date: '03/12',
     area: 'Sistema',

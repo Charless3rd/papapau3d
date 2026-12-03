@@ -466,6 +466,7 @@ export class PapaPau3DEngine {
 
   // Simulation state
   private status: GameStatus = 'MENU';
+  private soloMenuPaused = false;
   private phase: GamePhase = 1;
   private currentSkinId: SkinId = 'papa_pau';
   private unlockedNextPhase: GamePhase | null = null;
@@ -3665,6 +3666,7 @@ export class PapaPau3DEngine {
     this.netError = null;
 
     this.resetRunValues();
+    this.soloMenuPaused = false;
     this.status = 'PLAYING';
     this.playerRig.group.position.set(0, 0, 0);
     this.playerRig.group.visible = true;
@@ -3788,6 +3790,7 @@ export class PapaPau3DEngine {
     this.setCameraMode('gta_medium', true);
     this.orbitDragActive = false;
     this.activeCanvasTouches.clear();
+    this.soloMenuPaused = false;
     this.status = 'MENU';
     this.playerRig.group.position.set(0, 0, 0);
     this.playerRig.group.visible = true;
@@ -8022,6 +8025,25 @@ export class PapaPau3DEngine {
   public clearInputHeldState(): void {
     this.pointerDown = false;
     this.touchMove.firing = false;
+    this.touchMove.active = false;
+  }
+
+  private isSoloPaused(): boolean {
+    return this.status === 'PLAYING' && this.gameMode === 'solo' && this.soloMenuPaused;
+  }
+
+  public setSoloMenuPaused(paused: boolean): void {
+    const next = Boolean(paused) && this.gameMode === 'solo' && this.status === 'PLAYING';
+    if (this.soloMenuPaused === next) return;
+    this.soloMenuPaused = next;
+    this.keys = {};
+    this.orbitDragActive = false;
+    this.activeCanvasTouches.clear();
+    this.pinchStartDist = 0;
+    this.clearInputHeldState();
+    if (next) {
+      this.exitPointerLock();
+    }
   }
 
   public selectWeapon(index: number): void {
@@ -8082,7 +8104,7 @@ export class PapaPau3DEngine {
   }
 
   public triggerDash(): void {
-    if (this.status !== 'PLAYING' || (this.gameMode === 'multiplayer' && !this.netAlive)) return;
+    if (this.status !== 'PLAYING' || this.isSoloPaused() || (this.gameMode === 'multiplayer' && !this.netAlive)) return;
     if (this.isWeaponsUnlocked()) {
       this.firePlayerWeapon();
       return;
@@ -8097,7 +8119,7 @@ export class PapaPau3DEngine {
   }
 
   public useSkill(slot: SkillSlot): void {
-    if (this.status !== 'PLAYING' || (this.gameMode === 'multiplayer' && !this.netAlive)) return;
+    if (this.status !== 'PLAYING' || this.isSoloPaused() || (this.gameMode === 'multiplayer' && !this.netAlive)) return;
     if (this.gameMode === 'multiplayer' && this.netFrozenTimer > 0) return;
     const pRadius = this.getPlayerRadius();
     const isKaijuSolo = this.gameMode === 'solo' && this.phase >= 3;
@@ -9253,7 +9275,9 @@ export class PapaPau3DEngine {
   }
 
   private updateSimulation(dt: number, realDt = dt): void {
-    this.elapsed += realDt;
+    if (!this.isSoloPaused()) {
+      this.elapsed += realDt;
+    }
 
     if (this.potatoMode) {
       if (this.starfieldPoints.visible) this.starfieldPoints.visible = false;
@@ -9304,6 +9328,11 @@ export class PapaPau3DEngine {
       this.playerRig.rightArm.rotation.x = -Math.sin(this.elapsed * 1.6) * 0.08;
       this.stepThematicAnimationsAndParticles(dt, 0, 0);
       this.stepParticles(dt);
+      return;
+    }
+
+    if (this.isSoloPaused()) {
+      this.updatePlayCamera(dt, true);
       return;
     }
 
@@ -9891,132 +9920,7 @@ export class PapaPau3DEngine {
     }
 
     // Update Camera (GTA Distances, First-Person View & Fixed Perspectives)
-    const visualScale = this.getPlayerVisualScale();
-    const shakeMult = this.graphicsSettings.cameraShakeScale;
-    const shakeX = this.screenShake > 0 && shakeMult > 0 ? (Math.random() - 0.5) * this.screenShake * shakeMult : 0;
-    const shakeZ = this.screenShake > 0 && shakeMult > 0 ? (Math.random() - 0.5) * this.screenShake * shakeMult : 0;
-    const lowGravCam =
-      (this.gameMode === 'multiplayer' && this.netLowGravity) ||
-      (this.gameMode === 'solo' && this.soloLowGravity);
-    const hoverCamY = lowGravCam ? 0.65 + Math.abs(Math.sin(this.elapsed * 3.5)) * 1.15 : 0;
-
-    this.syncCameraVisibility();
-
-    if (this.cameraMode === 'first_person') {
-      const eyeY = hoverCamY + visualScale * 3.15;
-      const forwardX = -Math.sin(this.camYaw);
-      const forwardZ = -Math.cos(this.camYaw);
-      const eyeX = this.player.x + forwardX * visualScale * 0.18 + shakeX * 0.25;
-      const eyeZ = this.player.z + forwardZ * visualScale * 0.18 + shakeZ * 0.25;
-
-      this.camPos.set(eyeX, eyeY, eyeZ);
-      const lookDist = 40;
-      const cosP = Math.cos(this.fpPitch);
-      this.camLook.set(
-        eyeX + forwardX * cosP * lookDist,
-        eyeY + Math.sin(this.fpPitch) * lookDist,
-        eyeZ + forwardZ * cosP * lookDist,
-      );
-
-      this.camera.position.copy(this.camPos);
-      this.camera.lookAt(this.camLook);
-
-      // Animate first-person weapon viewmodel (walk bob + recoil + spinning barrels)
-      this.fpRecoil = THREE.MathUtils.damp(this.fpRecoil, 0, 14, dt);
-      if (this.fpWeaponAnchor.visible) {
-        const moveMag = Math.min(1, Math.hypot(this.player.vx, this.player.vz) / 14);
-        const bobX = Math.cos(this.player.walkCycle * 0.5) * 0.022 * moveMag;
-        const bobY = Math.abs(Math.sin(this.player.walkCycle)) * 0.024 * moveMag;
-        this.fpWeaponAnchor.position.set(
-          0.44 + bobX,
-          -0.34 - bobY + this.fpRecoil * 0.025,
-          -0.78 + this.fpRecoil * 0.11,
-        );
-        this.fpWeaponAnchor.rotation.set(this.fpRecoil * 0.12, 0, -bobX * 0.8);
-        if (this.fpWeaponSpinGroup) {
-          const firing = this.pointerDown || this.keys['Space'] || this.touchMove.firing;
-          const isAdminGun = Boolean(WEAPONS[this.player.weaponIndex]?.adminOnly);
-          this.fpWeaponSpinGroup.rotation.z += dt * (firing ? (isAdminGun ? 48 : 28) : isAdminGun ? 8 : 3.5);
-        }
-      }
-
-      this.keyLight.position.set(this.player.x + 65, 130, this.player.z + 45);
-      this.keyLight.target.position.set(this.player.x, 0, this.player.z);
-    } else {
-      let targetYaw = this.camYaw;
-      let targetPitch = this.camPitch;
-      let baseDist = (25 + visualScale * 7.2) * this.camZoom;
-      let shoulderRight = 0;
-      let lookAhead = 0;
-      let lookY = visualScale * 1.5;
-
-      if (this.cameraMode === 'gta_very_close') {
-        baseDist = (8.8 + visualScale * 3.1) * this.camZoom;
-        targetPitch = Math.max(0.1, Math.min(0.95, this.camPitch * 0.62));
-        shoulderRight = visualScale * 1.35;
-        lookAhead = visualScale * 2.8;
-        lookY = visualScale * 2.45;
-      } else if (this.cameraMode === 'gta_close') {
-        baseDist = (13.5 + visualScale * 4.4) * this.camZoom;
-        targetPitch = Math.max(0.14, Math.min(1.15, this.camPitch * 0.72));
-        shoulderRight = visualScale * 1.1;
-        lookAhead = visualScale * 2.2;
-        lookY = visualScale * 2.2;
-      } else if (this.cameraMode === 'gta_medium') {
-        baseDist = (24 + visualScale * 6.8) * this.camZoom;
-      } else if (this.cameraMode === 'gta_far') {
-        baseDist = (39 + visualScale * 10.5) * this.camZoom;
-        targetPitch = Math.max(0.28, Math.min(1.38, this.camPitch * 1.08));
-      } else if (this.cameraMode === 'gta_ultra_far') {
-        baseDist = (58 + visualScale * 14.5) * this.camZoom;
-        targetPitch = Math.max(0.36, Math.min(1.42, this.camPitch * 1.16));
-        lookY = visualScale * 1.2;
-      } else if (this.cameraMode === 'fixed_rear') {
-        const displayRot = this.isWeaponsUnlocked() ? this.player.aimAngle : this.player.facingAngle;
-        const desiredYaw = displayRot + Math.PI;
-        let diff = desiredYaw - this.fixedRearYaw;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        this.fixedRearYaw += diff * Math.min(1, dt * 4.8);
-        targetYaw = this.fixedRearYaw;
-        targetPitch = 0.36;
-        baseDist = (19 + visualScale * 5.8) * this.camZoom;
-        lookAhead = visualScale * 1.8;
-        lookY = visualScale * 2.0;
-      } else if (this.cameraMode === 'fixed_iso') {
-        targetYaw = Math.PI * 0.25;
-        targetPitch = 0.78;
-        baseDist = (32 + visualScale * 8.5) * this.camZoom;
-      } else if (this.cameraMode === 'fixed_top') {
-        targetYaw = 0;
-        targetPitch = 1.44;
-        baseDist = (46 + visualScale * 11.5) * this.camZoom;
-      }
-
-      const horizDist = Math.cos(targetPitch) * baseDist;
-      const camHeight = Math.max(2.5, Math.sin(targetPitch) * baseDist + visualScale * 1.5);
-      const offsetX = Math.sin(targetYaw) * horizDist + Math.cos(targetYaw) * shoulderRight;
-      const offsetZ = Math.cos(targetYaw) * horizDist - Math.sin(targetYaw) * shoulderRight;
-      const lookX = this.player.x - Math.sin(targetYaw) * lookAhead + Math.cos(targetYaw) * (shoulderRight * 0.65);
-      const lookZ = this.player.z - Math.cos(targetYaw) * lookAhead - Math.sin(targetYaw) * (shoulderRight * 0.65);
-
-      const dampSpeed = this.isFixedCameraMode() ? 10.0 : 8.0;
-      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, this.player.x + offsetX + shakeX, dampSpeed, dt);
-      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, camHeight, dampSpeed, dt);
-      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, this.player.z + offsetZ + shakeZ, dampSpeed, dt);
-
-      this.camLook.x = THREE.MathUtils.damp(this.camLook.x, lookX, 11.0, dt);
-      this.camLook.y = THREE.MathUtils.damp(this.camLook.y, lookY, 11.0, dt);
-      this.camLook.z = THREE.MathUtils.damp(this.camLook.z, lookZ, 11.0, dt);
-
-      this.camera.position.copy(this.camPos);
-      this.camera.lookAt(this.camLook);
-
-      this.keyLight.position.set(this.player.x + 65, 130, this.player.z + 45);
-      this.keyLight.target.position.set(this.player.x, 0, this.player.z);
-    }
-
-    this.playerLight.position.set(this.player.x, 4 + visualScale * 2.5, this.player.z);
+    this.updatePlayCamera(dt, false);
 
     // Update Sponges / Prey (Phase 1, Multiplayer Open Arena, or Phase 3+ devour_swarm mode)
     const vortexActive = sk.vortex.active > 0 || sk.magnet.active > 0;
@@ -11284,6 +11188,7 @@ export class PapaPau3DEngine {
     // Do not intercept typing inside modal or chat inputs
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (this.isSoloPaused()) return;
 
     this.keys[e.code] = true;
     if (e.code === 'Space') {
@@ -11333,7 +11238,7 @@ export class PapaPau3DEngine {
   };
 
   private onWheel = (e: WheelEvent): void => {
-    if (this.status !== 'PLAYING') return;
+    if (this.status !== 'PLAYING' || this.isSoloPaused()) return;
     if (e.shiftKey && this.isWeaponsUnlocked()) {
       this.cycleWeapon(e.deltaY > 0 ? 1 : -1);
       return;
@@ -11400,7 +11305,7 @@ export class PapaPau3DEngine {
     this.pointerClientX = e.clientX;
     this.pointerClientY = e.clientY;
     this.pointerActive = true;
-    if (this.status !== 'PLAYING') return;
+    if (this.status !== 'PLAYING' || this.isSoloPaused()) return;
 
     const mouseSens = this.graphicsSettings.mouseSensitivity;
     const ySign = this.graphicsSettings.invertLookY ? -1 : 1;
@@ -11408,8 +11313,8 @@ export class PapaPau3DEngine {
     if (this.cameraMode === 'first_person' && this.pointerLocked) {
       const dx = e.movementX || 0;
       const dy = (e.movementY || 0) * ySign;
-      this.camYaw -= dx * 0.0026 * mouseSens;
-      this.fpPitch = Math.max(-0.85, Math.min(0.85, this.fpPitch - dy * 0.0024 * mouseSens));
+      this.camYaw -= dx * 0.0024 * mouseSens;
+      this.fpPitch = Math.max(-0.85, Math.min(0.85, this.fpPitch - dy * 0.0022 * mouseSens));
       return;
     }
 
@@ -11429,7 +11334,7 @@ export class PapaPau3DEngine {
   };
 
   private onPointerDown = (e: PointerEvent): void => {
-    if (e.pointerType === 'touch' || this.status !== 'PLAYING') return;
+    if (e.pointerType === 'touch' || this.status !== 'PLAYING' || this.isSoloPaused()) return;
     if (e.button === 2 || e.button === 1 || (e.button === 0 && e.altKey)) {
       if (!this.isFixedCameraMode()) {
         this.orbitDragActive = true;
@@ -11457,7 +11362,7 @@ export class PapaPau3DEngine {
   };
 
   private onCanvasTouchStart = (e: TouchEvent): void => {
-    if (this.status !== 'PLAYING') return;
+    if (this.status !== 'PLAYING' || this.isSoloPaused()) return;
     e.preventDefault();
     for (const t of Array.from(e.changedTouches)) {
       this.activeCanvasTouches.set(t.identifier, { x: t.clientX, y: t.clientY });
@@ -11470,7 +11375,7 @@ export class PapaPau3DEngine {
   };
 
   private onCanvasTouchMove = (e: TouchEvent): void => {
-    if (this.status !== 'PLAYING') return;
+    if (this.status !== 'PLAYING' || this.isSoloPaused()) return;
     e.preventDefault();
     const touchSens = this.graphicsSettings.touchSensitivity;
     const ySign = this.graphicsSettings.invertLookY ? -1 : 1;
@@ -11560,6 +11465,136 @@ export class PapaPau3DEngine {
       }
     };
     this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private updatePlayCamera(dt: number, pausedMode = false): void {
+    const visualScale = this.getPlayerVisualScale();
+    const shakeMult = pausedMode ? 0 : this.graphicsSettings.cameraShakeScale;
+    const shakeX = this.screenShake > 0 && shakeMult > 0 ? (Math.random() - 0.5) * this.screenShake * shakeMult : 0;
+    const shakeZ = this.screenShake > 0 && shakeMult > 0 ? (Math.random() - 0.5) * this.screenShake * shakeMult : 0;
+    const lowGravCam =
+      (this.gameMode === 'multiplayer' && this.netLowGravity) ||
+      (this.gameMode === 'solo' && this.soloLowGravity);
+    const hoverCamY = lowGravCam ? 0.65 + Math.abs(Math.sin(this.elapsed * 3.5)) * 1.15 : 0;
+
+    this.syncCameraVisibility();
+
+    if (this.cameraMode === 'first_person') {
+      const eyeY = hoverCamY + visualScale * 3.15;
+      const forwardX = -Math.sin(this.camYaw);
+      const forwardZ = -Math.cos(this.camYaw);
+      const eyeX = this.player.x + forwardX * visualScale * 0.18 + shakeX * 0.25;
+      const eyeZ = this.player.z + forwardZ * visualScale * 0.18 + shakeZ * 0.25;
+
+      this.camPos.set(eyeX, eyeY, eyeZ);
+      const lookDist = 40;
+      const cosP = Math.cos(this.fpPitch);
+      this.camLook.set(
+        eyeX + forwardX * cosP * lookDist,
+        eyeY + Math.sin(this.fpPitch) * lookDist,
+        eyeZ + forwardZ * cosP * lookDist,
+      );
+
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
+
+      if (!pausedMode) {
+        this.fpRecoil = THREE.MathUtils.damp(this.fpRecoil, 0, 14, dt);
+        if (this.fpWeaponAnchor.visible) {
+          const moveMag = Math.min(1, Math.hypot(this.player.vx, this.player.vz) / 14);
+          const bobX = Math.cos(this.player.walkCycle * 0.5) * 0.022 * moveMag;
+          const bobY = Math.abs(Math.sin(this.player.walkCycle)) * 0.024 * moveMag;
+          this.fpWeaponAnchor.position.set(
+            0.44 + bobX,
+            -0.34 - bobY + this.fpRecoil * 0.025,
+            -0.78 + this.fpRecoil * 0.11,
+          );
+          this.fpWeaponAnchor.rotation.set(this.fpRecoil * 0.12, 0, -bobX * 0.8);
+          if (this.fpWeaponSpinGroup) {
+            const firing = this.pointerDown || this.keys['Space'] || this.touchMove.firing;
+            const isAdminGun = Boolean(WEAPONS[this.player.weaponIndex]?.adminOnly);
+            this.fpWeaponSpinGroup.rotation.z += dt * (firing ? (isAdminGun ? 48 : 28) : isAdminGun ? 8 : 3.5);
+          }
+        }
+      }
+
+      this.keyLight.position.set(this.player.x + 65, 130, this.player.z + 45);
+      this.keyLight.target.position.set(this.player.x, 0, this.player.z);
+    } else {
+      let targetYaw = this.camYaw;
+      let targetPitch = this.camPitch;
+      let baseDist = (25 + visualScale * 7.2) * this.camZoom;
+      let shoulderRight = 0;
+      let lookAhead = 0;
+      let lookY = visualScale * 1.5;
+
+      if (this.cameraMode === 'gta_very_close') {
+        baseDist = (8.8 + visualScale * 3.1) * this.camZoom;
+        targetPitch = Math.max(0.1, Math.min(0.95, this.camPitch * 0.62));
+        shoulderRight = visualScale * 1.35;
+        lookAhead = visualScale * 2.8;
+        lookY = visualScale * 2.45;
+      } else if (this.cameraMode === 'gta_close') {
+        baseDist = (13.5 + visualScale * 4.4) * this.camZoom;
+        targetPitch = Math.max(0.14, Math.min(1.15, this.camPitch * 0.72));
+        shoulderRight = visualScale * 1.1;
+        lookAhead = visualScale * 2.2;
+        lookY = visualScale * 2.2;
+      } else if (this.cameraMode === 'gta_medium') {
+        baseDist = (24 + visualScale * 6.8) * this.camZoom;
+      } else if (this.cameraMode === 'gta_far') {
+        baseDist = (39 + visualScale * 10.5) * this.camZoom;
+        targetPitch = Math.max(0.28, Math.min(1.38, this.camPitch * 1.08));
+      } else if (this.cameraMode === 'gta_ultra_far') {
+        baseDist = (58 + visualScale * 14.5) * this.camZoom;
+        targetPitch = Math.max(0.36, Math.min(1.42, this.camPitch * 1.16));
+        lookY = visualScale * 1.2;
+      } else if (this.cameraMode === 'fixed_rear') {
+        const displayRot = this.isWeaponsUnlocked() ? this.player.aimAngle : this.player.facingAngle;
+        const desiredYaw = displayRot + Math.PI;
+        let diff = desiredYaw - this.fixedRearYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.fixedRearYaw += diff * Math.min(1, dt * 4.8);
+        targetYaw = this.fixedRearYaw;
+        targetPitch = 0.36;
+        baseDist = (19 + visualScale * 5.8) * this.camZoom;
+        lookAhead = visualScale * 1.8;
+        lookY = visualScale * 2.0;
+      } else if (this.cameraMode === 'fixed_iso') {
+        targetYaw = Math.PI * 0.25;
+        targetPitch = 0.78;
+        baseDist = (32 + visualScale * 8.5) * this.camZoom;
+      } else if (this.cameraMode === 'fixed_top') {
+        targetYaw = 0;
+        targetPitch = 1.44;
+        baseDist = (46 + visualScale * 11.5) * this.camZoom;
+      }
+
+      const horizDist = Math.cos(targetPitch) * baseDist;
+      const camHeight = Math.max(2.5, Math.sin(targetPitch) * baseDist + visualScale * 1.5);
+      const offsetX = Math.sin(targetYaw) * horizDist + Math.cos(targetYaw) * shoulderRight;
+      const offsetZ = Math.cos(targetYaw) * horizDist - Math.sin(targetYaw) * shoulderRight;
+      const lookX = this.player.x - Math.sin(targetYaw) * lookAhead + Math.cos(targetYaw) * (shoulderRight * 0.65);
+      const lookZ = this.player.z - Math.cos(targetYaw) * lookAhead - Math.sin(targetYaw) * (shoulderRight * 0.65);
+
+      const dampSpeed = this.isFixedCameraMode() ? 10.0 : 8.0;
+      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, this.player.x + offsetX + shakeX, dampSpeed, dt);
+      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, camHeight, dampSpeed, dt);
+      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, this.player.z + offsetZ + shakeZ, dampSpeed, dt);
+
+      this.camLook.x = THREE.MathUtils.damp(this.camLook.x, lookX, 11.0, dt);
+      this.camLook.y = THREE.MathUtils.damp(this.camLook.y, lookY, 11.0, dt);
+      this.camLook.z = THREE.MathUtils.damp(this.camLook.z, lookZ, 11.0, dt);
+
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
+
+      this.keyLight.position.set(this.player.x + 65, 130, this.player.z + 45);
+      this.keyLight.target.position.set(this.player.x, 0, this.player.z);
+    }
+
+    this.playerLight.position.set(this.player.x, 4 + visualScale * 2.5, this.player.z);
   }
 
   private scheduleNextFrame(): void {
