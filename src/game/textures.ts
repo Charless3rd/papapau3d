@@ -2606,6 +2606,324 @@ export function getCachedSkinSurfaceTexture(
       ctx.globalAlpha = 1;
       break;
     }
+
+    case 'denim_jeans': {
+      ctx.fillStyle = baseCss;
+      ctx.fillRect(0, 0, size, size);
+      // Classic diagonal denim twill weave
+      ctx.strokeStyle = lightTone;
+      ctx.globalAlpha = 0.2;
+      ctx.lineWidth = 1.2;
+      for (let i = -size; i < size * 2; i += 6) {
+        ctx.beginPath();
+        ctx.moveTo(i, 0);
+        ctx.lineTo(i + size, size);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = darkTone;
+      ctx.globalAlpha = 0.16;
+      for (let i = -size; i < size * 2; i += 6) {
+        ctx.beginPath();
+        ctx.moveTo(i + 3, 0);
+        ctx.lineTo(i + 3 + size, size);
+        ctx.stroke();
+      }
+      // Subtle gold/copper topstitch seams
+      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = accentCss;
+      ctx.setLineDash([6, 4]);
+      ctx.lineWidth = 1.6;
+      for (let p = 64; p < size; p += 128) {
+        ctx.beginPath();
+        ctx.moveTo(p, 0);
+        ctx.lineTo(p, size);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+      break;
+    }
+
+    case 'carbon_kevlar': {
+      ctx.fillStyle = darkTone;
+      ctx.fillRect(0, 0, size, size);
+      const cell = 12;
+      for (let y = 0; y < size; y += cell) {
+        for (let x = 0; x < size; x += cell) {
+          const even = ((x / cell + y / cell) & 1) === 0;
+          ctx.fillStyle = even ? baseCss : hexMix(darkTone, accentCss, 0.25);
+          ctx.fillRect(x + 1, y + 1, cell - 2, cell - 2);
+          ctx.fillStyle = even ? lightTone : accentCss;
+          ctx.globalAlpha = even ? 0.16 : 0.22;
+          ctx.fillRect(x + 1, y + 1, (cell - 2) * 0.45, cell - 2);
+          ctx.globalAlpha = 1;
+        }
+      }
+      break;
+    }
+
+    case 'galaxy_vortex': {
+      ctx.fillStyle = darkTone;
+      ctx.fillRect(0, 0, size, size);
+      const gx = size * 0.5;
+      const gy = size * 0.5;
+      for (let arm = 0; arm < 3; arm++) {
+        const baseAng = (arm * Math.PI * 2) / 3;
+        for (let step = 0; step < 36; step++) {
+          const t = step / 36;
+          const r = 10 + t * 112;
+          const a = baseAng + t * 4.2;
+          const px = gx + Math.cos(a) * r;
+          const py = gy + Math.sin(a) * r;
+          const rg = ctx.createRadialGradient(px, py, 1, px, py, 18);
+          rg.addColorStop(0, step % 2 === 0 ? accentCss : lightTone);
+          rg.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.globalAlpha = 0.34;
+          ctx.fillStyle = rg;
+          ctx.beginPath();
+          ctx.arc(px, py, 18, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
+      for (let s = 0; s < 150; s++) {
+        ctx.fillStyle = s % 5 === 0 ? accentCss : '#ffffff';
+        const sr = s % 8 === 0 ? 2 : 1.1;
+        ctx.fillRect(rnd() * size, rnd() * size, sr, sr);
+      }
+      break;
+    }
+
+    case 'lava_ember': {
+      ctx.fillStyle = '#09090b';
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 65; i++) {
+        const x = rnd() * size;
+        const y = rnd() * size;
+        const r = 8 + rnd() * 22;
+        const g = ctx.createRadialGradient(x, y, 1, x, y, r);
+        g.addColorStop(0, '#fef08a');
+        g.addColorStop(0.35, accentCss);
+        g.addColorStop(0.75, baseCss);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = 0.68;
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      break;
+    }
+
+    case 'chrome_ripples': {
+      ctx.fillStyle = baseCss;
+      ctx.fillRect(0, 0, size, size);
+      for (let y = 0; y < size; y += 8) {
+        const shade = Math.sin((y / size) * Math.PI * 4) * 0.5 + 0.5;
+        ctx.fillStyle = hexMix(darkTone, lightTone, shade);
+        ctx.fillRect(0, y, size, 8);
+      }
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = 0.32;
+      ctx.lineWidth = 1.5;
+      for (let y = 16; y < size; y += 32) {
+        ctx.beginPath();
+        for (let x = 0; x <= size; x += 8) {
+          const py = y + Math.sin((x / size) * Math.PI * 4) * 7;
+          if (x === 0) ctx.moveTo(x, py);
+          else ctx.lineTo(x, py);
+        }
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      break;
+    }
+
+    case 'gold_bars': {
+      ctx.fillStyle = darkTone;
+      ctx.fillRect(0, 0, size, size);
+      const bw = 64;
+      const bh = 32;
+      for (let row = 0; row < size / bh; row++) {
+        const off = (row % 2) * (bw * 0.5);
+        for (let col = -1; col <= size / bw; col++) {
+          const x = col * bw + off;
+          const y = row * bh;
+          const bg = ctx.createLinearGradient(x, y, x + bw, y + bh);
+          bg.addColorStop(0, lightTone);
+          bg.addColorStop(0.5, baseCss);
+          bg.addColorStop(1, hexMix(baseCss, accentCss, 0.4));
+          ctx.fillStyle = bg;
+          ctx.fillRect(x + 2, y + 2, bw - 4, bh - 4);
+          ctx.strokeStyle = accentCss;
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(x + 3, y + 3, bw - 6, bh - 6);
+        }
+      }
+      break;
+    }
+
+    case 'zebra_stripes': {
+      ctx.fillStyle = baseCss;
+      ctx.fillRect(0, 0, size, size);
+      ctx.fillStyle = secondaryCss;
+      for (let row = 0; row < size; row += 28) {
+        ctx.beginPath();
+        ctx.moveTo(0, row);
+        for (let x = 0; x <= size; x += 16) {
+          ctx.lineTo(x, row + Math.sin((x / size) * Math.PI * 4 + row) * 6);
+        }
+        for (let x = size; x >= 0; x -= 16) {
+          ctx.lineTo(x, row + 12 + Math.sin((x / size) * Math.PI * 4 + row) * 6);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'polka_dots': {
+      ctx.fillStyle = baseCss;
+      ctx.fillRect(0, 0, size, size);
+      const step = 32;
+      for (let y = 0; y < size; y += step) {
+        const off = ((y / step) % 2) * (step * 0.5);
+        for (let x = 0; x < size; x += step) {
+          ctx.fillStyle = (x + y) % 64 === 0 ? accentCss : secondaryCss;
+          ctx.beginPath();
+          ctx.arc((x + off) % size, y + step * 0.5, 8.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      break;
+    }
+
+    case 'brick_wall': {
+      ctx.fillStyle = hexMix(darkTone, '#d6d3d1', 0.35);
+      ctx.fillRect(0, 0, size, size);
+      const bw = 64;
+      const bh = 32;
+      for (let row = 0; row < size / bh; row++) {
+        const off = (row % 2) * (bw * 0.5);
+        for (let col = -1; col <= size / bw; col++) {
+          const x = col * bw + off;
+          const y = row * bh;
+          ctx.fillStyle = (row + col) % 3 === 0 ? midShadow : baseCss;
+          ctx.fillRect(x + 2, y + 2, bw - 4, bh - 4);
+        }
+      }
+      break;
+    }
+
+    case 'circuit_neon': {
+      ctx.fillStyle = '#050814';
+      ctx.fillRect(0, 0, size, size);
+      ctx.strokeStyle = accentCss;
+      ctx.lineWidth = 2.4;
+      for (let i = 0; i < 24; i++) {
+        let x = Math.floor(rnd() * 8) * 32 + 16;
+        let y = Math.floor(rnd() * 8) * 32 + 16;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        for (let s = 0; s < 3; s++) {
+          if ((i + s) % 2 === 0) x = (x + 32) % size;
+          else y = (y + 32) % size;
+          ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.fillStyle = baseCss;
+        ctx.beginPath();
+        ctx.arc(x, y, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'floral_cherry': {
+      ctx.fillStyle = baseCss;
+      ctx.fillRect(0, 0, size, size);
+      ctx.strokeStyle = '#3f2618';
+      ctx.lineWidth = 2.2;
+      for (let b = 0; b < 4; b++) {
+        ctx.beginPath();
+        ctx.moveTo(0, b * 64 + 16);
+        ctx.quadraticCurveTo(size * 0.5, b * 64 + 44, size, b * 64 + 16);
+        ctx.stroke();
+      }
+      for (let f = 0; f < 22; f++) {
+        const fx = rnd() * size;
+        const fy = rnd() * size;
+        ctx.fillStyle = f % 2 === 0 ? '#fbcfe8' : accentCss;
+        for (let p = 0; p < 5; p++) {
+          const a = (p * Math.PI * 2) / 5;
+          ctx.beginPath();
+          ctx.arc(fx + Math.cos(a) * 5.5, fy + Math.sin(a) * 5.5, 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(fx, fy, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'diamond_plate': {
+      ctx.fillStyle = baseCss;
+      ctx.fillRect(0, 0, size, size);
+      const step = 24;
+      for (let y = 0; y < size; y += step) {
+        for (let x = 0; x < size; x += step) {
+          const flip = ((x / step + y / step) % 2) === 0;
+          ctx.save();
+          ctx.translate(x + step * 0.5, y + step * 0.5);
+          ctx.rotate(flip ? Math.PI * 0.25 : -Math.PI * 0.25);
+          ctx.fillStyle = lightTone;
+          ctx.fillRect(-7, -2.5, 14, 5);
+          ctx.fillStyle = darkTone;
+          ctx.fillRect(-7, 1.5, 14, 1.5);
+          ctx.restore();
+        }
+      }
+      break;
+    }
+
+    case 'snake_skin': {
+      ctx.fillStyle = darkTone;
+      ctx.fillRect(0, 0, size, size);
+      const sw = 20;
+      const sh = 18;
+      for (let row = -1; row <= size / sh + 1; row++) {
+        const off = (row % 2) * (sw * 0.5);
+        for (let col = -1; col <= size / sw + 1; col++) {
+          const x = col * sw + off;
+          const y = row * sh;
+          ctx.fillStyle = (row + col) % 4 === 0 ? accentCss : (row % 2 === 0 ? baseCss : secondaryCss);
+          ctx.beginPath();
+          ctx.ellipse(x, y, sw * 0.44, sh * 0.52, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = darkTone;
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+        }
+      }
+      break;
+    }
+
+    case 'rainbow_prism': {
+      const bands = ['#ef4444', '#f97316', '#facc15', '#22c55e', '#38bdf8', '#818cf8', '#e879f9'];
+      const bw = size / bands.length;
+      for (let i = 0; i < bands.length; i++) {
+        ctx.fillStyle = bands[i];
+        ctx.fillRect(i * bw, 0, bw + 1, size);
+      }
+      ctx.fillStyle = 'rgba(255,255,255,0.16)';
+      for (let y = 0; y < size; y += 16) {
+        ctx.fillRect(0, y, size, 4);
+      }
+      break;
+    }
   }
 
   const tex = finalizeTexture(c, 4, 2, 2, false);

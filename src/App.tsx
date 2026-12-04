@@ -1263,7 +1263,7 @@ export default function App() {
                 </text>
               </svg>
               <p
-                className="text-emerald-300 font-semibold text-[11px] sm:text-xs mb-1.5 sm:mb-2 [@media(max-height:520px)]:mb-0 [@media(max-height:520px)]:text-right"
+                className="h-[16px] w-[429px] border-[#332d87] text-[#60b1ff] font-semibold text-[11px] sm:text-xs mb-1.5 sm:mb-2 [@media(max-height:520px)]:mb-0 [@media(max-height:520px)]:text-right"
                 style={activeThemeDef ? { color: activeThemeDef.ui.secondaryHex } : undefined}
               >
                 {activeThemeDef?.ui.tagline ?? `Solo 20 Fases · Arena Aberta · 59 Armas & ${SKIN_CATALOG.length} Skins`}

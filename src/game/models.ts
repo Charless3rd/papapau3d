@@ -20,6 +20,7 @@ import {
   createWeaponMaterialKit,
   getCachedEnemyWeaponModel,
 } from './weaponModels';
+import { buildExtraCustomizerMeshes, type ExtraCustomizerBundle } from './customizerMeshes';
 
 function makeSeededRandom(seed: number): () => number {
   let s = (Math.floor(seed * 100003) ^ 0x9e3779b9) >>> 0;
@@ -499,6 +500,7 @@ export interface PapaPauSkinControls {
   propScorpionTailGroup: THREE.Group;
   propNvgArrayGroup: THREE.Group;
   lensMat: THREE.MeshStandardMaterial;
+  extraCustomizer: ExtraCustomizerBundle;
 }
 
 export interface PapaPauRig {
@@ -2867,6 +2869,33 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
   propNvgArrayGroup.visible = false;
   head.add(propNvgArrayGroup);
 
+  const extraCustomizer = buildExtraCustomizerMeshes({
+    bodyGroup,
+    head,
+    leftArm,
+    rightArm,
+    leftLeg,
+    rightLeg,
+    skinMat,
+    suitMat,
+    shirtMat,
+    tieMat,
+    hatMat,
+    hatBandMat,
+    armorMat,
+    accentMat,
+    goldTrimMat,
+    gunMetal,
+    gunDark,
+    gunWood,
+    shoeMat,
+    lensMat,
+    blondeMat,
+    facialHairMat,
+    beardMat,
+    toothMat,
+  });
+
   // Fury Aura Ring
   const furyAura = new THREE.Mesh(
     new THREE.RingGeometry(1.15, 1.65, 28),
@@ -3051,6 +3080,7 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
       propScorpionTailGroup,
       propNvgArrayGroup,
       lensMat,
+      extraCustomizer,
     },
     furyAura,
     shieldMesh,
@@ -3065,6 +3095,8 @@ function cssToHex(css: string | undefined, fallback = 0x8e9093): number {
 }
 
 function applyMaterialFinish(mat: THREE.MeshPhysicalMaterial, finish: SkinMaterialFinish, accentHex: number): void {
+  mat.emissive.setHex(0x000000);
+  mat.emissiveIntensity = 0;
   mat.clearcoat = 0;
   mat.clearcoatRoughness = 0.25;
   mat.sheen = 0;
@@ -3076,11 +3108,30 @@ function applyMaterialFinish(mat: THREE.MeshPhysicalMaterial, finish: SkinMateri
       mat.roughness = 0.24;
       mat.clearcoat = 0.25;
       break;
+    case 'chrome':
+      mat.metalness = 0.96;
+      mat.roughness = 0.08;
+      mat.clearcoat = 0.6;
+      mat.clearcoatRoughness = 0.05;
+      break;
+    case 'anodized':
+      mat.metalness = 0.78;
+      mat.roughness = 0.28;
+      mat.clearcoat = 0.45;
+      mat.iridescence = 0.35;
+      mat.iridescenceIOR = 1.35;
+      break;
     case 'clearcoat':
       mat.metalness = 0.22;
       mat.roughness = 0.2;
       mat.clearcoat = 0.95;
       mat.clearcoatRoughness = 0.08;
+      break;
+    case 'porcelain':
+      mat.metalness = 0.04;
+      mat.roughness = 0.14;
+      mat.clearcoat = 0.92;
+      mat.clearcoatRoughness = 0.06;
       break;
     case 'crystal':
       mat.metalness = 0.32;
@@ -3089,6 +3140,20 @@ function applyMaterialFinish(mat: THREE.MeshPhysicalMaterial, finish: SkinMateri
       mat.clearcoatRoughness = 0.05;
       mat.iridescence = 0.85;
       mat.iridescenceIOR = 1.45;
+      break;
+    case 'holographic':
+      mat.metalness = 0.45;
+      mat.roughness = 0.16;
+      mat.clearcoat = 0.85;
+      mat.clearcoatRoughness = 0.08;
+      mat.iridescence = 1.0;
+      mat.iridescenceIOR = 1.65;
+      break;
+    case 'neon_glow':
+      mat.metalness = 0.18;
+      mat.roughness = 0.3;
+      mat.emissive.setHex(accentHex);
+      mat.emissiveIntensity = 0.28;
       break;
     case 'velvet':
       mat.metalness = 0.02;
@@ -3103,6 +3168,11 @@ function applyMaterialFinish(mat: THREE.MeshPhysicalMaterial, finish: SkinMateri
       mat.sheen = 0.55;
       mat.sheenRoughness = 0.35;
       mat.sheenColor.setHex(0xffffff);
+      break;
+    case 'rubber':
+      mat.metalness = 0.02;
+      mat.roughness = 0.92;
+      mat.clearcoat = 0.05;
       break;
     case 'stone':
       mat.metalness = 0.06;
@@ -3254,6 +3324,7 @@ export function applySkinToPapaPauRig(
   c.lensMat.color.setHex(0x09090b);
   c.beardMat.color.setHex(0xf8fafc);
   c.blondeMat.color.setHex(0xfde047);
+  c.extraCustomizer.setAllHidden();
 
   const setPapaProportions = (isPapaGaunt: boolean) => {
     c.papaTorsoMesh.visible = isPapaGaunt;
@@ -3308,7 +3379,12 @@ export function applySkinToPapaPauRig(
   c.accentMat.color.setHex(accent);
   c.accentMat.emissive.setHex(accent);
   c.accentMat.emissiveIntensity =
-    def.archetype === 'cyber' || def.archetype === 'angel' || def.pattern === 'neon_trim' ? 1.15 : 0.45;
+    def.archetype === 'cyber' ||
+    def.archetype === 'angel' ||
+    def.pattern === 'neon_trim' ||
+    def.materialFinish === 'neon_glow'
+      ? 1.15
+      : 0.45;
   c.armorMat.color.setHex(secondary);
   c.papaScleraMat.color.setHex(skinId === 'papa_pau' ? 0xfef08a : eye);
   c.papaScleraMat.emissive.setHex(skinId === 'papa_pau' ? 0xfef08a : eye);
@@ -3336,7 +3412,80 @@ export function applySkinToPapaPauRig(
                       ? 'suit'
                       : 'papa');
 
-  if (bodyVariant === 'clean') {
+  if (def.id === CUSTOM_SKIN_ID) {
+    const isPapaBody = bodyVariant === 'papa';
+    const isHumanFace = def.humanFace !== false;
+    setPapaProportions(isPapaBody);
+    setColors(primary, eye, isHumanFace ? 0x000000 : eye);
+    c.suitMat.color.setHex(secondary);
+    c.shirtMat.color.setHex(shirt);
+    c.tieMat.color.setHex(accent);
+    c.clothMat.color.setHex(secondary);
+    c.clawMat.color.setHex(accent);
+    c.mawMat.color.setHex(secondary);
+    c.armorMat.color.setHex(secondary);
+    c.shoeMat.color.setHex(0x09090b);
+
+    const extraBody = c.extraCustomizer.extraBodyGroups[bodyVariant];
+    if (extraBody) {
+      extraBody.visible = true;
+    } else {
+      switch (bodyVariant) {
+        case 'papa':
+          c.ribGroup.visible = true;
+          break;
+        case 'suit':
+          c.suitGroup.visible = true;
+          c.suitTieMesh.visible = true;
+          break;
+        case 'tuxedo_open':
+          c.suitGroup.visible = true;
+          c.goldChainMesh.visible = true;
+          break;
+        case 'general_pods':
+          c.suitGroup.visible = true;
+          c.generalGearGroup.visible = true;
+          c.generalPodsGroup.visible = true;
+          break;
+        case 'crow_lakers':
+          c.crowBeakMat.color.setHex(accent);
+          c.crowBodyGroup.visible = true;
+          c.crowJerseySolidMesh.visible = true;
+          break;
+        case 'olympian_robe':
+          c.olympianRobeGroup.visible = true;
+          break;
+        case 'kaiju':
+          c.kaijuGroup.visible = true;
+          break;
+        case 'titan_core':
+          c.titanCoreGroup.visible = true;
+          break;
+        case 'cosmic_emperor':
+          c.cosmicEmperorGroup.visible = true;
+          break;
+        case 'beast_alpha':
+          c.beastAlphaGroup.visible = true;
+          break;
+        case 'cyber_armor':
+          c.cyberArmorGroup.visible = true;
+          break;
+        case 'royal_armor':
+          c.royalArmorGroup.visible = true;
+          break;
+        case 'astral_robe':
+          c.astralRobeGroup.visible = true;
+          break;
+        case 'demon_armor':
+          c.demonArmorGroup.visible = true;
+          break;
+        case 'clean':
+        default:
+          break;
+      }
+    }
+    setMonsterLimbs(!isHumanFace, isPapaBody);
+  } else if (bodyVariant === 'clean') {
     setPapaProportions(false);
     setColors(primary, eye, def.humanFace === false ? eye : 0x000000);
     c.clothMat.color.setHex(secondary);
@@ -3677,6 +3826,11 @@ export function applySkinToPapaPauRig(
       case 'mohawk':
         c.customHairMohawkGroup.visible = true;
         break;
+      default: {
+        const extraHair = c.extraCustomizer.extraHairGroups[def.hairStyle];
+        if (extraHair) extraHair.visible = true;
+        break;
+      }
     }
   }
 
@@ -3787,6 +3941,11 @@ export function applySkinToPapaPauRig(
       case 'military_cap':
         c.militaryCapGroup.visible = true;
         break;
+      default: {
+        const extraHat = c.extraCustomizer.extraHatGroups[def.hatStyle];
+        if (extraHat) extraHat.visible = true;
+        break;
+      }
     }
   }
 
@@ -3809,6 +3968,11 @@ export function applySkinToPapaPauRig(
       case 'monocle':
         c.monocleGroup.visible = true;
         break;
+      default: {
+        const extraEye = c.extraCustomizer.extraEyewearGroups[def.eyewear];
+        if (extraEye) extraEye.visible = true;
+        break;
+      }
     }
   }
 
@@ -3834,6 +3998,11 @@ export function applySkinToPapaPauRig(
       case 'spikes_back':
         c.backSpikesGroup.visible = true;
         break;
+      default: {
+        const extraBack = c.extraCustomizer.extraBackGroups[def.backAccessory];
+        if (extraBack) extraBack.visible = true;
+        break;
+      }
     }
   }
 
@@ -3844,6 +4013,8 @@ export function applySkinToPapaPauRig(
     c.wingsBatGroup.visible = ws === 'bat';
     c.wingsMechaGroup.visible = ws === 'mecha';
     c.wingsSeraphGroup.visible = ws === 'seraph';
+    const extraWing = c.extraCustomizer.extraWingGroups[ws];
+    if (extraWing) extraWing.visible = true;
   }
 
   if (def.headgearExtra !== undefined) {
@@ -3868,6 +4039,11 @@ export function applySkinToPapaPauRig(
       case 'laurel':
         c.laurelGroup.visible = true;
         break;
+      default: {
+        const extraHg = c.extraCustomizer.extraHeadgearGroups[def.headgearExtra];
+        if (extraHg) extraHg.visible = true;
+        break;
+      }
     }
   }
 
@@ -3890,6 +4066,11 @@ export function applySkinToPapaPauRig(
       case 'full_beard':
         c.beardGroup.visible = true;
         break;
+      default: {
+        const extraFh = c.extraCustomizer.extraFacialHairGroups[def.facialHair];
+        if (extraFh) extraFh.visible = true;
+        break;
+      }
     }
   }
 
@@ -3897,6 +4078,9 @@ export function applySkinToPapaPauRig(
     c.stripedOverlayGroup.visible = true;
   } else if (def.pattern === 'camo') {
     c.camoOverlayGroup.visible = true;
+  } else if (def.pattern && def.pattern !== 'solid' && def.pattern !== 'neon_trim') {
+    const extraPat = c.extraCustomizer.extraPatternGroups[def.pattern];
+    if (extraPat) extraPat.visible = true;
   }
 
   // Unique Signature 3D Prop per skin
@@ -4010,6 +4194,19 @@ export function applySkinToPapaPauRig(
       break;
     case 'nvg_array':
       c.propNvgArrayGroup.visible = true;
+      break;
+    default:
+      if (def.uniqueProp && def.uniqueProp !== 'none') {
+        const extraProp = c.extraCustomizer.extraPropGroups[def.uniqueProp];
+        if (extraProp) extraProp.visible = true;
+        if (def.uniqueProp === 'boxing_gloves') {
+          c.handGroups.forEach((g) => (g.visible = false));
+          c.clawGroups.forEach((g) => (g.visible = false));
+        } else if (def.uniqueProp === 'mech_claw') {
+          if (c.handGroups[0]) c.handGroups[0].visible = false;
+          if (c.clawGroups[0]) c.clawGroups[0].visible = false;
+        }
+      }
       break;
   }
 }
