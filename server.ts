@@ -249,12 +249,8 @@ const socketMeta = new WeakMap<WebSocket, SocketMeta>();
 const GLOBAL_THEME_MAP = new Map(GLOBAL_THEME_EVENTS.map((t) => [t.id, t]));
 
 const MONGODB_URI = process.env.MONGODB_URI || '';
-const mongoClient = MONGODB_URI
-  ? new MongoClient(MONGODB_URI, {
-      serverSelectionTimeoutMS: 3000,
-      connectTimeoutMS: 3000,
-    })
-  : null;
+const MONGO_OPTS = { serverSelectionTimeoutMS: 8000, connectTimeoutMS: 8000 };
+let mongoClient: MongoClient | null = MONGODB_URI ? new MongoClient(MONGODB_URI, MONGO_OPTS) : null;
 let mongoCol: any = null;
 
 function createEmptyStore(): AccountStore {
@@ -270,42 +266,108 @@ function createEmptyStore(): AccountStore {
 
 let accountStore: AccountStore = createEmptyStore();
 
+function parseStoredData(parsed: Partial<AccountStore>): AccountStore {
+  const savedTheme = parsed.activeGlobalTheme;
+  const validTheme =
+    savedTheme && typeof savedTheme === 'object' && GLOBAL_THEME_MAP.has(savedTheme.id)
+      ? savedTheme
+      : null;
+  return {
+    users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
+    adminNicks: Array.isArray(parsed.adminNicks) ? parsed.adminNicks : [],
+    ownerNicks: Array.isArray(parsed.ownerNicks) ? parsed.ownerNicks : [],
+    sessions: parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
+    ranking: parsed.ranking && typeof parsed.ranking === 'object' ? parsed.ranking : {},
+    activeGlobalTheme: validTheme,
+  };
+}
+
+// Conecta no Mongo e carrega os dados. Se ja existiam dados em memoria
+// (servidor ficou sem Mongo por um tempo), eles sao mesclados com o banco.
+async function connectAndLoadMongo(): Promise<void> {
+  if (!mongoClient) return;
+  await mongoClient.connect();
+  const col = mongoClient.db('papapau').collection('store');
+  const doc = await col.findOne({ _id: 'main_store' as any });
+  if (doc && doc.data) {
+    const fromDb = parseStoredData(doc.data as Partial<AccountStore>);
+    const mem = accountStore;
+    const union = (a: string[], b: string[]) => {
+      const seen = new Set(a.map((n) => normalizeNickKey(n)));
+      return [...a, ...b.filter((n) => !seen.has(normalizeNickKey(n)))];
+    };
+    accountStore = {
+      users: { ...mem.users, ...fromDb.users },
+      adminNicks: union(fromDb.adminNicks, mem.adminNicks),
+      ownerNicks: union(fromDb.ownerNicks, mem.ownerNicks),
+      sessions: { ...mem.sessions, ...fromDb.sessions },
+      ranking: { ...mem.ranking, ...fromDb.ranking },
+      activeGlobalTheme: fromDb.activeGlobalTheme ?? mem.activeGlobalTheme,
+    };
+    mongoCol = col;
+    console.log('Contas carregadas do MongoDB com sucesso!');
+  } else {
+    mongoCol = col;
+    await col.updateOne(
+      { _id: 'main_store' as any },
+      { $set: { data: accountStore } },
+      { upsert: true }
+    );
+    console.log('Novo banco criado no MongoDB!');
+  }
+}
+
+let mongoRetryTimer: NodeJS.Timeout | null = null;
+function scheduleMongoRetry(): void {
+  if (mongoRetryTimer || !MONGODB_URI) return;
+  mongoRetryTimer = setTimeout(async () => {
+    mongoRetryTimer = null;
+    try {
+      try { await mongoClient?.close(); } catch {}
+      mongoClient = new MongoClient(MONGODB_URI, MONGO_OPTS);
+      await connectAndLoadMongo();
+      console.log('[Mongo] Reconectado em segundo plano. Persistencia ativa.');
+      saveStore();
+    } catch (err) {
+      console.warn('[Mongo] Reconexao falhou, tentando de novo em 30s:', (err as Error)?.message || err);
+      scheduleMongoRetry();
+    }
+  }, 30000);
+}
+
 async function initMongoStore(): Promise<void> {
   if (!mongoClient) {
     console.warn('MONGODB_URI nao configurada! Usando memoria temporaria.');
     return;
   }
-  try {
-    await mongoClient.connect();
-    mongoCol = mongoClient.db('papapau').collection('store');
-    const doc = await mongoCol.findOne({ _id: 'main_store' as any });
-    if (doc && doc.data) {
-      const parsed = doc.data as Partial<AccountStore>;
-      const savedTheme = parsed.activeGlobalTheme;
-      const validTheme =
-        savedTheme && typeof savedTheme === 'object' && GLOBAL_THEME_MAP.has(savedTheme.id)
-          ? savedTheme
-          : null;
-      accountStore = {
-        users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
-        adminNicks: Array.isArray(parsed.adminNicks) ? parsed.adminNicks : [],
-        ownerNicks: Array.isArray(parsed.ownerNicks) ? parsed.ownerNicks : [],
-        sessions: parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
-        ranking: parsed.ranking && typeof parsed.ranking === 'object' ? parsed.ranking : {},
-        activeGlobalTheme: validTheme,
-      };
-      console.log('Contas carregadas do MongoDB com sucesso!');
-    } else {
-      await mongoCol.updateOne(
-        { _id: 'main_store' as any },
-        { $set: { data: accountStore } },
-        { upsert: true }
-      );
-      console.log('Novo banco criado no MongoDB!');
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      await connectAndLoadMongo();
+      return;
+    } catch (err) {
+      console.warn(`[Mongo] Tentativa ${attempt}/3 falhou:`, (err as Error)?.message || err);
+      mongoCol = null;
+      if (attempt < 3) {
+        try { await mongoClient?.close(); } catch {}
+        mongoClient = new MongoClient(MONGODB_URI, MONGO_OPTS);
+        await new Promise((r) => setTimeout(r, 2000 * attempt));
+      }
     }
+  }
+  console.error('[Mongo] Sem conexao. Rodando em memoria e tentando reconectar em segundo plano.');
+  scheduleMongoRetry();
+}
+
+async function persistStoreNow(): Promise<void> {
+  if (!mongoCol) return;
+  try {
+    await mongoCol.updateOne(
+      { _id: 'main_store' as any },
+      { $set: { data: accountStore } },
+      { upsert: true }
+    );
   } catch (err) {
-    console.warn('[AI Studio] MongoDB unavailable — falling back to in-memory store:', (err as Error)?.message || err);
-    mongoCol = null;
+    console.error('Erro ao salvar no MongoDB:', err);
   }
 }
 
@@ -316,16 +378,21 @@ function saveStore(): void {
     if (!s || s.expiresAt <= now) delete accountStore.sessions[k];
   }
   if (!mongoCol) return;
-  if (saveTimeout) clearTimeout(saveTimeout);
+  // Se ja ha um save agendado, ele vai gravar o estado mais recente.
+  if (saveTimeout) return;
   saveTimeout = setTimeout(() => {
-    mongoCol
-      .updateOne(
-        { _id: 'main_store' as any },
-        { $set: { data: accountStore } },
-        { upsert: true }
-      )
-      .catch((err: any) => console.error('Erro ao salvar no MongoDB:', err));
+    saveTimeout = null;
+    void persistStoreNow();
   }, 300);
+}
+
+// Grava imediatamente o que estiver pendente (usado ao desligar o servidor).
+async function flushStore(): Promise<void> {
+  if (saveTimeout) {
+    clearTimeout(saveTimeout);
+    saveTimeout = null;
+  }
+  await persistStoreNow();
 }
 
 function normalizeNickKey(raw: string): string {
@@ -4035,11 +4102,20 @@ async function startServer(): Promise<void> {
     console.log(`Papa-Pau 3D server listening on http://${listenHost}:${PORT}`);
   });
 
+  let shuttingDown = false;
   const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     clearInterval(simInterval);
     clearInterval(pingInterval);
     wss.close();
-    httpServer.close(() => process.exit(0));
+    // Garante que contas/admins pendentes sejam gravados no Mongo antes de sair.
+    const forceExit = setTimeout(() => process.exit(0), 5000);
+    flushStore().finally(() => {
+      clearTimeout(forceExit);
+      httpServer.close(() => process.exit(0));
+      setTimeout(() => process.exit(0), 1000).unref();
+    });
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
