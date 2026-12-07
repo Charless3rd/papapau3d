@@ -29,6 +29,8 @@ import {
   Skull,
   Sparkles,
   Sun,
+  Sword,
+  Swords,
   Users,
   Volume2,
   VolumeX,
@@ -42,13 +44,22 @@ import {
   CAMERA_MODE_ORDER,
   CameraMode,
   getGlobalThemeDef,
+  getKratosRunicDef,
   HudSnapshot,
+  KRATOS_WEAPONS,
+  type KratosRunicSlot,
+  type KratosWeaponId,
   PHASE_META,
   REGULAR_WEAPON_MAX_INDEX,
   SkillSlot,
   WEAPONS,
 } from '../game/types';
-import { DEFAULT_GRAPHICS_SETTINGS, GraphicsSettings } from '../game/settings';
+import {
+  DEFAULT_GRAPHICS_SETTINGS,
+  DEFAULT_KEYBINDS,
+  formatKeyCodeLabel,
+  GraphicsSettings,
+} from '../game/settings';
 import { SKIN_CATALOG } from '../game/skins';
 import { WeaponWheel } from './WeaponWheel';
 
@@ -71,6 +82,12 @@ interface GameHUDProps {
   onToggleAds?: () => void;
   onCycleWeapon: () => void;
   onSelectWeapon: (index: number) => void;
+  onSelectKratosWeapon: (id: KratosWeaponId) => void;
+  onKratosSpecial?: () => void;
+  onKratosLightAttack?: () => void;
+  onKratosHeavyAttack?: () => void;
+  onUseKratosRunic?: (slot: KratosRunicSlot) => void;
+  onJump: () => void;
   onOpenInventory: () => void;
   onOpenSkins: () => void;
   onOpenSettings: () => void;
@@ -165,6 +182,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onToggleAds,
   onCycleWeapon,
   onSelectWeapon,
+  onSelectKratosWeapon,
+  onKratosSpecial,
+  onKratosLightAttack,
+  onKratosHeavyAttack,
+  onUseKratosRunic,
+  onJump,
   onOpenInventory,
   onOpenSkins,
   onOpenSettings,
@@ -249,7 +272,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const allowAdminWeapon = hud.ownerUnlocked || Boolean(hud.lentAdminMinigun);
   const maxWeapons = allowAdminWeapon ? WEAPONS.length : REGULAR_WEAPON_MAX_INDEX + 1;
   const camMeta = CAMERA_MODE_META[hud.cameraMode] ?? CAMERA_MODE_META.gta_medium;
-  const activeWeaponColor = WEAPONS[hud.weaponIndex]?.color ?? '#facc15';
+  const kratosDef = hud.isKratos ? KRATOS_WEAPONS[hud.kratosWeaponId] : null;
+  const activeWeaponColor = kratosDef ? kratosDef.colorCss : (WEAPONS[hud.weaponIndex]?.color ?? '#facc15');
   const phaseMeta = PHASE_META[hud.phase];
   const activeEvent = isMp ? hud.multiplayer.activeEvent ?? null : null;
   const freeAdminActive = isMp && Boolean(hud.multiplayer.freeAdminActive);
@@ -391,31 +415,44 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     pushTouchState();
   };
 
+  const kb = graphicsSettings.keybinds ?? DEFAULT_KEYBINDS;
+
   const skillDefs = isArmed
     ? [
-        { slot: 's1' as const, keyHint: 'Q/1', name: 'Chuva 360', icon: Wind, border: 'border-emerald-400/80', text: 'text-emerald-300' },
-        { slot: 's2' as const, keyHint: 'E/2', name: 'Granadas', icon: Flame, border: 'border-purple-400/80', text: 'text-purple-300' },
-        { slot: 's3' as const, keyHint: 'R/3', name: 'Escudo', icon: Shield, border: 'border-sky-400/80', text: 'text-sky-300' },
-        { slot: 's4' as const, keyHint: 'F/4', name: 'Orbital', icon: Zap, border: 'border-red-400/80', text: 'text-red-300' },
-        { slot: 's5' as const, keyHint: 'X/5', name: 'PEM', icon: Radio, border: 'border-cyan-400/80', text: 'text-cyan-300' },
-        { slot: 's6' as const, keyHint: 'Z/6', name: 'Laser', icon: Sparkles, border: 'border-amber-400/80', text: 'text-amber-300' },
-        { slot: 's7' as const, keyHint: 'G/7', name: 'Mísseis', icon: Rocket, border: 'border-orange-400/80', text: 'text-orange-300' },
-        { slot: 's8' as const, keyHint: 'T/8', name: 'Drones', icon: Bot, border: 'border-teal-400/80', text: 'text-teal-300' },
-        { slot: 's9' as const, keyHint: 'Y/9', name: 'B. Negro', icon: Orbit, border: 'border-violet-400/80', text: 'text-violet-300' },
-        { slot: 's10' as const, keyHint: 'U/0', name: 'Supernova', icon: Sun, border: 'border-yellow-400/80', text: 'text-yellow-300' },
+        { slot: 's1' as const, keyHint: formatKeyCodeLabel(kb.s1), name: 'Chuva 360', icon: Wind, border: 'border-emerald-400/80', text: 'text-emerald-300' },
+        { slot: 's2' as const, keyHint: formatKeyCodeLabel(kb.s2), name: 'Granadas', icon: Flame, border: 'border-purple-400/80', text: 'text-purple-300' },
+        { slot: 's3' as const, keyHint: formatKeyCodeLabel(kb.s3), name: 'Escudo', icon: Shield, border: 'border-sky-400/80', text: 'text-sky-300' },
+        { slot: 's4' as const, keyHint: formatKeyCodeLabel(kb.s4), name: 'Orbital', icon: Zap, border: 'border-red-400/80', text: 'text-red-300' },
+        { slot: 's5' as const, keyHint: formatKeyCodeLabel(kb.s5), name: 'PEM', icon: Radio, border: 'border-cyan-400/80', text: 'text-cyan-300' },
+        { slot: 's6' as const, keyHint: formatKeyCodeLabel(kb.s6), name: 'Laser', icon: Sparkles, border: 'border-amber-400/80', text: 'text-amber-300' },
+        { slot: 's7' as const, keyHint: formatKeyCodeLabel(kb.s7), name: 'Mísseis', icon: Rocket, border: 'border-orange-400/80', text: 'text-orange-300' },
+        { slot: 's8' as const, keyHint: formatKeyCodeLabel(kb.s8), name: 'Drones', icon: Bot, border: 'border-teal-400/80', text: 'text-teal-300' },
+        { slot: 's9' as const, keyHint: formatKeyCodeLabel(kb.s9), name: 'B. Negro', icon: Orbit, border: 'border-violet-400/80', text: 'text-violet-300' },
+        { slot: 's10' as const, keyHint: formatKeyCodeLabel(kb.s10), name: 'Supernova', icon: Sun, border: 'border-yellow-400/80', text: 'text-yellow-300' },
       ]
     : [
-        { slot: 's1' as const, keyHint: 'Q/1', name: 'Vórtice', icon: Wind, border: 'border-emerald-400/80', text: 'text-emerald-300' },
-        { slot: 's2' as const, keyHint: 'E/2', name: 'Grito', icon: Sparkles, border: 'border-purple-400/80', text: 'text-purple-300' },
-        { slot: 's3' as const, keyHint: 'R/3', name: 'Fúria', icon: Flame, border: 'border-red-400/80', text: 'text-red-300' },
-        { slot: 's4' as const, keyHint: 'F/4', name: 'Ímpeto', icon: Zap, border: 'border-amber-400/80', text: 'text-amber-300' },
-        { slot: 's5' as const, keyHint: 'X/5', name: 'Sísmico', icon: Waves, border: 'border-orange-400/80', text: 'text-orange-300' },
-        { slot: 's6' as const, keyHint: 'Z/6', name: 'Magnético', icon: Magnet, border: 'border-cyan-400/80', text: 'text-cyan-300' },
-        { slot: 's7' as const, keyHint: 'G/7', name: 'Espinhos', icon: Shield, border: 'border-lime-400/80', text: 'text-lime-300' },
-        { slot: 's8' as const, keyHint: 'T/8', name: 'Regen', icon: HeartPulse, border: 'border-emerald-400/80', text: 'text-emerald-300' },
-        { slot: 's9' as const, keyHint: 'Y/9', name: 'Eclipse', icon: Moon, border: 'border-indigo-400/80', text: 'text-indigo-300' },
-        { slot: 's10' as const, keyHint: 'U/0', name: 'Rugido', icon: Volume2, border: 'border-rose-400/80', text: 'text-rose-300' },
+        { slot: 's1' as const, keyHint: formatKeyCodeLabel(kb.s1), name: 'Vórtice', icon: Wind, border: 'border-emerald-400/80', text: 'text-emerald-300' },
+        { slot: 's2' as const, keyHint: formatKeyCodeLabel(kb.s2), name: 'Grito', icon: Sparkles, border: 'border-purple-400/80', text: 'text-purple-300' },
+        { slot: 's3' as const, keyHint: formatKeyCodeLabel(kb.s3), name: 'Fúria', icon: Flame, border: 'border-red-400/80', text: 'text-red-300' },
+        { slot: 's4' as const, keyHint: formatKeyCodeLabel(kb.s4), name: 'Ímpeto', icon: Zap, border: 'border-amber-400/80', text: 'text-amber-300' },
+        { slot: 's5' as const, keyHint: formatKeyCodeLabel(kb.s5), name: 'Sísmico', icon: Waves, border: 'border-orange-400/80', text: 'text-orange-300' },
+        { slot: 's6' as const, keyHint: formatKeyCodeLabel(kb.s6), name: 'Magnético', icon: Magnet, border: 'border-cyan-400/80', text: 'text-cyan-300' },
+        { slot: 's7' as const, keyHint: formatKeyCodeLabel(kb.s7), name: 'Espinhos', icon: Shield, border: 'border-lime-400/80', text: 'text-lime-300' },
+        { slot: 's8' as const, keyHint: formatKeyCodeLabel(kb.s8), name: 'Regen', icon: HeartPulse, border: 'border-emerald-400/80', text: 'text-emerald-300' },
+        { slot: 's9' as const, keyHint: formatKeyCodeLabel(kb.s9), name: 'Eclipse', icon: Moon, border: 'border-indigo-400/80', text: 'text-indigo-300' },
+        { slot: 's10' as const, keyHint: formatKeyCodeLabel(kb.s10), name: 'Rugido', icon: Volume2, border: 'border-rose-400/80', text: 'text-rose-300' },
       ];
+
+  const kratosRunicUiDefs: Array<{
+    slot: KratosRunicSlot;
+    keyHint: string;
+    icon: typeof Flame;
+  }> = [
+    { slot: 'r1', keyHint: formatKeyCodeLabel(kb.runicLight), icon: Zap },
+    { slot: 'r2', keyHint: formatKeyCodeLabel(kb.runicHeavy), icon: Sparkles },
+    { slot: 'r3', keyHint: formatKeyCodeLabel(kb.runicSpecial), icon: Wind },
+    { slot: 'r4', keyHint: formatKeyCodeLabel(kb.spartanRage), icon: Flame },
+  ];
 
   const unlockedMeta = !isMp && hud.unlockedNextPhase ? PHASE_META[hud.unlockedNextPhase] : null;
   const isAdminWeapon = Boolean(WEAPONS[hud.weaponIndex]?.adminOnly);
@@ -760,22 +797,32 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   className={`rounded-l-xl ${
                     vp.isCompact ? 'px-2 py-1.5 text-[11px]' : 'px-3 py-2 text-xs sm:text-sm'
                   } font-game flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 border cursor-pointer ${
-                    isAdminWeapon
-                      ? 'bg-rose-600/30 hover:bg-rose-600/45 border-rose-400 text-rose-200'
-                      : 'theme-surface hover:brightness-110 text-amber-200'
+                    hud.isKratos
+                      ? 'bg-amber-950/75 hover:bg-amber-900/80 border-amber-400 text-amber-200'
+                      : isAdminWeapon
+                        ? 'bg-rose-600/30 hover:bg-rose-600/45 border-rose-400 text-rose-200'
+                        : 'theme-surface hover:brightness-110 text-amber-200'
                   }`}
                   style={
-                    !isAdminWeapon && themeUi
-                      ? { borderColor: themeUi.accentHex, color: themeUi.accentHex }
-                      : undefined
+                    hud.isKratos && kratosDef
+                      ? { borderColor: kratosDef.colorCss, color: kratosDef.glowCss }
+                      : !isAdminWeapon && themeUi
+                        ? { borderColor: themeUi.accentHex, color: themeUi.accentHex }
+                        : undefined
                   }
                   title="Segurar TAB para Roda · Toque rápido alterna arma"
                 >
-                  <Crosshair className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                  <span className="max-w-[92px] sm:max-w-[155px] lg:max-w-none truncate">
-                    {vp.isCompact
-                      ? `${hud.weaponIndex + 1}/${maxWeapons} ${hud.weaponName}`
-                      : `(${hud.weaponIndex + 1}/${maxWeapons}) ${hud.weaponName}`}
+                  {hud.isKratos ? (
+                    <Flame className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                  ) : (
+                    <Crosshair className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                  )}
+                  <span className="max-w-[105px] sm:max-w-[175px] lg:max-w-none truncate">
+                    {hud.isKratos
+                      ? hud.weaponName
+                      : vp.isCompact
+                        ? `${hud.weaponIndex + 1}/${maxWeapons} ${hud.weaponName}`
+                        : `(${hud.weaponIndex + 1}/${maxWeapons}) ${hud.weaponName}`}
                   </span>
                   {!vp.isTouchDevice && (
                     <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-zinc-950/75 text-[10px] font-num border border-white/20">
@@ -789,14 +836,18 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   className={`rounded-r-xl ${
                     vp.isCompact ? 'px-2 py-1.5 text-[10px]' : 'px-2.5 py-2 text-xs'
                   } border border-l-0 font-num font-bold transition active:scale-95 cursor-pointer ${
-                    isAdminWeapon
-                      ? 'bg-rose-600/30 hover:bg-rose-600/45 border-rose-400 text-rose-200'
-                      : 'theme-surface hover:brightness-110 text-amber-200'
+                    hud.isKratos
+                      ? 'bg-amber-950/75 hover:bg-amber-900/80 border-amber-400 text-amber-200'
+                      : isAdminWeapon
+                        ? 'bg-rose-600/30 hover:bg-rose-600/45 border-rose-400 text-rose-200'
+                        : 'theme-surface hover:brightness-110 text-amber-200'
                   }`}
                   style={
-                    !isAdminWeapon && themeUi
-                      ? { borderColor: themeUi.accentHex, color: themeUi.accentHex }
-                      : undefined
+                    hud.isKratos && kratosDef
+                      ? { borderColor: kratosDef.colorCss, color: kratosDef.glowCss }
+                      : !isAdminWeapon && themeUi
+                        ? { borderColor: themeUi.accentHex, color: themeUi.accentHex }
+                        : undefined
                   }
                   title="Próxima Arma (C / Roda do Mouse)"
                 >
@@ -1404,65 +1455,155 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         )}
 
-        {/* 10 Skills Dock (5x2 on Narrow Portrait, 10x1 on Landscape/Desktop — Zero Scrolling) */}
-        <div
-          className={
-            vp.isCompact && !vp.isLandscape
-              ? 'grid grid-cols-5 gap-1 pointer-events-auto'
-              : vp.isShortLandscape
-                ? 'grid grid-cols-10 gap-0.5 pointer-events-auto'
-                : 'grid grid-cols-10 gap-1 sm:gap-1.5 pointer-events-auto'
-          }
-        >
-          {skillDefs.map((def) => {
-            const st = hud.skills[def.slot] ?? {
-              cd: 0,
-              maxCd: 10,
-              unlocked: false,
-              unlockMeters: 0,
-              active: false,
-            };
-            const Icon = def.icon;
-            const locked = !st.unlocked;
-            const onCd = st.cd > 0;
-            return (
-              <button
-                key={def.slot}
-                type="button"
-                {...instantActionProps(() => onUseSkill(def.slot))}
-                className={`relative shrink-0 touch-manipulation select-none ${
-                  vp.isShortLandscape
-                    ? 'w-7 h-7 sm:w-8 sm:h-8 rounded-md'
-                    : vp.isCompact
-                      ? 'w-11 h-9 rounded-lg'
-                      : 'w-12 h-12 rounded-xl'
-                } theme-surface backdrop-blur-md border ${vp.isShortLandscape ? 'border' : 'border-2'} ${def.border} flex flex-col items-center justify-center text-white shadow-lg transition active:scale-95 overflow-hidden ${
-                  st.active ? 'ring-2 ring-amber-300/90' : ''
-                }`}
-                style={themeUi && !st.active ? { borderColor: themeUi.borderHex } : undefined}
-                title={`${def.name} (${def.keyHint})`}
-              >
-                <Icon
-                  className={`${
-                    vp.isShortLandscape ? 'w-3 h-3' : vp.isCompact ? 'w-3.5 h-3.5' : 'w-4 h-4'
-                  } ${def.text}`}
-                />
-                <span
-                  className={`${
-                    vp.isShortLandscape ? 'text-[7px]' : 'text-[8px] sm:text-[9px]'
-                  } font-bold font-num leading-none mt-0.5 ${def.text}`}
-                >
-                  {def.keyHint}
+        {/* Kratos God of War Combat & Runics OR Solo-Only 10 Skills Dock (Completely Hidden in MP for non-Kratos) */}
+        {hud.isKratos ? (
+          <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5 pointer-events-auto">
+            {/* Ataque Leve */}
+            <button
+              type="button"
+              {...instantActionProps(() => onKratosLightAttack?.())}
+              className={`relative shrink-0 touch-manipulation select-none ${
+                vp.isShortLandscape
+                  ? 'px-2 h-8 rounded-lg'
+                  : vp.isCompact
+                    ? 'px-2.5 h-10 rounded-xl'
+                    : 'px-3 h-12 rounded-xl'
+              } bg-sky-950/85 hover:bg-sky-900/90 backdrop-blur-md border-2 border-sky-400/85 flex items-center gap-1.5 text-sky-100 shadow-lg transition active:scale-95`}
+              title={`Ataque Leve (${formatKeyCodeLabel(kb.kratosLight)}) — Golpe rápido corpo a corpo`}
+            >
+              <Sword className={vp.isShortLandscape ? 'w-3.5 h-3.5 text-sky-300' : 'w-4 h-4 text-sky-300'} />
+              <div className="flex flex-col items-start leading-none">
+                <span className="font-game text-[9px] sm:text-[10px] font-bold">Leve</span>
+                <span className="font-num text-[7px] sm:text-[8px] text-sky-300 font-bold">
+                  {formatKeyCodeLabel(kb.kratosLight)}
                 </span>
-                {(locked || onCd) && (
-                  <div className="absolute inset-0 bg-zinc-950/85 flex items-center justify-center text-[8px] sm:text-[10px] font-bold font-num text-amber-300">
-                    {locked ? `${st.unlockMeters}m` : `${st.cd.toFixed(1)}s`}
+              </div>
+            </button>
+
+            {/* Ataque Pesado */}
+            <button
+              type="button"
+              {...instantActionProps(() => onKratosHeavyAttack?.())}
+              className={`relative shrink-0 touch-manipulation select-none ${
+                vp.isShortLandscape
+                  ? 'px-2 h-8 rounded-lg'
+                  : vp.isCompact
+                    ? 'px-2.5 h-10 rounded-xl'
+                    : 'px-3 h-12 rounded-xl'
+              } bg-amber-950/85 hover:bg-amber-900/90 backdrop-blur-md border-2 border-amber-400/90 flex items-center gap-1.5 text-amber-100 shadow-lg transition active:scale-95`}
+              title={`Ataque Pesado (${formatKeyCodeLabel(kb.kratosHeavy)}) — Golpe devastador com impacto e atordoamento`}
+            >
+              <Swords className={vp.isShortLandscape ? 'w-3.5 h-3.5 text-amber-300' : 'w-4 h-4 text-amber-300'} />
+              <div className="flex flex-col items-start leading-none">
+                <span className="font-game text-[9px] sm:text-[10px] font-bold">Pesado</span>
+                <span className="font-num text-[7px] sm:text-[8px] text-amber-300 font-bold">
+                  {formatKeyCodeLabel(kb.kratosHeavy)}
+                </span>
+              </div>
+            </button>
+
+            {/* 2 Ataques Rúnicos Equipados (r1 Leve, r2 Pesado) + Técnica (r3) + Fúria Espartana (r4) */}
+            {kratosRunicUiDefs.map(({ slot, keyHint, icon: Icon }) => {
+              const meta = getKratosRunicDef(hud.kratosWeaponId, slot, hud.kratosEquippedRunics);
+              const st = hud.kratosRunics?.[slot] ?? { cd: 0, maxCd: meta.cd, active: false };
+              const onCd = st.cd > 0;
+              const slotKindLabel =
+                slot === 'r1' ? 'Rúnico Leve' : slot === 'r2' ? 'Rúnico Pesado' : slot === 'r3' ? 'Técnica' : 'Fúria';
+              return (
+                <button
+                  key={slot}
+                  type="button"
+                  {...instantActionProps(() => onUseKratosRunic?.(slot))}
+                  className={`relative shrink-0 touch-manipulation select-none ${
+                    vp.isShortLandscape
+                      ? 'w-14 h-8 rounded-lg'
+                      : vp.isCompact
+                        ? 'w-16 h-10 rounded-xl'
+                        : 'w-20 h-12 rounded-xl'
+                  } theme-surface backdrop-blur-md border-2 flex flex-col items-center justify-center text-white shadow-lg transition active:scale-95 overflow-hidden px-1 ${
+                    st.active ? 'ring-2 ring-red-400 animate-pulse' : ''
+                  }`}
+                  style={{ borderColor: st.active ? '#f87171' : meta.colorCss }}
+                  title={`${slotKindLabel}: ${meta.name} (${keyHint}) — ${meta.desc}`}
+                >
+                  <div className="flex items-center gap-1">
+                    <Icon className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" style={{ color: meta.colorCss }} />
+                    <span className="font-num text-[8px] sm:text-[9px] font-bold leading-none" style={{ color: meta.colorCss }}>
+                      {keyHint}
+                    </span>
                   </div>
-                )}
-              </button>
-            );
-          })}
-        </div>
+                  <span className="font-game text-[7px] sm:text-[8px] text-zinc-100 leading-tight truncate max-w-full mt-0.5">
+                    {st.active ? `${hud.spartanRageLeft.toFixed(0)}s` : meta.shortName}
+                  </span>
+                  {onCd && !st.active && (
+                    <div className="absolute inset-0 bg-zinc-950/85 flex items-center justify-center text-[9px] sm:text-[10px] font-bold font-num text-amber-300">
+                      {st.cd.toFixed(1)}s
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        ) : !isMp ? (
+          <div
+            className={
+              vp.isCompact && !vp.isLandscape
+                ? 'grid grid-cols-5 gap-1 pointer-events-auto'
+                : vp.isShortLandscape
+                  ? 'grid grid-cols-10 gap-0.5 pointer-events-auto'
+                  : 'grid grid-cols-10 gap-1 sm:gap-1.5 pointer-events-auto'
+            }
+          >
+            {skillDefs.map((def) => {
+              const st = hud.skills[def.slot] ?? {
+                cd: 0,
+                maxCd: 10,
+                unlocked: false,
+                unlockMeters: 0,
+                active: false,
+              };
+              const Icon = def.icon;
+              const locked = !st.unlocked;
+              const onCd = st.cd > 0;
+              return (
+                <button
+                  key={def.slot}
+                  type="button"
+                  {...instantActionProps(() => onUseSkill(def.slot))}
+                  className={`relative shrink-0 touch-manipulation select-none ${
+                    vp.isShortLandscape
+                      ? 'w-7 h-7 sm:w-8 sm:h-8 rounded-md'
+                      : vp.isCompact
+                        ? 'w-11 h-9 rounded-lg'
+                        : 'w-12 h-12 rounded-xl'
+                  } theme-surface backdrop-blur-md border ${vp.isShortLandscape ? 'border' : 'border-2'} ${def.border} flex flex-col items-center justify-center text-white shadow-lg transition active:scale-95 overflow-hidden ${
+                    st.active ? 'ring-2 ring-amber-300/90' : ''
+                  }`}
+                  style={themeUi && !st.active ? { borderColor: themeUi.borderHex } : undefined}
+                  title={`${def.name} (${def.keyHint})`}
+                >
+                  <Icon
+                    className={`${
+                      vp.isShortLandscape ? 'w-3 h-3' : vp.isCompact ? 'w-3.5 h-3.5' : 'w-4 h-4'
+                    } ${def.text}`}
+                  />
+                  <span
+                    className={`${
+                      vp.isShortLandscape ? 'text-[7px]' : 'text-[8px] sm:text-[9px]'
+                    } font-bold font-num leading-none mt-0.5 ${def.text}`}
+                  >
+                    {def.keyHint}
+                  </span>
+                  {(locked || onCd) && (
+                    <div className="absolute inset-0 bg-zinc-950/85 flex items-center justify-center text-[8px] sm:text-[10px] font-bold font-num text-amber-300">
+                      {locked ? `${st.unlockMeters}m` : `${st.cd.toFixed(1)}s`}
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
 
         {/* HP & Stage Bar */}
         <div
@@ -1799,39 +1940,83 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             }}
             className="flex flex-col items-end gap-1.5 pointer-events-auto"
           >
-            {isArmed && (
-              <div className="flex items-center gap-1.5">
-                {hud.cameraMode === 'first_person' && onToggleAds && (
+            <div className="flex items-center gap-1.5 flex-wrap justify-end">
+              {hud.isKratos && (
+                <>
                   <button
                     type="button"
-                    {...instantActionProps(onToggleAds)}
-                    className={`border font-game text-[10px] sm:text-xs px-2.5 py-1 rounded-full shadow flex items-center gap-1 active:scale-95 touch-manipulation ${
-                      hud.adsActive
-                        ? 'bg-emerald-500/35 border-emerald-400 text-emerald-100 font-bold'
-                        : 'bg-zinc-950/90 border-emerald-500/60 text-emerald-300'
-                    }`}
+                    {...instantActionProps(() => onKratosLightAttack?.())}
+                    className="bg-sky-950/90 hover:bg-sky-900 border border-sky-400 text-sky-100 font-game text-[10px] sm:text-xs px-2.5 py-1 rounded-full shadow flex items-center gap-1 active:scale-95 touch-manipulation"
+                  >
+                    <Sword className="w-3 h-3 text-sky-300" />
+                    <span>LEVE</span>
+                  </button>
+                  <button
+                    type="button"
+                    {...instantActionProps(() => onKratosHeavyAttack?.())}
+                    className="bg-amber-950/90 hover:bg-amber-900 border border-amber-400 text-amber-100 font-game text-[10px] sm:text-xs px-2.5 py-1 rounded-full shadow flex items-center gap-1 active:scale-95 touch-manipulation"
+                  >
+                    <Swords className="w-3 h-3 text-amber-300" />
+                    <span>PESADO</span>
+                  </button>
+                  {onKratosSpecial && (
+                    <button
+                      type="button"
+                      {...instantActionProps(onKratosSpecial)}
+                      className="bg-rose-950/85 hover:bg-rose-900 border border-rose-400 text-rose-200 font-game text-[10px] sm:text-xs px-2 py-1 rounded-full shadow flex items-center gap-1 active:scale-95 touch-manipulation"
+                    >
+                      <Flame className="w-3 h-3" />
+                      <span>{kratosDef?.throwable ? 'ARREM.' : 'IMPACTO'}</span>
+                    </button>
+                  )}
+                </>
+              )}
+              <button
+                type="button"
+                {...instantActionProps(onJump)}
+                className={`border font-game text-[10px] sm:text-xs px-2.5 py-1 rounded-full shadow flex items-center gap-1 active:scale-95 touch-manipulation ${
+                  !hud.playerGrounded
+                    ? 'bg-sky-500/40 border-sky-300 text-sky-100 font-bold'
+                    : 'bg-zinc-950/90 border-sky-400/70 text-sky-200'
+                }`}
+              >
+                <ChevronUp className="w-3 h-3" />
+                <span>PULAR</span>
+              </button>
+              {isArmed && (
+                <>
+                  {hud.cameraMode === 'first_person' && onToggleAds && !hud.isKratos && (
+                    <button
+                      type="button"
+                      {...instantActionProps(onToggleAds)}
+                      className={`border font-game text-[10px] sm:text-xs px-2.5 py-1 rounded-full shadow flex items-center gap-1 active:scale-95 touch-manipulation ${
+                        hud.adsActive
+                          ? 'bg-emerald-500/35 border-emerald-400 text-emerald-100 font-bold'
+                          : 'bg-zinc-950/90 border-emerald-500/60 text-emerald-300'
+                      }`}
+                    >
+                      <Crosshair className="w-3 h-3" />
+                      <span>{hud.adsActive ? `${hud.adsZoomMult.toFixed(1)}x` : 'ZOOM'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    {...instantActionProps(onToggleWeaponWheel)}
+                    className="bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400 text-amber-200 font-game text-[10px] sm:text-xs px-2.5 py-1 rounded-full shadow flex items-center gap-1 active:scale-95 touch-manipulation"
                   >
                     <Crosshair className="w-3 h-3" />
-                    <span>{hud.adsActive ? `${hud.adsZoomMult.toFixed(1)}x` : 'ZOOM'}</span>
+                    <span>Roda</span>
                   </button>
-                )}
-                <button
-                  type="button"
-                  {...instantActionProps(onToggleWeaponWheel)}
-                  className="bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400 text-amber-200 font-game text-[10px] sm:text-xs px-2.5 py-1 rounded-full shadow flex items-center gap-1 active:scale-95 touch-manipulation"
-                >
-                  <Crosshair className="w-3 h-3" />
-                  <span>Roda</span>
-                </button>
-                <button
-                  type="button"
-                  {...instantActionProps(onCycleWeapon)}
-                  className="bg-zinc-950/90 border border-zinc-600 text-zinc-200 font-game text-[10px] sm:text-xs px-2 py-1 rounded-full shadow active:scale-95 touch-manipulation"
-                >
-                  Próx.
-                </button>
-              </div>
-            )}
+                  <button
+                    type="button"
+                    {...instantActionProps(onCycleWeapon)}
+                    className="bg-zinc-950/90 border border-zinc-600 text-zinc-200 font-game text-[10px] sm:text-xs px-2 py-1 rounded-full shadow active:scale-95 touch-manipulation"
+                  >
+                    Próx.
+                  </button>
+                </>
+              )}
+            </div>
             <div
               ref={aimPadRef}
               onTouchStart={(e) => {
@@ -1871,9 +2056,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   vp.isShortLandscape ? 'w-10 h-10' : vp.isTablet ? 'w-14 h-14' : 'w-12 h-12'
                 } rounded-full bg-red-500/90 border-2 border-white/90 shadow flex flex-col items-center justify-center text-white font-game pointer-events-none`}
               >
-                {isArmed ? <Crosshair className="w-4 h-4" /> : <Zap className="w-4 h-4" />}
+                {isArmed ? (
+                  hud.isKratos ? (
+                    <Flame className="w-4 h-4" />
+                  ) : (
+                    <Crosshair className="w-4 h-4" />
+                  )
+                ) : (
+                  <Zap className="w-4 h-4" />
+                )}
                 <span className="text-[8px] sm:text-[9px] font-bold leading-none mt-0.5">
-                  {isArmed ? 'MIRAR' : 'BOTE'}
+                  {isArmed ? (hud.isKratos ? 'ATACAR' : 'MIRAR') : 'BOTE'}
                 </span>
               </div>
             </div>
@@ -1881,7 +2074,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {/* GTA V Radial Weapon Wheel */}
+      {/* GTA V Radial Weapon Wheel / Kratos Spartan Wheel */}
       <WeaponWheel
         open={weaponWheelOpen}
         currentWeaponIndex={hud.weaponIndex}
@@ -1889,6 +2082,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         globalTheme={hud.globalTheme}
         onSelectWeapon={onSelectWeapon}
         onClose={onCloseWeaponWheel}
+        isKratos={hud.isKratos}
+        kratosWeaponId={hud.kratosWeaponId}
+        kratosLevels={hud.kratosLevels}
+        onSelectKratosWeapon={onSelectKratosWeapon}
       />
     </>
   );

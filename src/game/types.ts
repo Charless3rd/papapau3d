@@ -23,6 +23,7 @@ export type GamePhase =
 export type GameStatus = 'MENU' | 'PLAYING' | 'GAMEOVER';
 
 export * from './weapons';
+export * from './kratos';
 export * from './panelActions';
 export * from './adminAbuseEvents';
 import type {
@@ -30,6 +31,11 @@ import type {
   ActiveRoomEvent,
   GlobalThemeId,
 } from './adminAbuseEvents';
+import type {
+  KratosEquippedRunicsMap,
+  KratosRunicSlot,
+  KratosWeaponId,
+} from './kratos';
 import type { AnnouncementAudience, PanelRole, RoomTier } from './panelActions';
 import type { WeaponCategory } from './weapons';
 
@@ -38,12 +44,16 @@ export type ItemId =
   | 'burger'
   | 'ammo_crate'
   | 'relic_fang'
-  | 'relic_crown';
+  | 'relic_crown'
+  | 'chama_congelada'
+  | 'chama_caos'
+  | 'vento_draupnir'
+  | 'essencia_olimpo';
 
 export interface ItemDef {
   id: ItemId;
   name: string;
-  type: 'consumable' | 'relic';
+  type: 'consumable' | 'relic' | 'upgrade';
   desc: string;
   accent: string;
 }
@@ -69,6 +79,12 @@ export interface SkillStatus {
   maxCd: number;
   unlocked: boolean;
   unlockMeters: number;
+  active: boolean;
+}
+
+export interface KratosRunicStatus {
+  cd: number;
+  maxCd: number;
   active: boolean;
 }
 
@@ -125,6 +141,8 @@ export interface NetPlayerState {
   kills: number;
   eaten: number;
   weaponIndex: number;
+  kratosWeapon?: KratosWeaponId;
+  kratosLevel?: number;
   walkSpeed: number;
   biteTimer: number;
   furyActive: boolean;
@@ -175,6 +193,9 @@ export interface NetProjectileEvent {
   firework?: boolean;
   airBurstDist?: number;
   tracerLen?: number;
+  homing?: boolean;
+  kratosWeapon?: KratosWeaponId;
+  kratosLevel?: number;
   radius: number;
   life: number;
 }
@@ -461,6 +482,13 @@ export interface HudSnapshot {
   weaponName: string;
   weaponCategory: WeaponCategory;
   weaponsUnlocked: boolean;
+  isKratos: boolean;
+  kratosWeaponId: KratosWeaponId;
+  kratosLevels: Record<KratosWeaponId, number>;
+  kratosEquippedRunics: KratosEquippedRunicsMap;
+  kratosRunics: Record<KratosRunicSlot, KratosRunicStatus>;
+  spartanRageLeft: number;
+  playerGrounded: boolean;
   unlockedNextPhase: GamePhase | null;
   phasePromptOpen: boolean;
   boss: BossHudSnapshot;
@@ -618,6 +646,34 @@ export const ITEM_CATALOG: Record<ItemId, ItemDef> = {
     type: 'relic',
     desc: 'Relíquia Equipável: +35% de dano nas armas e habilidades.',
     accent: '#fbbf24',
+  },
+  chama_congelada: {
+    id: 'chama_congelada',
+    name: 'Chama Congelada',
+    type: 'upgrade',
+    desc: 'Material de Forja (Ragnarök): Evolui o Machado Leviatã na Mochila.',
+    accent: '#38bdf8',
+  },
+  chama_caos: {
+    id: 'chama_caos',
+    name: 'Chama do Caos',
+    type: 'upgrade',
+    desc: 'Material de Forja (Ragnarök): Evolui as Lâminas do Caos na Mochila.',
+    accent: '#fb923c',
+  },
+  vento_draupnir: {
+    id: 'vento_draupnir',
+    name: 'Vento de Draupnir',
+    type: 'upgrade',
+    desc: 'Material de Forja (Ragnarök): Evolui a Lança Draupnir na Mochila.',
+    accent: '#facc15',
+  },
+  essencia_olimpo: {
+    id: 'essencia_olimpo',
+    name: 'Essência do Olimpo',
+    type: 'upgrade',
+    desc: 'Relíquia Divina: Evolui a Lâmina do Olimpo na Mochila.',
+    accent: '#60a5fa',
   },
 };
 

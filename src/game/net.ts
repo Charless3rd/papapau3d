@@ -9,6 +9,7 @@ import type {
   GamePhase,
   GlobalAnnouncementBanner,
   ItemId,
+  KratosWeaponId,
   NetBossState,
   NetChatMessage,
   NetLootState,
@@ -391,6 +392,7 @@ export class MultiplayerClient {
 
   public sendPlayerState(state: {
     x: number;
+    y?: number;
     z: number;
     facingAngle: number;
     aimAngle: number;
@@ -398,6 +400,8 @@ export class MultiplayerClient {
     phase: GamePhase;
     eaten: number;
     weaponIndex: number;
+    kratosWeapon?: KratosWeaponId;
+    kratosLevel?: number;
     walkSpeed: number;
     biteTimer: number;
     furyActive: boolean;
@@ -419,6 +423,14 @@ export class MultiplayerClient {
     colorHex: number;
     explosive: boolean;
     pierce?: boolean;
+    hitscan?: boolean;
+    gravity?: number;
+    firework?: boolean;
+    airBurstDist?: number;
+    tracerLen?: number;
+    homing?: boolean;
+    kratosWeapon?: KratosWeaponId;
+    kratosLevel?: number;
     radius: number;
     life: number;
   }): void {

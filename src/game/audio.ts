@@ -1,4 +1,5 @@
 import { WEAPONS, type WeaponDef } from './weapons';
+import type { KratosRunicSlot, KratosWeaponId } from './kratos';
 
 const THEME_BGM_PATH = '/assets/aistudio/musicafundo_cabc1a06.ogg';
 const WEAPON_BY_ID = new Map<string, WeaponDef>(WEAPONS.map((w) => [w.id, w]));
@@ -310,15 +311,114 @@ export class SoundEngine {
     const now = this.ctx.currentTime;
     const sc = Math.max(0.65, Math.min(1.6, intensity));
 
-    // 1. Sub-bass concussive pressure thump
-    this.playToneBurst(out, 'sine', now, 0.34 * sc, 118, 22, 0.62, 0.003);
-    this.playToneBurst(out, 'triangle', now, 0.18, 165, 34, 0.35, 0.002);
-    // 2. Sharp detonation shock transient
-    this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.12, 'lowpass', 4800, 720, 0.7, 0.45, true);
-    // 3. Rolling low fireball rumble
-    this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.015, 0.85 * sc, 'lowpass', 1450, 88, 0.65, 0.56, true);
-    // 4. Shrapnel/debris crackle tail
-    this.playFilteredNoise(out, this.crackleNoiseBuf, now + 0.08, 0.72 * sc, 'bandpass', 2400, 900, 1.1, 0.24);
+    // 1. Razor-sharp initial detonation shockwave transient
+    this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.055, 'highpass', 1800, 520, 0.8, 0.56, true);
+    // 2. Deep chest-thumping sub-bass pressure drop
+    this.playToneBurst(out, 'sine', now, 0.42 * sc, 108, 19, 0.72, 0.002);
+    this.playToneBurst(out, 'triangle', now, 0.22, 165, 28, 0.42, 0.002);
+    // 3. Rolling low fireball roar with soft saturation
+    this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.01, 0.98 * sc, 'lowpass', 1750, 72, 0.7, 0.64, true);
+    // 4. Shrapnel / secondary debris crackle & distant outdoor rumble echo
+    this.playFilteredNoise(out, this.crackleNoiseBuf, now + 0.07, 0.85 * sc, 'bandpass', 2600, 780, 1.15, 0.3);
+    this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.14, 0.7 * sc, 'lowpass', 580, 95, 0.8, 0.26);
+  }
+
+  public playFireworkBurst(): void {
+    const out = this.getOutputBus();
+    if (!out || !this.ctx || !this.whiteNoiseBuf || !this.crackleNoiseBuf || !this.pinkNoiseBuf) return;
+    const now = this.ctx.currentTime;
+    // Deep sky-shell mortar pop + luminous shimmer + rapid multi-crackle tail
+    this.playToneBurst(out, 'sine', now, 0.16, 175, 42, 0.52, 0.002);
+    this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.09, 'bandpass', 2800, 950, 0.9, 0.48, true);
+    this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.01, 0.42, 'lowpass', 1800, 220, 0.8, 0.34);
+    for (let i = 0; i < 6; i++) {
+      const t = now + 0.05 + i * 0.058 + Math.random() * 0.025;
+      this.playFilteredNoise(out, this.crackleNoiseBuf, t, 0.09, 'bandpass', 3400 + Math.random() * 1400, 1600, 2.2, 0.28);
+      this.playToneBurst(out, 'triangle', t, 0.045, 2200 + Math.random() * 1200, 880, 0.08, 0.001);
+    }
+  }
+
+  public playJump(): void {
+    const out = this.getOutputBus();
+    if (!out || !this.ctx || !this.pinkNoiseBuf) return;
+    const now = this.ctx.currentTime;
+    this.playToneBurst(out, 'sine', now, 0.14, 130, 310, 0.2, 0.006);
+    this.playFilteredNoise(out, this.pinkNoiseBuf, now, 0.12, 'bandpass', 420, 980, 1.4, 0.16);
+  }
+
+  public playLand(strength = 1): void {
+    const out = this.getOutputBus();
+    if (!out || !this.ctx || !this.pinkNoiseBuf) return;
+    const now = this.ctx.currentTime;
+    const s = Math.max(0.5, Math.min(1.5, strength));
+    this.playToneBurst(out, 'sine', now, 0.14, 110, 32, 0.28 * s, 0.002);
+    this.playFilteredNoise(out, this.pinkNoiseBuf, now, 0.12, 'lowpass', 650, 140, 0.8, 0.24 * s);
+  }
+
+  public playKratosAttack(weaponId: KratosWeaponId, heavy = false): void {
+    const out = this.getOutputBus();
+    if (!out || !this.ctx || !this.whiteNoiseBuf || !this.pinkNoiseBuf) return;
+    const now = this.ctx.currentTime;
+    const jitter = (heavy ? 0.84 : 0.96) + Math.random() * 0.08;
+    const gainBoost = heavy ? 1.25 : 1.0;
+
+    if (weaponId === 'leviathan_axe') {
+      // Heavy frost axe spin whoosh + crystalline ice chime
+      this.playToneBurst(out, 'sine', now, heavy ? 0.24 : 0.16, 160 * jitter, 42, 0.42 * gainBoost, 0.003);
+      this.playFilteredNoise(out, this.pinkNoiseBuf, now, heavy ? 0.3 : 0.22, 'bandpass', 680 * jitter, 180, 1.1, 0.36 * gainBoost, true);
+      this.playToneBurst(out, 'triangle', now + 0.02, 0.2, 1760 * jitter, 2480, 0.15, 0.005);
+      this.playFilteredNoise(out, this.whiteNoiseBuf, now + 0.02, 0.16, 'highpass', 3600, 1800, 1.5, 0.22);
+    } else if (weaponId === 'blades_of_chaos') {
+      // Clattering metallic chains + fierce Spartan fire lash
+      this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.055, 'bandpass', 3800 * jitter, 2400, 3.0, 0.3 * gainBoost);
+      this.playToneBurst(out, 'sawtooth', now, heavy ? 0.22 : 0.14, 240 * jitter, 64, 0.28 * gainBoost, 0.002);
+      this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.01, heavy ? 0.3 : 0.22, 'bandpass', 1450 * jitter, 280, 0.9, 0.42 * gainBoost, true);
+      this.playFilteredNoise(out, this.whiteNoiseBuf, now + 0.04, 0.06, 'bandpass', 4200, 2900, 3.2, 0.2);
+    } else if (weaponId === 'draupnir_spear') {
+      // High-velocity golden spear sonic snap + metallic ring
+      this.playToneBurst(out, 'sine', now, heavy ? 0.16 : 0.1, 320 * jitter, 76, 0.32 * gainBoost, 0.001);
+      this.playFilteredNoise(out, this.whiteNoiseBuf, now, heavy ? 0.2 : 0.13, 'bandpass', 4200 * jitter, 1100, 1.3, 0.36 * gainBoost, true);
+      this.playToneBurst(out, 'triangle', now + 0.01, 0.18, 1380 * jitter, 980, 0.18, 0.002);
+    } else {
+      // Blade of Olympus: thunderous divine energy cleave
+      this.playToneBurst(out, 'sine', now, heavy ? 0.36 : 0.28, 145 * jitter, 28, 0.56 * gainBoost, 0.002);
+      this.playToneBurst(out, 'sawtooth', now, 0.28, 620 * jitter, 110, 0.3 * gainBoost, 0.003);
+      this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.34, 'bandpass', 3600, 420, 1.1, 0.48 * gainBoost, true);
+      this.playToneBurst(out, 'triangle', now + 0.02, 0.28, 980 * jitter, 1960, 0.18, 0.005);
+    }
+    if (heavy) {
+      this.playToneBurst(out, 'sine', now + 0.02, 0.26, 95, 28, 0.48, 0.002);
+    }
+  }
+
+  public playKratosRunic(weaponId: KratosWeaponId, slot: KratosRunicSlot): void {
+    const out = this.getOutputBus();
+    if (!out || !this.ctx || !this.whiteNoiseBuf || !this.pinkNoiseBuf) return;
+    const now = this.ctx.currentTime;
+    if (slot === 'r4') {
+      // Spartan Rage: thunderous war cry sub-drop + roaring fire burst
+      this.playToneBurst(out, 'sawtooth', now, 0.55, 190, 58, 0.42, 0.01);
+      this.playToneBurst(out, 'sine', now, 0.52, 118, 30, 0.62, 0.004);
+      this.playFilteredNoise(out, this.pinkNoiseBuf, now, 0.65, 'lowpass', 2400, 140, 0.9, 0.54, true);
+      return;
+    }
+    this.playKratosAttack(weaponId, slot === 'r2');
+    const chimeBase = slot === 'r2' ? 392 : 523.25;
+    this.playToneBurst(out, 'sine', now + 0.02, 0.32, chimeBase, chimeBase * 1.5, 0.2, 0.01);
+    this.playToneBurst(out, 'triangle', now + 0.06, 0.28, chimeBase * 1.5, chimeBase * 2, 0.12, 0.01);
+  }
+
+  public playKratosUpgrade(): void {
+    const out = this.getOutputBus();
+    if (!out || !this.ctx || !this.whiteNoiseBuf) return;
+    const now = this.ctx.currentTime;
+    // Dwarven Brok/Sindri forge hammer strike on anvil + harmonic ascent
+    this.playToneBurst(out, 'triangle', now, 0.32, 1320, 1280, 0.32, 0.001);
+    this.playToneBurst(out, 'sine', now, 0.24, 220, 62, 0.42, 0.001);
+    this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.12, 'bandpass', 3800, 1900, 2.2, 0.34, true);
+    [440, 554.37, 659.25, 880].forEach((f, idx) => {
+      this.playToneBurst(out, 'sine', now + 0.09 + idx * 0.06, 0.3, f, f * 1.004, 0.14, 0.006);
+    });
   }
 
   public playGunshot(w: WeaponDef): void {
@@ -326,7 +426,15 @@ export class SoundEngine {
     if (!out || !this.ctx || !this.whiteNoiseBuf || !this.pinkNoiseBuf) return;
     const now = this.ctx.currentTime;
     const id = w.id;
-    const jitter = 0.965 + Math.random() * 0.07;
+    const jitter = 0.96 + Math.random() * 0.08;
+
+    // Supersonic ballistic whip crack + slapback echo helper for authentic outdoor gunfire
+    const addBallisticCrack = (strength = 1, echoTail = true) => {
+      this.playFilteredNoise(out, this.whiteNoiseBuf!, now, 0.024, 'bandpass', 4600 * jitter, 1900, 1.05, 0.56 * strength, true);
+      if (echoTail) {
+        this.playFilteredNoise(out, this.pinkNoiseBuf!, now + 0.048, 0.24, 'lowpass', 1200, 160, 0.7, 0.18 * strength);
+      }
+    };
 
     // 1. Special Sci-Fi / Pyro / Suppressed Signatures
     if (id === 'pdw_combate') {
@@ -349,6 +457,7 @@ export class SoundEngine {
       this.playToneBurst(out, 'sawtooth', now, 0.22, 1650 * jitter, 75, 0.34, 0.001);
       this.playToneBurst(out, 'sine', now, 0.24, 150, 32, 0.48, 0.002);
       this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.28, 'bandpass', 4200, 620, 1.4, 0.46, true);
+      addBallisticCrack(1.1, true);
       return;
     }
 
@@ -369,33 +478,34 @@ export class SoundEngine {
     if (id === 'lanca_fogos_artificio' || id === 'pistola_sinalizadora') {
       const isFlare = id === 'pistola_sinalizadora';
       this.playToneBurst(out, 'sine', now, isFlare ? 0.14 : 0.2, 230 * jitter, 58, 0.34, 0.003);
-      this.playToneBurst(out, 'triangle', now + 0.02, isFlare ? 0.18 : 0.28, 480 * jitter, 1320, 0.14, 0.01);
-      this.playFilteredNoise(out, this.whiteNoiseBuf, now, isFlare ? 0.2 : 0.32, 'bandpass', 2400, 4600, 1.6, 0.28);
+      this.playToneBurst(out, 'triangle', now + 0.02, isFlare ? 0.18 : 0.34, 520 * jitter, 1680, 0.16, 0.01);
+      this.playFilteredNoise(out, this.whiteNoiseBuf, now, isFlare ? 0.2 : 0.38, 'bandpass', 2400, 5200, 1.6, 0.32);
       return;
     }
 
     if (id === 'lanca_foguetes' || id === 'lanca_misseis_teleguiado') {
       // Pressurized rocket tube ignition + roaring tail whoosh
-      this.playToneBurst(out, 'sine', now, 0.18, 135 * jitter, 42, 0.44, 0.003);
-      this.playFilteredNoise(out, this.pinkNoiseBuf, now, 0.42, 'bandpass', 720, 2400, 0.9, 0.46, true);
-      this.playFilteredNoise(out, this.whiteNoiseBuf, now + 0.02, 0.36, 'highpass', 1100, 480, 0.8, 0.24);
+      this.playToneBurst(out, 'sine', now, 0.18, 135 * jitter, 42, 0.46, 0.003);
+      this.playFilteredNoise(out, this.pinkNoiseBuf, now, 0.44, 'bandpass', 720, 2400, 0.9, 0.48, true);
+      this.playFilteredNoise(out, this.whiteNoiseBuf, now + 0.02, 0.38, 'highpass', 1100, 480, 0.8, 0.26);
       return;
     }
 
     if (id === 'lanca_granadas' || id === 'lanca_granadas_compacto') {
       // Hollow metallic *thoomp* grenade launcher pop
-      this.playToneBurst(out, 'sine', now, 0.15, 195 * jitter, 46, 0.48, 0.002);
-      this.playFilteredNoise(out, this.pinkNoiseBuf, now, 0.18, 'bandpass', 520 * jitter, 160, 2.2, 0.36, true);
-      this.playToneBurst(out, 'triangle', now + 0.01, 0.05, 620, 280, 0.12, 0.002);
+      this.playToneBurst(out, 'sine', now, 0.16, 195 * jitter, 44, 0.52, 0.002);
+      this.playFilteredNoise(out, this.pinkNoiseBuf, now, 0.19, 'bandpass', 540 * jitter, 150, 2.1, 0.38, true);
+      this.playToneBurst(out, 'triangle', now + 0.01, 0.055, 680, 260, 0.14, 0.002);
       return;
     }
 
     if (id === 'minigun' || id === 'admin_minigun') {
-      // Fast rotary 7.62mm staccato bark + subtle electric motor drive
+      // Fast rotary 7.62mm staccato bark + mechanical click
       const isAdmin = id === 'admin_minigun';
-      this.playToneBurst(out, 'sine', now, 0.058, 195 * jitter, 52, isAdmin ? 0.24 : 0.28, 0.001);
-      this.playToneBurst(out, 'sawtooth', now, 0.045, 220 * jitter, 92, 0.11, 0.001);
-      this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.075, 'bandpass', 1550 * jitter, 520, 1.0, 0.3, true);
+      this.playToneBurst(out, 'sine', now, 0.058, 195 * jitter, 50, isAdmin ? 0.26 : 0.3, 0.001);
+      this.playToneBurst(out, 'sawtooth', now, 0.045, 220 * jitter, 92, 0.12, 0.001);
+      this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.075, 'bandpass', 1850 * jitter, 540, 0.95, 0.34, true);
+      addBallisticCrack(0.55, false);
       return;
     }
 
@@ -403,18 +513,17 @@ export class SoundEngine {
     if (w.category === 'snipers' || id === 'mosquete') {
       const isHeavy50 = id === 'rifle_precisao_pesado_mk2' || id === 'fuzil_precisao';
       const isMusket = id === 'mosquete';
-      const dur = isHeavy50 ? 0.56 : 0.44;
+      const dur = isHeavy50 ? 0.62 : 0.48;
       // Sub-bass cannon chest slam
-      this.playToneBurst(out, 'sine', now, isHeavy50 ? 0.22 : 0.16, (isHeavy50 ? 115 : 145) * jitter, 26, isHeavy50 ? 0.62 : 0.52, 0.001);
-      // Supersonic crack transient
-      this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.055, 'bandpass', 3600 * jitter, 1250, 0.85, 0.58, true);
+      this.playToneBurst(out, 'sine', now, isHeavy50 ? 0.24 : 0.17, (isHeavy50 ? 112 : 142) * jitter, 24, isHeavy50 ? 0.68 : 0.56, 0.001);
+      // Supersonic crack transient + wide canyon echo
+      addBallisticCrack(isHeavy50 ? 1.25 : 1.05, true);
       // Gunpowder body + long outdoor reflection echo tail
-      this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.004, dur, 'lowpass', isHeavy50 ? 2900 : 2500, 180, 0.7, isHeavy50 ? 0.64 : 0.54, true);
+      this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.004, dur, 'lowpass', isHeavy50 ? 3100 : 2600, 160, 0.7, isHeavy50 ? 0.68 : 0.58, true);
       // Metallic chamber ring
-      this.playToneBurst(out, 'triangle', now + 0.015, 0.09, isMusket ? 520 : 1280 * jitter, 480, 0.11, 0.002);
+      this.playToneBurst(out, 'triangle', now + 0.015, 0.09, isMusket ? 520 : 1280 * jitter, 480, 0.12, 0.002);
       if (id === 'rifle_precisao' || isHeavy50) {
-        // Crisp bolt cycle cue after shot
-        this.playFilteredNoise(out, this.whiteNoiseBuf, now + 0.28, 0.045, 'bandpass', 3200, 2100, 2.8, 0.1);
+        this.playFilteredNoise(out, this.whiteNoiseBuf, now + 0.28, 0.045, 'bandpass', 3200, 2100, 2.8, 0.12);
       }
       return;
     }
@@ -423,15 +532,12 @@ export class SoundEngine {
     if (w.category === 'shotguns') {
       const isDoubleOrHeavy = id === 'escopeta_cano_duplo' || id === 'escopeta_pesada' || id === 'escopeta_cano_serrado';
       const isPump = id === 'escopeta_pump_mk2' || id === 'escopeta_combate' || id === 'escopeta_bullpup';
-      // Huge low-end chest boom
-      this.playToneBurst(out, 'sine', now, 0.18, (isDoubleOrHeavy ? 132 : 155) * jitter, 30, 0.56, 0.001);
-      // Sharp muzzle crack
-      this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.06, 'bandpass', 2400 * jitter, 850, 0.7, 0.52, true);
-      // Wide roaring 12-gauge propellant blast
-      this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.005, isDoubleOrHeavy ? 0.34 : 0.27, 'lowpass', 2100, 145, 0.65, 0.58, true);
+      this.playToneBurst(out, 'sine', now, 0.19, (isDoubleOrHeavy ? 128 : 150) * jitter, 28, 0.6, 0.001);
+      addBallisticCrack(1.0, true);
+      this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.004, isDoubleOrHeavy ? 0.36 : 0.29, 'lowpass', 2200, 135, 0.65, 0.62, true);
       if (isPump) {
-        this.playFilteredNoise(out, this.whiteNoiseBuf, now + 0.19, 0.04, 'bandpass', 2800, 1900, 2.6, 0.12);
-        this.playFilteredNoise(out, this.whiteNoiseBuf, now + 0.25, 0.038, 'bandpass', 3400, 2300, 2.8, 0.13);
+        this.playFilteredNoise(out, this.whiteNoiseBuf, now + 0.19, 0.04, 'bandpass', 2800, 1900, 2.6, 0.13);
+        this.playFilteredNoise(out, this.whiteNoiseBuf, now + 0.25, 0.038, 'bandpass', 3400, 2300, 2.8, 0.14);
       }
       return;
     }
@@ -439,33 +545,33 @@ export class SoundEngine {
     // 4. LMGs (Heavy belt-fed 5.56 / 7.62 punch + link clatter)
     if (w.category === 'lmgs') {
       const isHeavy = id === 'metralhadora_combate_mk2' || id === 'arauto_infernal';
-      this.playToneBurst(out, 'sine', now, 0.095, (isHeavy ? 155 : 178) * jitter, 42, 0.38, 0.001);
-      this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.042, 'bandpass', 2800 * jitter, 1150, 0.9, 0.38, true);
-      this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.003, 0.17, 'lowpass', 2350, 240, 0.75, 0.42, true);
-      this.playToneBurst(out, 'triangle', now + 0.01, 0.032, 2200 * jitter, 1100, 0.08, 0.001);
+      this.playToneBurst(out, 'sine', now, 0.1, (isHeavy ? 150 : 174) * jitter, 38, 0.42, 0.001);
+      addBallisticCrack(0.8, false);
+      this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.003, 0.19, 'lowpass', 2500, 220, 0.75, 0.46, true);
+      this.playToneBurst(out, 'triangle', now + 0.01, 0.032, 2300 * jitter, 1100, 0.09, 0.001);
       return;
     }
 
-    // 5. Assault Rifles (Sharp supersonic rifle whip + distinct AK vs NATO body)
+    // 5. Assault Rifles (Sharp supersonic rifle whip + distinct AK vs NATO body + outdoor slapback)
     if (w.category === 'assault_rifles') {
       const is762 =
         id === 'rifle_assalto_mk2' ||
         id === 'rifle_compacto' ||
         id === 'rifle_pesado' ||
         id === 'rifle_batalha';
-      this.playToneBurst(out, 'sine', now, 0.085, (is762 ? 165 : 192) * jitter, 44, 0.36, 0.001);
-      this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.038, 'bandpass', (is762 ? 2500 : 3200) * jitter, 1100, 0.9, 0.4, true);
-      this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.003, 0.16, 'lowpass', is762 ? 2100 : 2600, 230, 0.75, 0.42, true);
-      this.playToneBurst(out, 'triangle', now + 0.012, 0.025, 2400 * jitter, 1200, 0.075, 0.001);
+      this.playToneBurst(out, 'sine', now, 0.09, (is762 ? 160 : 188) * jitter, 40, 0.42, 0.001);
+      addBallisticCrack(0.95, true);
+      this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.003, 0.18, 'lowpass', is762 ? 2200 : 2750, 210, 0.75, 0.46, true);
+      this.playToneBurst(out, 'triangle', now + 0.012, 0.025, 2500 * jitter, 1200, 0.085, 0.001);
       return;
     }
 
     // 6. SMGs (Compact high-rate pistol-caliber crack + fast bolt snap)
     if (w.category === 'smgs') {
-      this.playToneBurst(out, 'sine', now, 0.062, 215 * jitter, 62, 0.28, 0.001);
-      this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.03, 'bandpass', 2700 * jitter, 1250, 1.0, 0.32, true);
-      this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.003, 0.105, 'lowpass', 2200, 320, 0.8, 0.3, true);
-      this.playToneBurst(out, 'triangle', now + 0.01, 0.02, 2900 * jitter, 1500, 0.065, 0.001);
+      this.playToneBurst(out, 'sine', now, 0.068, 210 * jitter, 56, 0.32, 0.001);
+      addBallisticCrack(0.7, false);
+      this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.003, 0.115, 'lowpass', 2350, 300, 0.8, 0.34, true);
+      this.playToneBurst(out, 'triangle', now + 0.01, 0.02, 2900 * jitter, 1500, 0.07, 0.001);
       return;
     }
 
@@ -480,16 +586,16 @@ export class SoundEngine {
       id === 'pistola_precisao';
 
     if (isHandCannon) {
-      this.playToneBurst(out, 'sine', now, 0.14, 160 * jitter, 36, 0.5, 0.001);
-      this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.048, 'bandpass', 3100 * jitter, 1100, 0.85, 0.52, true);
-      this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.004, 0.26, 'lowpass', 2400, 210, 0.7, 0.48, true);
-      this.playToneBurst(out, 'triangle', now + 0.014, 0.065, 1950 * jitter, 760, 0.11, 0.001);
+      this.playToneBurst(out, 'sine', now, 0.15, 155 * jitter, 32, 0.54, 0.001);
+      addBallisticCrack(1.05, true);
+      this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.004, 0.28, 'lowpass', 2550, 195, 0.7, 0.52, true);
+      this.playToneBurst(out, 'triangle', now + 0.014, 0.065, 1950 * jitter, 760, 0.12, 0.001);
     } else {
       const isAp = id === 'pistola_automatica' || id === 'pistola_ap';
-      this.playToneBurst(out, 'sine', now, 0.075, 225 * jitter, 58, isAp ? 0.27 : 0.34, 0.001);
-      this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.032, 'bandpass', 2950 * jitter, 1180, 0.95, isAp ? 0.31 : 0.4, true);
-      this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.003, isAp ? 0.105 : 0.15, 'lowpass', 2250, 290, 0.78, isAp ? 0.3 : 0.36, true);
-      this.playToneBurst(out, 'triangle', now + 0.012, 0.024, 2600 * jitter, 1300, 0.075, 0.001);
+      this.playToneBurst(out, 'sine', now, 0.08, 220 * jitter, 52, isAp ? 0.3 : 0.38, 0.001);
+      addBallisticCrack(isAp ? 0.65 : 0.85, !isAp);
+      this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.003, isAp ? 0.11 : 0.16, 'lowpass', 2400, 270, 0.78, isAp ? 0.34 : 0.4, true);
+      this.playToneBurst(out, 'triangle', now + 0.012, 0.024, 2600 * jitter, 1300, 0.08, 0.001);
     }
   }
 

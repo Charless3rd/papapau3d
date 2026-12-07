@@ -8,14 +8,17 @@ import {
   SKIN_CATALOG,
   WEAPONS,
   buildCustomSkinDef,
+  isKratosSkin,
   loadCustomSkinConfig,
   type CustomSkinConfig,
+  type KratosWeaponId,
   type SkinId,
   type SkinMaterialFinish,
   type WeaponId,
 } from './types';
 import { getCachedSkinSurfaceTexture } from './textures';
 import {
+  buildKratosWeapon3DModel,
   buildWeapon3DModel,
   createWeaponMaterialKit,
   getCachedEnemyWeaponModel,
@@ -501,6 +504,10 @@ export interface PapaPauSkinControls {
   propNvgArrayGroup: THREE.Group;
   lensMat: THREE.MeshStandardMaterial;
   extraCustomizer: ExtraCustomizerBundle;
+  kratosGregoGroup: THREE.Group;
+  kratosNordicoGroup: THREE.Group;
+  kratosTattooGroup: THREE.Group;
+  kratosNordicBeardGroup: THREE.Group;
 }
 
 export interface PapaPauRig {
@@ -514,8 +521,11 @@ export interface PapaPauRig {
   jaw: THREE.Group;
   stormHaloGroup: THREE.Group;
   weaponMount: THREE.Group;
+  offhandWeaponMount: THREE.Group;
   weaponMeshes: Array<THREE.Group | null>;
   ensureWeaponMesh: (idx: number) => THREE.Group | null;
+  kratosWeaponMeshes: Map<string, THREE.Group>;
+  ensureKratosWeaponVisual: (id: KratosWeaponId, level: number) => THREE.Group;
   weaponSpinGroups: Map<number, THREE.Group>;
   skinMats: THREE.MeshStandardMaterial[];
   eyeMats: THREE.MeshStandardMaterial[];
@@ -535,6 +545,29 @@ export function syncRigWeaponVisual(rig: PapaPauRig, weaponIndex: number, allowA
     const wm = rig.weaponMeshes[i];
     if (wm) wm.visible = i === safeIdx;
   }
+  for (const kw of rig.kratosWeaponMeshes.values()) {
+    kw.visible = false;
+    const off = kw.userData.offhand as THREE.Object3D | undefined;
+    if (off) off.visible = false;
+  }
+  rig.offhandWeaponMount.visible = false;
+}
+
+export function syncRigKratosWeapon(rig: PapaPauRig, id: KratosWeaponId, level: number): void {
+  for (let i = 0; i < rig.weaponMeshes.length; i++) {
+    const wm = rig.weaponMeshes[i];
+    if (wm) wm.visible = false;
+  }
+  const lvl = Math.max(1, Math.floor(level || 1));
+  const activeKey = `${id}_${lvl}`;
+  rig.ensureKratosWeaponVisual(id, lvl);
+  for (const [key, kw] of rig.kratosWeaponMeshes.entries()) {
+    const isMatch = key === activeKey;
+    kw.visible = isMatch;
+    const off = kw.userData.offhand as THREE.Object3D | undefined;
+    if (off) off.visible = isMatch && id === 'blades_of_chaos';
+  }
+  rig.offhandWeaponMount.visible = id === 'blades_of_chaos';
 }
 
 export interface RigTextureKit {
@@ -1156,6 +1189,12 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
   weaponMount.visible = false;
   rightArm.add(weaponMount);
 
+  const offhandWeaponMount = new THREE.Group();
+  offhandWeaponMount.position.set(-0.08, -1.05, 0.38);
+  offhandWeaponMount.rotation.x = 0.35;
+  offhandWeaponMount.visible = false;
+  leftArm.add(offhandWeaponMount);
+
   const gunMetal = new THREE.MeshStandardMaterial({ color: 0x526176, metalness: 0.88, roughness: 0.21 });
   const gunDark = new THREE.MeshStandardMaterial({ color: 0x0e1525, metalness: 0.82, roughness: 0.27 });
   const gunGold = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.92, roughness: 0.16 });
@@ -1208,6 +1247,35 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
   // Build only the starting weapon upfront; other 59 weapons build lazily on equip
   const initialWm = ensureWeaponMesh(0);
   if (initialWm) initialWm.visible = true;
+
+  const kratosWeaponMeshes = new Map<string, THREE.Group>();
+  const ensureKratosWeaponVisual = (kId: KratosWeaponId, lvl: number): THREE.Group => {
+    const safeLvl = Math.max(1, Math.floor(lvl || 1));
+    const key = `${kId}_${safeLvl}`;
+    let main = kratosWeaponMeshes.get(key);
+    if (!main) {
+      main = buildKratosWeapon3DModel(kId, safeLvl, weaponMats);
+      main.visible = false;
+      weaponMount.add(main);
+      if (kId === 'blades_of_chaos') {
+        const off = buildKratosWeapon3DModel(kId, safeLvl, weaponMats);
+        offhandWeaponMount.add(off);
+        // Tie lifecycle together by ensuring visibility mirrors on offhandWeaponMount; store single entry on main
+        const wrap = new THREE.Group();
+        wrap.visible = false;
+        // Move off into wrap inside offhandWeaponMount? Easier: clear offhandWeaponMount when syncing!
+        offhandWeaponMount.remove(off);
+        const offHolder = new THREE.Group();
+        offHolder.add(off);
+        offhandWeaponMount.add(offHolder);
+        // Attach a proxy reference on main.userData so we can toggle exact level offhand!
+        main.userData.offhand = offHolder;
+        offHolder.visible = false;
+      }
+      kratosWeaponMeshes.set(key, main);
+    }
+    return main;
+  };
 
   // --- Skin Modular Accessories ---
   const suitMat = new THREE.MeshPhysicalMaterial({
@@ -2896,6 +2964,191 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
     toothMat,
   });
 
+  // --- Kratos (Owner Exclusive: Grego & Nórdico) ---
+  const spartanRedMat = new THREE.MeshStandardMaterial({ color: 0x8f1814, roughness: 0.65, metalness: 0.08 });
+  const kratosGoldFleeceMat = new THREE.MeshStandardMaterial({ color: 0xd9a73e, metalness: 0.88, roughness: 0.22 });
+  const kratosLeatherMat = new THREE.MeshStandardMaterial({ color: 0x5c341f, roughness: 0.78, metalness: 0.1 });
+  const kratosFurMat = new THREE.MeshStandardMaterial({ color: 0x261d17, roughness: 0.95, metalness: 0.02 });
+  const kratosSkirtMat = new THREE.MeshStandardMaterial({ color: 0x3b1512, roughness: 0.72, metalness: 0.12 });
+  const kratosBeardMat = new THREE.MeshStandardMaterial({ color: 0x1c1714, roughness: 0.9, metalness: 0.05 });
+  const kratosChainMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.85, roughness: 0.3 });
+
+  // 1) Iconic Crimson Spartan Body & Face Tattoo (shared between Greek & Nordic Kratos)
+  const kratosTattooGroup = new THREE.Group();
+  const faceStripeUpper = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.42, 0.12), spartanRedMat);
+  faceStripeUpper.position.set(0.18, 0.16, 0.39);
+  faceStripeUpper.rotation.z = 0.08;
+  const faceStripeLower = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.28, 0.1), spartanRedMat);
+  faceStripeLower.position.set(0.17, -0.09, 0.395);
+  faceStripeLower.rotation.z = -0.1;
+  // Stern furrowed brow ridges
+  [-0.18, 0.18].forEach((bx) => {
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.045, 0.09), skinMat);
+    brow.position.set(bx, 0.22, 0.415);
+    brow.rotation.z = bx < 0 ? -0.18 : 0.18;
+    kratosTattooGroup.add(brow);
+  });
+  kratosTattooGroup.add(faceStripeUpper, faceStripeLower);
+  kratosTattooGroup.visible = false;
+  head.add(kratosTattooGroup);
+
+  // Chest & Back Spartan Red Tattoos (attached inside kratosGregoGroup & kratosNordicoGroup or bodyGroup)
+  const kratosTorsoTattoo = new THREE.Group();
+  const chestSlash = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.85, 0.14), spartanRedMat);
+  chestSlash.position.set(0.15, 2.28, 0.31);
+  chestSlash.rotation.z = -0.58;
+  const chestCurve = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.18, 0.14), spartanRedMat);
+  chestCurve.position.set(0.26, 2.52, 0.26);
+  chestCurve.rotation.z = 0.35;
+  const backTat = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.92, 0.14), spartanRedMat);
+  backTat.position.set(0.12, 2.26, -0.29);
+  backTat.rotation.z = 0.48;
+  kratosTorsoTattoo.add(chestSlash, chestCurve, backTat);
+  kratosTorsoTattoo.visible = false;
+  bodyGroup.add(kratosTorsoTattoo);
+
+  // Also add kratosTorsoTattoo to toggle visibility alongside kratosTattooGroup via onBeforeRender? No, clean: merge chest tattoos into a dedicated holder controlled with kratosTattooGroup!
+  // Let's group body tattoo into kratosGregoGroup & kratosNordicoGroup OR parent chest slash inside a body sub-group toggled together!
+  // Even cleaner: add torso tattoo meshes to BOTH kratosGregoGroup and kratosNordicoGroup? No, we'll toggle kratosTorsoTattoo inside applySkinToPapaPauRig OR just expose kratosTattooGroup as body+head wrapper!
+  // Wait: let's keep kratosTattooGroup on bodyGroup and attach torso tattoo meshes there, while keeping face stripe on head inside kratosGrego/Nordico?
+  // Better: put head tattoo on head, torso tattoo in kratosTorsoTattoo, and sync both in kratosTattooGroup by moving kratosGregoGroup/kratosNordicoGroup to own the torso straps, AND put chest tattoo in BOTH or toggle kratosTorsoTattoo cleanly in applySkinToPapaPauRig! Wait: putting chest tattoo inside a shared helper works — let's just put left-arm tattoo + chest tattoo inside kratosTorsoTattoo and clone-attach to kratosGregoGroup and kratosNordicoGroup? Look how clean that is: if chest tattoos are added inside a shared helper called for Grego + Nordico chest/back, then we don't even need a separate toggle field — and left-eye face tattoo is `kratosTattooGroup` on `head`!
+  bodyGroup.remove(kratosTorsoTattoo);
+
+  const addSpartanBodyTattoo = (targetBody: THREE.Group, armSide: THREE.Group) => {
+    const tFront = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.88, 0.12), spartanRedMat);
+    tFront.position.set(0.14, 2.28, 0.33);
+    tFront.rotation.z = -0.58;
+    const tShoulder = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.17, 0.22), spartanRedMat);
+    tShoulder.position.set(0.32, 2.55, 0.16);
+    tShoulder.rotation.z = 0.28;
+    const tBack = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.92, 0.12), spartanRedMat);
+    tBack.position.set(0.12, 2.26, -0.31);
+    tBack.rotation.z = 0.48;
+    targetBody.add(tFront, tShoulder, tBack);
+    const armRing1 = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.036, 8, 14), spartanRedMat);
+    armRing1.rotation.x = Math.PI / 2;
+    armRing1.position.set(0, -0.18, 0);
+    const armRing2 = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.032, 8, 14), spartanRedMat);
+    armRing2.rotation.x = Math.PI / 2;
+    armRing2.position.set(0, -0.44, 0);
+    armSide.add(armRing1, armRing2);
+  };
+
+  // 2) Kratos Jovem (Grego) — Golden Fleece right arm + Spartan kilt + back chain harness
+  const kratosGregoGroup = new THREE.Group();
+  const gregoSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.62, 0.86, 16), kratosSkirtMat);
+  gregoSkirt.position.set(0, 1.32, 0);
+  gregoSkirt.scale.set(1.06, 1, 0.78);
+  const gregoBelt = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.48, 0.2, 16), kratosGoldFleeceMat);
+  gregoBelt.position.set(0, 1.66, 0);
+  gregoBelt.scale.set(1.08, 1, 0.8);
+  const gregoFlap = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.72, 0.12), spartanRedMat);
+  gregoFlap.position.set(0, 1.24, 0.38);
+  const gregoFlapGold = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.08, 0.14), kratosGoldFleeceMat);
+  gregoFlapGold.position.set(0, 0.9, 0.38);
+  // Golden Fleece right shoulder pauldron + chest strap
+  const fleecePauldron = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.6), kratosGoldFleeceMat);
+  fleecePauldron.position.set(-0.62, 2.55, 0.04);
+  fleecePauldron.rotation.z = 0.45;
+  const fleeceStrap = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.24, 0.68), kratosLeatherMat);
+  fleeceStrap.position.set(-0.08, 2.18, 0.0);
+  fleeceStrap.rotation.z = 0.62;
+  kratosGregoGroup.add(gregoSkirt, gregoBelt, gregoFlap, gregoFlapGold, fleecePauldron, fleeceStrap);
+  // Arm parts for Grego
+  const gregoRightBracer = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.19, 0.56, 12), kratosGoldFleeceMat);
+  gregoRightBracer.position.set(0, -0.78, 0);
+  const gregoLeftBracer = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.17, 0.46, 12), kratosGoldFleeceMat);
+  gregoLeftBracer.position.set(0, -0.82, 0);
+  // Wait: adding to leftArm/rightArm would always be visible unless wrapped in groups toggled with kratosGregoGroup!
+  // Let's make kratosGregoGroup a holder attached to bodyGroup, OR attach arm/skirt pieces directly on bodyGroup/arms and toggle inside kratosGregoGroup via custom helpers?
+  // Wait: if we use `.onBeforeRender` NO, Three.js checks `visible` before traversing children!
+  // Actually, adding arm-mount holders inside rightArm/leftArm with visible synced to kratosGregoGroup.visible? No, even simpler: put ALL arm children in a subgroup, OR put static shoulder/hip/arm ornaments cleanly on rightArm/leftArm ONLY? Look at models.ts: arms rotate around `(±0.74, 2.52, 0)`! So forearm bracers MUST be on leftArm/rightArm to rotate when swinging!
+  // Let's keep `kratosArmOverlays` inside `kratosGregoGroup.userData` and toggle them cleanly right when `kratosGregoGroup.visible` changes in `applySkinToPapaPauRig`! Clean & rock-solid.
+  const gregoRightArmOverlay = new THREE.Group();
+  gregoRightArmOverlay.add(gregoRightBracer);
+  gregoRightArmOverlay.visible = false;
+  rightArm.add(gregoRightArmOverlay);
+
+  const gregoLeftArmOverlay = new THREE.Group();
+  gregoLeftArmOverlay.add(gregoLeftBracer);
+  // Chain wraps around both forearms
+  [-0.65, -0.85, -0.98].forEach((cy) => {
+    const ch = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.024, 6, 12), kratosChainMat);
+    ch.rotation.x = Math.PI / 2;
+    ch.position.set(0, cy, 0);
+    gregoLeftArmOverlay.add(ch);
+  });
+  addSpartanBodyTattoo(kratosGregoGroup, gregoLeftArmOverlay);
+  gregoLeftArmOverlay.visible = false;
+  leftArm.add(gregoLeftArmOverlay);
+  kratosGregoGroup.userData.armOverlays = [gregoRightArmOverlay, gregoLeftArmOverlay];
+  kratosGregoGroup.visible = false;
+  bodyGroup.add(kratosGregoGroup);
+
+  // 3) Kratos Velho (Nórdico) — Fur-trimmed diagonal leather armor + studded pauldron + Nordic bracers
+  const kratosNordicoGroup = new THREE.Group();
+  const nordSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.64, 0.88, 16), kratosLeatherMat);
+  nordSkirt.position.set(0, 1.32, 0);
+  nordSkirt.scale.set(1.08, 1, 0.8);
+  const nordBelt = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.49, 0.22, 16), kratosGoldFleeceMat);
+  nordBelt.position.set(0, 1.66, 0);
+  nordBelt.scale.set(1.09, 1, 0.82);
+  const nordFlap = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.72, 0.12), spartanRedMat);
+  nordFlap.position.set(0, 1.24, 0.39);
+  // Diagonal Norse leather chest strap + fur pelt shoulder mantle
+  const nordChestPlate = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.28, 0.72), kratosLeatherMat);
+  nordChestPlate.position.set(-0.08, 2.2, 0.0);
+  nordChestPlate.rotation.z = 0.6;
+  const nordFurMantle = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.28, 0.76), kratosFurMat);
+  nordFurMantle.position.set(-0.36, 2.58, 0.0);
+  nordFurMantle.rotation.z = 0.22;
+  const nordPauldron = new THREE.Mesh(new THREE.SphereGeometry(0.33, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), kratosLeatherMat);
+  nordPauldron.position.set(-0.62, 2.56, 0.02);
+  nordPauldron.rotation.z = 0.42;
+  const nordPauldronRim = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.032, 6, 14), kratosGoldFleeceMat);
+  nordPauldronRim.position.set(-0.62, 2.46, 0.02);
+  nordPauldronRim.rotation.x = Math.PI / 2;
+  nordPauldronRim.rotation.y = -0.42;
+  // Waist armor tasset plates
+  [-0.42, 0.42].forEach((tx) => {
+    const tasset = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.54, 0.34), kratosLeatherMat);
+    tasset.position.set(tx, 1.42, 0.04);
+    tasset.rotation.z = tx < 0 ? 0.14 : -0.14;
+    kratosNordicoGroup.add(tasset);
+  });
+  kratosNordicoGroup.add(nordSkirt, nordBelt, nordFlap, nordChestPlate, nordFurMantle, nordPauldron, nordPauldronRim);
+
+  const nordRightArmOverlay = new THREE.Group();
+  const nordBracerR = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.18, 0.52, 12), kratosLeatherMat);
+  nordBracerR.position.set(0, -0.78, 0);
+  nordRightArmOverlay.add(nordBracerR);
+  nordRightArmOverlay.visible = false;
+  rightArm.add(nordRightArmOverlay);
+
+  const nordLeftArmOverlay = new THREE.Group();
+  const nordBracerL = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.18, 0.52, 12), kratosLeatherMat);
+  nordBracerL.position.set(0, -0.78, 0);
+  nordLeftArmOverlay.add(nordBracerL);
+  addSpartanBodyTattoo(kratosNordicoGroup, nordLeftArmOverlay);
+  nordLeftArmOverlay.visible = false;
+  leftArm.add(nordLeftArmOverlay);
+  kratosNordicoGroup.userData.armOverlays = [nordRightArmOverlay, nordLeftArmOverlay];
+  kratosNordicoGroup.visible = false;
+  bodyGroup.add(kratosNordicoGroup);
+
+  // 4) Full Heavy Dark Nordic Beard for Old Kratos
+  const kratosNordicBeardGroup = new THREE.Group();
+  const nbCore = new THREE.Mesh(new THREE.ConeGeometry(0.33, 0.64, 10), kratosBeardMat);
+  nbCore.rotation.x = Math.PI;
+  nbCore.position.set(0, -0.44, 0.35);
+  const nbJaw = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.24, 0.32), kratosBeardMat);
+  nbJaw.position.set(0, -0.24, 0.24);
+  const nbStache = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.12), kratosBeardMat);
+  nbStache.position.set(0, -0.14, 0.44);
+  kratosNordicBeardGroup.add(nbCore, nbJaw, nbStache);
+  kratosNordicBeardGroup.visible = false;
+  head.add(kratosNordicBeardGroup);
+
   // Fury Aura Ring
   const furyAura = new THREE.Mesh(
     new THREE.RingGeometry(1.15, 1.65, 28),
@@ -2938,8 +3191,11 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
     jaw,
     stormHaloGroup,
     weaponMount,
+    offhandWeaponMount,
     weaponMeshes,
     ensureWeaponMesh,
+    kratosWeaponMeshes,
+    ensureKratosWeaponVisual,
     weaponSpinGroups,
     skinMats: [skinMat],
     eyeMats: [eyeMat],
@@ -3081,6 +3337,10 @@ export function createPapaPauRig(shadowTex: THREE.Texture, rigTextures?: RigText
       propNvgArrayGroup,
       lensMat,
       extraCustomizer,
+      kratosGregoGroup,
+      kratosNordicoGroup,
+      kratosTattooGroup,
+      kratosNordicBeardGroup,
     },
     furyAura,
     shieldMesh,
@@ -3324,6 +3584,14 @@ export function applySkinToPapaPauRig(
   c.lensMat.color.setHex(0x09090b);
   c.beardMat.color.setHex(0xf8fafc);
   c.blondeMat.color.setHex(0xfde047);
+  c.kratosGregoGroup.visible = false;
+  c.kratosNordicoGroup.visible = false;
+  c.kratosTattooGroup.visible = false;
+  c.kratosNordicBeardGroup.visible = false;
+  for (const grp of [c.kratosGregoGroup, c.kratosNordicoGroup]) {
+    const overlays = grp.userData.armOverlays as THREE.Group[] | undefined;
+    if (overlays) overlays.forEach((ov) => (ov.visible = false));
+  }
   c.extraCustomizer.setAllHidden();
 
   const setPapaProportions = (isPapaGaunt: boolean) => {
@@ -3485,6 +3753,27 @@ export function applySkinToPapaPauRig(
       }
     }
     setMonsterLimbs(!isHumanFace, isPapaBody);
+  } else if (isKratosSkin(skinId)) {
+    setPapaProportions(false);
+    setColors(primary, eye, 0x000000);
+    c.clothMat.color.setHex(secondary);
+    c.shoeMat.color.setHex(skinId === 'kratos_grego' ? 0x5c341f : 0x261d17);
+    c.humanEyesGroup.visible = true;
+    c.humanFaceGroup.visible = true;
+    c.kratosTattooGroup.visible = true;
+    if (skinId === 'kratos_grego') {
+      c.kratosGregoGroup.visible = true;
+      const overlays = c.kratosGregoGroup.userData.armOverlays as THREE.Group[] | undefined;
+      if (overlays) overlays.forEach((ov) => (ov.visible = true));
+      c.facialHairMat.color.setHex(0x181412);
+      c.goateeMesh.visible = true;
+    } else {
+      c.kratosNordicoGroup.visible = true;
+      const overlays = c.kratosNordicoGroup.userData.armOverlays as THREE.Group[] | undefined;
+      if (overlays) overlays.forEach((ov) => (ov.visible = true));
+      c.kratosNordicBeardGroup.visible = true;
+    }
+    setMonsterLimbs(false, false);
   } else if (bodyVariant === 'clean') {
     setPapaProportions(false);
     setColors(primary, eye, def.humanFace === false ? eye : 0x000000);
@@ -4208,6 +4497,14 @@ export function applySkinToPapaPauRig(
         }
       }
       break;
+  }
+
+  // Ensure Kratos skins keep their exact bespoke facial hair and armor intact
+  if (isKratosSkin(skinId)) {
+    c.mustacheMesh.visible = false;
+    c.beardGroup.visible = false;
+    c.goateeMesh.visible = skinId === 'kratos_grego';
+    c.kratosNordicBeardGroup.visible = skinId === 'kratos_nordico';
   }
 }
 

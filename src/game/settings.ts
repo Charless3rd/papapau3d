@@ -13,6 +13,125 @@ export type CrosshairColorMode =
   | '#ffffff';
 export type TouchControlsMode = 'auto' | 'always' | 'off';
 
+export type KeybindActionId =
+  | 'moveUp'
+  | 'moveDown'
+  | 'moveLeft'
+  | 'moveRight'
+  | 'jump'
+  | 'dash'
+  | 'kratosLight'
+  | 'kratosHeavy'
+  | 'cycleWeapon'
+  | 'weaponWheel'
+  | 'cameraMode'
+  | 'runicLight'
+  | 'runicHeavy'
+  | 'runicSpecial'
+  | 'spartanRage'
+  | 's1'
+  | 's2'
+  | 's3'
+  | 's4'
+  | 's5'
+  | 's6'
+  | 's7'
+  | 's8'
+  | 's9'
+  | 's10';
+
+export type KeybindsMap = Record<KeybindActionId, string>;
+
+export const DEFAULT_KEYBINDS: KeybindsMap = {
+  moveUp: 'KeyW',
+  moveDown: 'KeyS',
+  moveLeft: 'KeyA',
+  moveRight: 'KeyD',
+  jump: 'Space',
+  dash: 'ShiftLeft',
+  kratosLight: 'Mouse0',
+  kratosHeavy: 'ShiftLeft',
+  cycleWeapon: 'KeyC',
+  weaponWheel: 'Tab',
+  cameraMode: 'KeyV',
+  runicLight: 'KeyQ',
+  runicHeavy: 'KeyE',
+  runicSpecial: 'KeyR',
+  spartanRage: 'KeyF',
+  s1: 'KeyQ',
+  s2: 'KeyE',
+  s3: 'KeyR',
+  s4: 'KeyF',
+  s5: 'KeyX',
+  s6: 'KeyZ',
+  s7: 'KeyG',
+  s8: 'KeyT',
+  s9: 'KeyY',
+  s10: 'KeyU',
+};
+
+export interface KeybindMetaItem {
+  id: KeybindActionId;
+  label: string;
+  desc: string;
+  group: 'movement' | 'kratos' | 'soloSkills';
+}
+
+export const KEYBIND_META: KeybindMetaItem[] = [
+  { id: 'moveUp', label: 'Mover para Frente', desc: 'Avança na direção da câmera', group: 'movement' },
+  { id: 'moveDown', label: 'Mover para Trás', desc: 'Recua o personagem', group: 'movement' },
+  { id: 'moveLeft', label: 'Mover para Esquerda', desc: 'Desloca para a esquerda', group: 'movement' },
+  { id: 'moveRight', label: 'Mover para Direita', desc: 'Desloca para a direita', group: 'movement' },
+  { id: 'jump', label: 'Pular', desc: 'Salto com física e gravidade real', group: 'movement' },
+  { id: 'dash', label: 'Bote / Esquiva', desc: 'Usado na Fase 1 sem armas', group: 'movement' },
+  { id: 'weaponWheel', label: 'Roda de Armas', desc: 'Segure para abrir a Roda / Toque para trocar', group: 'movement' },
+  { id: 'cycleWeapon', label: 'Próxima Arma', desc: 'Alterna para a arma seguinte', group: 'movement' },
+  { id: 'cameraMode', label: 'Trocar Câmera', desc: 'Alterna câmeras GTA, 1ª Pessoa e Fixas', group: 'movement' },
+
+  { id: 'kratosLight', label: 'Ataque Leve (Kratos)', desc: 'Combo rápido corpo a corpo (God of War)', group: 'kratos' },
+  { id: 'kratosHeavy', label: 'Ataque Pesado (Kratos)', desc: 'Golpe devastador com impacto e atordoamento', group: 'kratos' },
+  { id: 'runicLight', label: 'Ataque Rúnico Leve', desc: 'Habilidade rúnica rápida da arma equipada', group: 'kratos' },
+  { id: 'runicHeavy', label: 'Ataque Rúnico Pesado', desc: 'Golpe rúnico em área da arma equipada', group: 'kratos' },
+  { id: 'runicSpecial', label: 'Arremesso / Técnica', desc: 'Arremessa Leviatã/Draupnir ou Impacto Espartano', group: 'kratos' },
+  { id: 'spartanRage', label: 'Fúria Espartana', desc: 'Ativa Fúria com dano bônus e cura por golpe', group: 'kratos' },
+
+  { id: 's1', label: 'Habilidade 1 (Solo)', desc: 'Vórtice / Chuva de Balas 360°', group: 'soloSkills' },
+  { id: 's2', label: 'Habilidade 2 (Solo)', desc: 'Grito Sônico / Granadas Fragmentadas', group: 'soloSkills' },
+  { id: 's3', label: 'Habilidade 3 (Solo)', desc: 'Fúria Ancestral / Escudo de Plasma', group: 'soloSkills' },
+  { id: 's4', label: 'Habilidade 4 (Solo)', desc: 'Ímpeto Predador / Ataque Orbital', group: 'soloSkills' },
+  { id: 's5', label: 'Habilidade 5 (Solo)', desc: 'Terremoto Sísmico / Descarga PEM', group: 'soloSkills' },
+  { id: 's6', label: 'Habilidade 6 (Solo)', desc: 'Imã Cósmico / Sobrecarga Laser', group: 'soloSkills' },
+  { id: 's7', label: 'Habilidade 7 (Solo)', desc: 'Espinhos Alfa / Mísseis Guiados', group: 'soloSkills' },
+  { id: 's8', label: 'Habilidade 8 (Solo)', desc: 'Regeneração / Drones Sentinelas', group: 'soloSkills' },
+  { id: 's9', label: 'Habilidade 9 (Solo)', desc: 'Eclipse Sombrio / Buraco Negro', group: 'soloSkills' },
+  { id: 's10', label: 'Habilidade 10 (Solo)', desc: 'Rugido do Colosso / Supernova', group: 'soloSkills' },
+];
+
+export function formatKeyCodeLabel(code: string): string {
+  if (!code) return '?';
+  if (code === 'Mouse0') return 'LMB';
+  if (code === 'Mouse1') return 'MMB';
+  if (code === 'Mouse2') return 'RMB';
+  if (code === 'Space') return 'ESPAÇO';
+  if (code === 'ShiftLeft') return 'L-SHIFT';
+  if (code === 'ShiftRight') return 'R-SHIFT';
+  if (code === 'ControlLeft') return 'L-CTRL';
+  if (code === 'ControlRight') return 'R-CTRL';
+  if (code === 'AltLeft') return 'L-ALT';
+  if (code === 'AltRight') return 'R-ALT';
+  if (code === 'Tab') return 'TAB';
+  if (code === 'Enter') return 'ENTER';
+  if (code === 'Backspace') return 'BACK';
+  if (code === 'ArrowUp') return '↑';
+  if (code === 'ArrowDown') return '↓';
+  if (code === 'ArrowLeft') return '←';
+  if (code === 'ArrowRight') return '→';
+  if (code.startsWith('Key') && code.length === 4) return code.slice(3);
+  if (code.startsWith('Digit') && code.length === 6) return code.slice(5);
+  if (code.startsWith('Numpad')) return `NUM${code.slice(6)}`;
+  return code.toUpperCase().slice(0, 7);
+}
+
 export interface GraphicsSettings {
   // Gráficos & Desempenho
   potatoMode: boolean;
@@ -43,6 +162,7 @@ export interface GraphicsSettings {
   vibrationEnabled: boolean;
   floatingTextsEnabled: boolean;
   autoAdvancePhase: boolean;
+  keybinds: KeybindsMap;
 
   // Áudio
   sfxVolume: number;
@@ -85,6 +205,7 @@ export const DEFAULT_GRAPHICS_SETTINGS: GraphicsSettings = {
   vibrationEnabled: true,
   floatingTextsEnabled: true,
   autoAdvancePhase: false,
+  keybinds: { ...DEFAULT_KEYBINDS },
 
   sfxVolume: 1,
   musicVolume: 0.45,
@@ -111,10 +232,25 @@ function clampNum(val: unknown, fallback: number, min: number, max: number): num
   return Math.max(min, Math.min(max, val));
 }
 
+function sanitizeKeybinds(raw: unknown): KeybindsMap {
+  const next: KeybindsMap = { ...DEFAULT_KEYBINDS };
+  if (!raw || typeof raw !== 'object') return next;
+  const obj = raw as Record<string, unknown>;
+  for (const key of Object.keys(DEFAULT_KEYBINDS) as KeybindActionId[]) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim().length > 0 && val.length <= 24) {
+      next[key] = val.trim();
+    }
+  }
+  return next;
+}
+
 export function loadGraphicsSettings(): GraphicsSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_GRAPHICS_SETTINGS };
+    if (!raw) {
+      return { ...DEFAULT_GRAPHICS_SETTINGS, keybinds: { ...DEFAULT_KEYBINDS } };
+    }
     const parsed = JSON.parse(raw) as Partial<GraphicsSettings>;
     const cap30 = Boolean(parsed.cap30Fps);
     const fpsLimit: FpsTarget =
@@ -245,6 +381,7 @@ export function loadGraphicsSettings(): GraphicsSettings {
           ? Boolean(parsed.floatingTextsEnabled)
           : DEFAULT_GRAPHICS_SETTINGS.floatingTextsEnabled,
       autoAdvancePhase: Boolean(parsed.autoAdvancePhase),
+      keybinds: sanitizeKeybinds(parsed.keybinds),
 
       sfxVolume: clampNum(parsed.sfxVolume, DEFAULT_GRAPHICS_SETTINGS.sfxVolume, 0, 1),
       musicVolume: clampNum(parsed.musicVolume, DEFAULT_GRAPHICS_SETTINGS.musicVolume, 0, 1),
@@ -262,7 +399,7 @@ export function loadGraphicsSettings(): GraphicsSettings {
       compactHud: Boolean(parsed.compactHud),
     };
   } catch {
-    return { ...DEFAULT_GRAPHICS_SETTINGS };
+    return { ...DEFAULT_GRAPHICS_SETTINGS, keybinds: { ...DEFAULT_KEYBINDS } };
   }
 }
 

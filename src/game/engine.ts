@@ -81,6 +81,7 @@ import {
   createVolcanoSpireGroup,
   applySkinToPapaPauRig,
   syncRigWeaponVisual,
+  syncRigKratosWeapon,
   HunterType,
   PapaPauRig,
 } from './models';
@@ -92,7 +93,9 @@ import {
 import { AdminSyncPayload, MultiplayerClient } from './net';
 import {
   DEFAULT_GRAPHICS_SETTINGS,
+  DEFAULT_KEYBINDS,
   GraphicsSettings,
+  KeybindActionId,
   isMobileHardware,
   loadGraphicsSettings,
 } from './settings';
@@ -122,10 +125,25 @@ import {
   GlobalThemeId,
   HEAVY_FALLBACK_WEAPON_INDEX,
   HudSnapshot,
+  isHitscanFirearm,
+  isKratosSkin,
   ITEM_CATALOG,
   InventorySlot,
   ItemId,
+  KRATOS_WEAPON_ORDER,
+  KRATOS_WEAPONS,
+  KratosEquippedRunicsMap,
+  KratosRunicCategory,
+  KratosRunicSlot,
+  KratosUpgradeItemId,
+  KratosWeaponId,
+  createDefaultKratosLevels,
+  getKratosRunicById,
+  getKratosRunicDef,
+  getKratosWeaponStats,
   loadCustomSkinConfig,
+  loadKratosEquippedRunics,
+  saveKratosEquippedRunics,
   NetBossState,
   NetChatMessage,
   NetKillFeedEntry,
@@ -348,6 +366,14 @@ interface BulletEntity {
   knockback?: number;
   firework?: boolean;
   precisionShot?: boolean;
+  gravity?: number;
+  airBurstDist?: number;
+  distTraveled?: number;
+  bounceLeft?: number;
+  hitscanTracer?: boolean;
+  kratosWeapon?: KratosWeaponId;
+  kratosLevel?: number;
+  explosiveRadius?: number;
   mesh: THREE.Mesh;
 }
 
@@ -368,6 +394,10 @@ interface ParticleEntity {
   vz: number;
   life: number;
   maxLife: number;
+  gravity?: number;
+  growRate?: number;
+  bounceFloor?: boolean;
+  baseScale?: number;
   mesh: THREE.Mesh;
 }
 
@@ -390,6 +420,7 @@ interface RemotePlayerActor {
   customSkinSig?: string;
   ring: THREE.Mesh;
   x: number;
+  y: number;
   z: number;
   rotY: number;
   walkCycle: number;
@@ -561,6 +592,7 @@ export class PapaPau3DEngine {
   private fpWeaponSpinGroup: THREE.Object3D | null = null;
   private fpWeaponSyncedIdx = -1;
   private fpWeaponSyncedAdmin = false;
+  private fpWeaponSyncedKratos = '';
 
   private adminUnlocked = false;
   private ownerUnlocked = false;
@@ -601,9 +633,12 @@ export class PapaPau3DEngine {
   // Player state
   private player = {
     x: 0,
+    y: 0,
     z: 0,
     vx: 0,
+    vy: 0,
     vz: 0,
+    grounded: true,
     facingAngle: 0,
     aimAngle: 0,
     meters: 1.0,
@@ -613,7 +648,20 @@ export class PapaPau3DEngine {
     kills: 0,
     phase2Goal: 35,
     weaponIndex: 0,
+    kratosWeapon: 'leviathan_axe' as KratosWeaponId,
+    kratosLevels: createDefaultKratosLevels(),
+    kratosEquippedRunics: loadKratosEquippedRunics() as KratosEquippedRunicsMap,
     fireCooldown: 0,
+    kratosSwingTimer: 0,
+    kratosSwingDuration: 0.24,
+    kratosSwingCombo: 0,
+    kratosThrowCooldown: 0,
+    kratosRunics: {
+      r1: { cd: 0, maxCd: 7.5 },
+      r2: { cd: 0, maxCd: 11.0 },
+      r3: { cd: 0, maxCd: 1.0 },
+      r4: { cd: 0, maxCd: 16.0, active: 0, duration: 6.0 },
+    },
     walkCycle: 0,
     biteTimer: 0,
     invulnTimer: 0,
@@ -717,11 +765,17 @@ export class PapaPau3DEngine {
     Array<{ id: string; text: string; isAdmin: boolean; isOwner: boolean; colorCss: string; createdAt: number }>
   >();
 
-  // Shared projectile/particle geometries
+  // Shared projectile/particle geometries & explosion FX pools
   private bulletGeo = new THREE.SphereGeometry(0.45, 8, 8);
+  private tracerGeo = new THREE.BoxGeometry(0.16, 0.16, 1.0);
+  private shockwaveRingGeo = new THREE.RingGeometry(0.65, 1.0, 28);
+  private meleeSlashGeo = new THREE.RingGeometry(0.58, 1.0, 22, 1, -Math.PI * 0.44, Math.PI * 0.88);
+  private fireballGeo = new THREE.SphereGeometry(0.65, 10, 8);
   private particleGeo = new THREE.BoxGeometry(0.45, 0.45, 0.45);
   private rubbleGeo = new THREE.DodecahedronGeometry(3.2, 0);
   private rubbleMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9 });
+  private explosionRings: Array<{ mesh: THREE.Mesh; life: number; maxLife: number; endScale: number }> = [];
+  private explosionFlashes: Array<{ light: THREE.PointLight; life: number; maxLife: number; maxIntensity: number }> = [];
 
   // Input state
   private keys: Record<string, boolean> = {};
@@ -1316,6 +1370,16 @@ export class PapaPau3DEngine {
           proj.life,
           false,
           Boolean(proj.pierce),
+          {
+            gravity: proj.gravity,
+            firework: proj.firework,
+            airBurstDist: proj.airBurstDist,
+            homing: proj.homing,
+            hitscanTracer: proj.hitscan,
+            tracerLen: proj.tracerLen,
+            kratosWeapon: proj.kratosWeapon,
+            kratosLevel: proj.kratosLevel,
+          },
         );
       },
       onDamaged: (hp, damage, byName) => {
@@ -1391,7 +1455,11 @@ export class PapaPau3DEngine {
       onSkillFx: (playerId, slot, x, z, tx, tz, colorHex) => {
         if (playerId === this.netPlayerId) return;
         this.createParticles(x, 2.2, z, colorHex, 18, 22);
-        if (slot === 's4') {
+        if (slot === 'r1' || slot === 'r2' || slot === 'r3' || slot === 'r4') {
+          const fxColor = slot === 'r4' ? 0xef4444 : colorHex;
+          this.spawnShockwaveRing(tx, 0.5, tz, fxColor, slot === 'r2' ? 20 : 13, 0.35);
+          this.createParticles(tx, 2.6, tz, fxColor, slot === 'r2' ? 26 : 16, 24);
+        } else if (slot === 's4') {
           this.createParticles(tx, 3.0, tz, 0xfacc15, 22, 26);
         }
       },
@@ -3646,6 +3714,7 @@ export class PapaPau3DEngine {
           customSkinSig: nextCustomSig,
           ring,
           x: p.x,
+          y: p.y ?? 0,
           z: p.z,
           rotY: p.facingAngle,
           walkCycle: 0,
@@ -3803,9 +3872,12 @@ export class PapaPau3DEngine {
 
     this.player = {
       x: 0,
+      y: 0,
       z: 0,
       vx: 0,
+      vy: 0,
       vz: 0,
+      grounded: true,
       facingAngle: 0,
       aimAngle: 0,
       meters: 1.0,
@@ -3815,7 +3887,20 @@ export class PapaPau3DEngine {
       kills: 0,
       phase2Goal: 35,
       weaponIndex: 0,
+      kratosWeapon: 'leviathan_axe',
+      kratosLevels: createDefaultKratosLevels(),
+      kratosEquippedRunics: this.player?.kratosEquippedRunics ?? loadKratosEquippedRunics(),
       fireCooldown: 0,
+      kratosSwingTimer: 0,
+      kratosSwingDuration: 0.24,
+      kratosSwingCombo: 0,
+      kratosThrowCooldown: 0,
+      kratosRunics: {
+        r1: { cd: 0, maxCd: 7.5 },
+        r2: { cd: 0, maxCd: 11.0 },
+        r3: { cd: 0, maxCd: 1.0 },
+        r4: { cd: 0, maxCd: 16.0, active: 0, duration: 6.0 },
+      },
       walkCycle: 0,
       biteTimer: 0,
       invulnTimer: 0,
@@ -4013,8 +4098,15 @@ export class PapaPau3DEngine {
   }
 
   public setSkin(skinId: SkinId): void {
+    if (isKratosSkin(skinId) && !this.ownerUnlocked) {
+      this.sound.playHit();
+      this.addFloatingText(this.player.x, 8, this.player.z, 'SKIN KRATOS EXCLUSIVA OWNER!', '#f87171');
+      return;
+    }
     this.currentSkinId = skinId;
     applySkinToPapaPauRig(this.playerRig, skinId, this.customSkinConfig);
+    this.updateWeaponVisual();
+    this.syncCameraVisibility();
     this.emitHudSnapshot();
   }
 
@@ -4337,8 +4429,21 @@ export class PapaPau3DEngine {
   }
 
   private spawnLootDrop(fx?: number, fz?: number, forcedId?: ItemId, netId?: string): void {
-    const pool = Object.keys(ITEM_CATALOG) as ItemId[];
-    const itemId = forcedId ?? pool[Math.floor(Math.random() * pool.length)];
+    const regularPool: ItemId[] = ['medkit', 'burger', 'ammo_crate', 'relic_fang', 'relic_crown'];
+    const kratosUpgradePool: KratosUpgradeItemId[] = [
+      'chama_congelada',
+      'chama_caos',
+      'vento_draupnir',
+      'essencia_olimpo',
+    ];
+    let itemId = forcedId;
+    if (!itemId) {
+      if (this.ownerUnlocked && Math.random() < 0.34) {
+        itemId = kratosUpgradePool[Math.floor(Math.random() * kratosUpgradePool.length)];
+      } else {
+        itemId = regularPool[Math.floor(Math.random() * regularPool.length)];
+      }
+    }
     const def = ITEM_CATALOG[itemId];
     const pos =
       fx !== undefined && fz !== undefined
@@ -4536,8 +4641,12 @@ export class PapaPau3DEngine {
     }, durationMs);
   }
 
+  private isKratosActive(): boolean {
+    return this.ownerUnlocked && isKratosSkin(this.currentSkinId);
+  }
+
   private isWeaponsUnlocked(): boolean {
-    return this.gameMode === 'multiplayer' || this.phase >= 2 || this.soloWeaponsPhase1;
+    return this.gameMode === 'multiplayer' || this.phase >= 2 || this.soloWeaponsPhase1 || this.isKratosActive();
   }
 
   private tryUnlockNextPhase(): void {
@@ -4953,10 +5062,17 @@ export class PapaPau3DEngine {
 
   public setOwnerUnlocked(unlocked: boolean): void {
     this.ownerUnlocked = unlocked;
-    if (!unlocked && !this.lentAdminMinigun && WEAPONS[this.player.weaponIndex]?.adminOnly) {
-      this.player.weaponIndex = HEAVY_FALLBACK_WEAPON_INDEX;
-      this.updateWeaponVisual();
+    if (!unlocked) {
+      if (isKratosSkin(this.currentSkinId)) {
+        this.currentSkinId = 'papa_pau';
+        applySkinToPapaPauRig(this.playerRig, 'papa_pau', this.customSkinConfig);
+      }
+      if (!this.lentAdminMinigun && WEAPONS[this.player.weaponIndex]?.adminOnly) {
+        this.player.weaponIndex = HEAVY_FALLBACK_WEAPON_INDEX;
+      }
     }
+    this.updateWeaponVisual();
+    this.syncCameraVisibility();
     this.emitHudSnapshot();
   }
 
@@ -5216,12 +5332,16 @@ export class PapaPau3DEngine {
     this.addItemToInventory('ammo_crate', 2);
     this.addItemToInventory('relic_fang', 1);
     this.addItemToInventory('relic_crown', 1);
+    this.addItemToInventory('chama_congelada', 3);
+    this.addItemToInventory('chama_caos', 3);
+    this.addItemToInventory('vento_draupnir', 3);
+    this.addItemToInventory('essencia_olimpo', 3);
     if (!this.equippedRelic) {
       this.equippedRelic = 'relic_crown';
     }
     this.sound.playMilestone();
     this.createParticles(this.player.x, 2.5, this.player.z, 0xfbbf24, 20, 18);
-    this.addFloatingText(this.player.x, 8, this.player.z, 'KIT COMPLETO + RELÍQUIAS!', '#fbbf24');
+    this.addFloatingText(this.player.x, 8, this.player.z, 'KIT COMPLETO + FORJA KRATOS!', '#fbbf24');
     this.emitHudSnapshot();
   }
 
@@ -7994,7 +8114,11 @@ export class PapaPau3DEngine {
   }
 
   private isSniperEquipped(): boolean {
-    return this.isWeaponsUnlocked() && WEAPONS[this.player.weaponIndex]?.category === 'snipers';
+    return (
+      this.isWeaponsUnlocked() &&
+      !this.isKratosActive() &&
+      WEAPONS[this.player.weaponIndex]?.category === 'snipers'
+    );
   }
 
   private isAdsActive(): boolean {
@@ -8061,13 +8185,51 @@ export class PapaPau3DEngine {
   }
 
   private syncFpWeaponVisual(): void {
+    if (this.isKratosActive()) {
+      const kId = this.player.kratosWeapon;
+      const lvl = this.player.kratosLevels[kId] ?? 1;
+      const key = `${kId}_${lvl}`;
+      if (this.fpWeaponSyncedKratos === key) return;
+      this.fpWeaponSyncedKratos = key;
+      this.fpWeaponSyncedIdx = -1;
+      this.fpWeaponSpinGroup = null;
+      while (this.fpWeaponAnchor.children.length > 0) {
+        this.fpWeaponAnchor.remove(this.fpWeaponAnchor.children[0]);
+      }
+      const src = this.playerRig.ensureKratosWeaponVisual(kId, lvl);
+      const clone = src.clone();
+      clone.visible = true;
+      clone.scale.setScalar(0.58);
+      clone.rotation.set(0.28, Math.PI + 0.12, -0.15);
+      clone.position.set(0.02, -0.04, 0.05);
+      this.fpWeaponAnchor.add(clone);
+
+      const off = src.userData.offhand as THREE.Object3D | undefined;
+      if (kId === 'blades_of_chaos' && off) {
+        const offClone = off.clone();
+        offClone.visible = true;
+        offClone.scale.setScalar(0.56);
+        offClone.rotation.set(0.28, Math.PI - 0.12, 0.18);
+        offClone.position.set(-0.78, -0.05, 0.05);
+        this.fpWeaponAnchor.add(offClone);
+      }
+      return;
+    }
+
     const allowAdmin = this.canUseAdminWeapon();
     const adminIdx = this.playerRig.weaponMeshes.length - 1;
     const safeIdx =
       WEAPONS[this.player.weaponIndex]?.adminOnly && !allowAdmin
         ? HEAVY_FALLBACK_WEAPON_INDEX
         : Math.max(0, Math.min(adminIdx, this.player.weaponIndex));
-    if (this.fpWeaponSyncedIdx === safeIdx && this.fpWeaponSyncedAdmin === allowAdmin) return;
+    if (
+      this.fpWeaponSyncedKratos === '' &&
+      this.fpWeaponSyncedIdx === safeIdx &&
+      this.fpWeaponSyncedAdmin === allowAdmin
+    ) {
+      return;
+    }
+    this.fpWeaponSyncedKratos = '';
     this.fpWeaponSyncedIdx = safeIdx;
     this.fpWeaponSyncedAdmin = allowAdmin;
     this.fpWeaponSpinGroup = null;
@@ -8186,8 +8348,18 @@ export class PapaPau3DEngine {
   }
 
   private updateWeaponVisual(): void {
-    syncRigWeaponVisual(this.playerRig, this.player.weaponIndex, this.canUseAdminWeapon());
+    const armed = this.isWeaponsUnlocked();
+    this.playerRig.weaponMount.visible = armed;
+    this.aimReticleMesh.visible = this.status === 'PLAYING' && this.cameraMode !== 'first_person' && armed;
+    if (this.isKratosActive()) {
+      const kId = this.player.kratosWeapon;
+      const lvl = this.player.kratosLevels[kId] ?? 1;
+      syncRigKratosWeapon(this.playerRig, kId, lvl);
+    } else {
+      syncRigWeaponVisual(this.playerRig, this.player.weaponIndex, this.canUseAdminWeapon());
+    }
     this.fpWeaponSyncedIdx = -1;
+    this.fpWeaponSyncedKratos = '';
     if (this.cameraMode === 'first_person') {
       this.syncFpWeaponVisual();
     }
@@ -8222,8 +8394,87 @@ export class PapaPau3DEngine {
     }
   }
 
+  public selectKratosWeapon(id: KratosWeaponId): void {
+    if (!this.isKratosActive()) return;
+    this.player.kratosWeapon = id;
+    const stats = getKratosWeaponStats(id, this.player.kratosLevels[id] ?? 1);
+    this.updateWeaponVisual();
+    this.sound.playWeaponSwitch();
+    this.addFloatingText(this.player.x, 7, this.player.z, `${stats.levelName} (Nv.${stats.level})`, stats.def.colorCss);
+    this.emitHudSnapshot();
+  }
+
+  public upgradeKratosWeapon(id: KratosWeaponId): boolean {
+    if (!this.isKratosActive()) return false;
+    const curLevel = this.player.kratosLevels[id] ?? 1;
+    const def = KRATOS_WEAPONS[id];
+    if (curLevel >= def.maxLevel) {
+      this.addFloatingText(this.player.x, 7, this.player.z, 'NÍVEL MÁXIMO ALCANÇADO!', '#fde047');
+      return false;
+    }
+    const cost = def.levelCosts[curLevel - 1] ?? 1;
+    const invIdx = this.inventory.findIndex((s) => s.id === def.upgradeItemId);
+    if (invIdx < 0 || this.inventory[invIdx].qty < cost) {
+      this.sound.playHit();
+      this.addFloatingText(
+        this.player.x,
+        7,
+        this.player.z,
+        `PRECISA DE ${cost}x ${def.upgradeItemName.toUpperCase()}!`,
+        '#f87171',
+      );
+      return false;
+    }
+    this.inventory[invIdx].qty -= cost;
+    if (this.inventory[invIdx].qty <= 0) {
+      this.inventory.splice(invIdx, 1);
+    }
+    const nextLevel = curLevel + 1;
+    this.player.kratosLevels[id] = nextLevel;
+    this.player.kratosWeapon = id;
+    const stats = getKratosWeaponStats(id, nextLevel);
+    this.updateWeaponVisual();
+    this.sound.playKratosUpgrade();
+    this.screenShake = Math.max(this.screenShake, 0.9);
+    this.createParticles(this.player.x, 2.5 + this.player.y, this.player.z, def.colorHex, 24, 22);
+    this.addFloatingText(this.player.x, 9, this.player.z, `FORJADO! ${stats.levelName} Nv.${nextLevel}`, stats.def.glowCss);
+    this.emitHudSnapshot();
+    return true;
+  }
+
+  public equipKratosRunic(
+    weaponId: KratosWeaponId,
+    category: KratosRunicCategory,
+    runicId: string,
+  ): boolean {
+    if (!this.isKratosActive()) return false;
+    const found = getKratosRunicById(weaponId, runicId);
+    if (!found || found.category !== category) return false;
+    const cur = this.player.kratosEquippedRunics[weaponId];
+    if (!cur) return false;
+    cur[category] = found.id;
+    saveKratosEquippedRunics(this.player.kratosEquippedRunics);
+    this.sound.playWeaponSwitch();
+    if (this.status === 'PLAYING') {
+      this.addFloatingText(
+        this.player.x,
+        7.5 + this.player.y,
+        this.player.z,
+        `${category === 'light' ? 'RÚNICO LEVE' : 'RÚNICO PESADO'}: ${found.name.toUpperCase()}`,
+        found.colorCss,
+      );
+    }
+    this.emitHudSnapshot();
+    return true;
+  }
+
   public selectWeapon(index: number): void {
     if (!this.isWeaponsUnlocked()) return;
+    if (this.isKratosActive()) {
+      const safeK = KRATOS_WEAPON_ORDER[((index % KRATOS_WEAPON_ORDER.length) + KRATOS_WEAPON_ORDER.length) % KRATOS_WEAPON_ORDER.length];
+      this.selectKratosWeapon(safeK);
+      return;
+    }
     const allowAdminWep = this.canUseAdminWeapon();
     const maxIdx = allowAdminWep ? WEAPONS.length - 1 : REGULAR_WEAPON_MAX_INDEX;
     const clamped = Math.max(0, Math.min(maxIdx, index));
@@ -8241,6 +8492,12 @@ export class PapaPau3DEngine {
 
   public cycleWeapon(dir = 1): void {
     if (!this.isWeaponsUnlocked()) return;
+    if (this.isKratosActive()) {
+      const curIdx = KRATOS_WEAPON_ORDER.indexOf(this.player.kratosWeapon);
+      const nextIdx = (curIdx + dir + KRATOS_WEAPON_ORDER.length) % KRATOS_WEAPON_ORDER.length;
+      this.selectKratosWeapon(KRATOS_WEAPON_ORDER[nextIdx]);
+      return;
+    }
     const allowAdminWep = this.canUseAdminWeapon();
     let next = this.player.weaponIndex;
     for (let step = 0; step < WEAPONS.length; step++) {
@@ -8260,6 +8517,10 @@ export class PapaPau3DEngine {
 
   public quickSwitchWeapon(): void {
     if (!this.isWeaponsUnlocked()) return;
+    if (this.isKratosActive()) {
+      this.cycleWeapon(1);
+      return;
+    }
     const allowAdminWep = this.canUseAdminWeapon();
     const candidate = this.previousWeaponIndex;
     if (
@@ -8279,6 +8540,20 @@ export class PapaPau3DEngine {
     sk.cd = cdFactor === 0 ? 0 : Number((sk.maxCd * cdFactor).toFixed(2));
   }
 
+  public triggerJump(): void {
+    if (this.status !== 'PLAYING' || this.isSoloPaused() || (this.gameMode === 'multiplayer' && !this.netAlive)) return;
+    if (this.gameMode === 'multiplayer' && this.netFrozenTimer > 0) return;
+    if (!this.player.grounded) return;
+    const lowGrav =
+      (this.gameMode === 'multiplayer' && this.netLowGravity) ||
+      (this.gameMode === 'solo' && this.soloLowGravity);
+    this.player.vy = lowGrav ? 28 : 22;
+    this.player.grounded = false;
+    this.sound.playJump();
+    this.createParticles(this.player.x, 0.3, this.player.z, 0xcbd5e1, 6, 9);
+    this.emitHudSnapshot();
+  }
+
   public triggerDash(): void {
     if (this.status !== 'PLAYING' || this.isSoloPaused() || (this.gameMode === 'multiplayer' && !this.netAlive)) return;
     if (this.isWeaponsUnlocked()) {
@@ -8291,12 +8566,12 @@ export class PapaPau3DEngine {
     this.player.dashCooldown = 1.1 * dashCdMult;
     this.sound.playSkill('fury');
     this.triggerHaptic(18);
-    this.createParticles(this.player.x, 1.5, this.player.z, 0xf87171, 12, 18);
+    this.createParticles(this.player.x, 1.5 + this.player.y, this.player.z, 0xf87171, 12, 18);
   }
 
   public useSkill(slot: SkillSlot): void {
-    if (this.status !== 'PLAYING' || this.isSoloPaused() || (this.gameMode === 'multiplayer' && !this.netAlive)) return;
-    if (this.gameMode === 'multiplayer' && this.netFrozenTimer > 0) return;
+    if (this.gameMode === 'multiplayer') return;
+    if (this.status !== 'PLAYING' || this.isSoloPaused()) return;
     const pRadius = this.getPlayerRadius();
     const isKaijuSolo = this.gameMode === 'solo' && this.phase >= 3;
     const relicMult =
@@ -8314,7 +8589,6 @@ export class PapaPau3DEngine {
         this.sound.playSkill('vortex');
         this.addFloatingText(this.player.x, 7, this.player.z, 'CHUVA DE BALAS 360°!', '#34d399');
         this.createParticles(this.player.x, 2, this.player.z, 0xfacc15, 20, 22);
-        if (this.gameMode === 'multiplayer') this.net.sendSkill(slot);
       } else if (slot === 's2') {
         const sk = this.player.skills.grenadeRing;
         if (sk.cd > 0) return;
@@ -8322,7 +8596,7 @@ export class PapaPau3DEngine {
         this.sound.playSkill('scream');
         this.screenShake = 1.2;
         this.addFloatingText(this.player.x, 7, this.player.z, 'GRANADAS FRAGMENTADAS!', '#c084fc');
-        const gDmg = (this.gameMode === 'solo' && this.soloOneHitKill) ? 999999 : 95 * dmgScale;
+        const gDmg = this.soloOneHitKill ? 999999 : 95 * dmgScale;
         for (let i = 0; i < 10; i++) {
           const ang = (Math.PI * 2 * i) / 10;
           const bx = this.player.x + Math.sin(ang) * (pRadius + 1);
@@ -8343,23 +8617,7 @@ export class PapaPau3DEngine {
             0.85,
             1.1,
           );
-          if (this.gameMode === 'multiplayer' && i % 2 === 0) {
-            this.net.sendShoot({
-              x: bx,
-              y: 2.2,
-              z: bz,
-              vx,
-              vy: 0,
-              vz,
-              damage: Math.round(95 * dmgScale),
-              colorHex: 0xf97316,
-              explosive: true,
-              radius: 0.85,
-              life: 1.1,
-            });
-          }
         }
-        if (this.gameMode === 'multiplayer') this.net.sendSkill(slot);
       } else if (slot === 's3') {
         const sk = this.player.skills.energyShield;
         if (sk.cd > 0) return;
@@ -8369,7 +8627,6 @@ export class PapaPau3DEngine {
         this.sound.playSkill('fury');
         this.addFloatingText(this.player.x, 7, this.player.z, 'ESCUDO DE PLASMA!', '#60a5fa');
         this.createParticles(this.player.x, 2, this.player.z, 0x38bdf8, 24, 20);
-        if (this.gameMode === 'multiplayer') this.net.sendSkill(slot);
       } else if (slot === 's4') {
         const sk = this.player.skills.orbitalStrike;
         if (sk.cd > 0) return;
@@ -8394,15 +8651,6 @@ export class PapaPau3DEngine {
           const h = this.hunters[i];
           if (Math.hypot(h.x - tx, h.z - tz) <= blastRad) {
             this.registerPhase2Kill(h, i);
-          }
-        }
-        if (this.gameMode === 'multiplayer') {
-          this.net.sendSkill(slot, tx, tz);
-          for (const rp of this.remotePlayers.values()) {
-            if (!rp.state.alive) continue;
-            if (Math.hypot(rp.x - tx, rp.z - tz) <= blastRad + 4) {
-              this.net.sendHit(rp.id, 130, 'weapon');
-            }
           }
         }
         if (isKaijuSolo) {
@@ -8466,15 +8714,6 @@ export class PapaPau3DEngine {
         if (this.boss && Math.hypot(this.boss.x - this.player.x, this.boss.z - this.player.z) <= empRad + this.boss.radius) {
           this.damageBoss(this.soloOneHitKill ? 999999 : 290 * dmgScale);
         }
-        if (this.gameMode === 'multiplayer') {
-          this.net.sendSkill(slot);
-          for (const rp of this.remotePlayers.values()) {
-            if (!rp.state.alive) continue;
-            if (Math.hypot(rp.x - this.player.x, rp.z - this.player.z) <= empRad) {
-              this.net.sendHit(rp.id, 48, 'weapon');
-            }
-          }
-        }
       } else if (slot === 's6') {
         const sk = this.player.skills.overdrive;
         if (sk.cd > 0) return;
@@ -8485,7 +8724,6 @@ export class PapaPau3DEngine {
         this.screenShake = 1.2;
         this.addFloatingText(this.player.x, 8, this.player.z, 'SOBRECARGA LASER!', '#f472b6');
         this.createParticles(this.player.x, 3, this.player.z, 0xf472b6, 24, 24);
-        if (this.gameMode === 'multiplayer') this.net.sendSkill(slot);
       } else if (slot === 's7') {
         const sk = this.player.skills.homingMissiles;
         if (sk.cd > 0) return;
@@ -8497,9 +8735,8 @@ export class PapaPau3DEngine {
           const ang = (Math.PI * 2 * m) / 8 + this.player.aimAngle;
           const bx = this.player.x + Math.sin(ang) * (pRadius + 1.2);
           const bz = this.player.z + Math.cos(ang) * (pRadius + 1.2);
-          this.spawnProjectile(this.playerBullets, bx, 2.8, bz, Math.sin(ang) * 74, 0, Math.cos(ang) * 74, (this.gameMode === 'solo' && this.soloOneHitKill) ? 999999 : 130 * dmgScale, 0xfb923c, true, 0.9, 1.4);
+          this.spawnProjectile(this.playerBullets, bx, 2.8, bz, Math.sin(ang) * 74, 0, Math.cos(ang) * 74, this.soloOneHitKill ? 999999 : 130 * dmgScale, 0xfb923c, true, 0.9, 1.4);
         }
-        if (this.gameMode === 'multiplayer') this.net.sendSkill(slot);
       } else if (slot === 's8') {
         const sk = this.player.skills.sentinelDrones;
         if (sk.cd > 0) return;
@@ -8509,7 +8746,6 @@ export class PapaPau3DEngine {
         this.sound.playSkill('drones');
         this.addFloatingText(this.player.x, 8, this.player.z, 'DRONES SENTINELAS!', '#38bdf8');
         this.createParticles(this.player.x, 3, this.player.z, 0x38bdf8, 22, 18);
-        if (this.gameMode === 'multiplayer') this.net.sendSkill(slot);
       } else if (slot === 's9') {
         const sk = this.player.skills.blackHole;
         if (sk.cd > 0) return;
@@ -8522,7 +8758,6 @@ export class PapaPau3DEngine {
         this.sound.playSkill('blackhole');
         this.screenShake = 1.6;
         this.addFloatingText(sk.x, 9, sk.z, 'BURACO NEGRO!', '#a855f7');
-        if (this.gameMode === 'multiplayer') this.net.sendSkill(slot, sk.x, sk.z);
       } else if (slot === 's10') {
         const sk = this.player.skills.supernova;
         if (sk.cd > 0) return;
@@ -8567,16 +8802,7 @@ export class PapaPau3DEngine {
           }
         }
         if (this.boss && Math.hypot(this.boss.x - this.player.x, this.boss.z - this.player.z) <= novaRad + this.boss.radius) {
-          this.damageBoss((this.gameMode === 'solo' && this.soloOneHitKill) ? 999999 : 750 * dmgScale);
-        }
-        if (this.gameMode === 'multiplayer') {
-          this.net.sendSkill(slot);
-          for (const rp of this.remotePlayers.values()) {
-            if (!rp.state.alive) continue;
-            if (Math.hypot(rp.x - this.player.x, rp.z - this.player.z) <= novaRad) {
-              this.net.sendHit(rp.id, 90, 'weapon');
-            }
-          }
+          this.damageBoss(this.soloOneHitKill ? 999999 : 750 * dmgScale);
         }
       }
       this.emitHudSnapshot();
@@ -8606,7 +8832,6 @@ export class PapaPau3DEngine {
     }
 
     this.applySkillCooldown(sk);
-    if (this.gameMode === 'multiplayer') this.net.sendSkill(slot);
 
     if (key === 'vortex') {
       this.player.skills.vortex.active = this.player.skills.vortex.duration;
@@ -8629,16 +8854,8 @@ export class PapaPau3DEngine {
           }
         }
       }
-      if (this.gameMode === 'multiplayer') {
-        for (const rp of this.remotePlayers.values()) {
-          if (!rp.state.alive) continue;
-          if (Math.hypot(rp.x - this.player.x, rp.z - this.player.z) < range) {
-            this.net.sendHit(rp.id, 24, 'chomp');
-          }
-        }
-      }
       if (this.boss && Math.hypot(this.boss.x - this.player.x, this.boss.z - this.player.z) < range + this.boss.radius) {
-        this.damageBoss((this.gameMode === 'solo' && this.soloOneHitKill) ? 999999 : 320 * this.getSoloDamageMult());
+        this.damageBoss(this.soloOneHitKill ? 999999 : 320 * this.getSoloDamageMult());
       }
     } else if (key === 'fury') {
       this.player.skills.fury.active = this.player.skills.fury.duration;
@@ -8670,16 +8887,8 @@ export class PapaPau3DEngine {
           }
         }
       }
-      if (this.gameMode === 'multiplayer') {
-        for (const rp of this.remotePlayers.values()) {
-          if (!rp.state.alive) continue;
-          if (Math.hypot(rp.x - this.player.x, rp.z - this.player.z) < qRange) {
-            this.net.sendHit(rp.id, 34, 'chomp');
-          }
-        }
-      }
       if (this.boss && Math.hypot(this.boss.x - this.player.x, this.boss.z - this.player.z) < qRange + this.boss.radius) {
-        this.damageBoss((this.gameMode === 'solo' && this.soloOneHitKill) ? 999999 : 380 * this.getSoloDamageMult());
+        this.damageBoss(this.soloOneHitKill ? 999999 : 380 * this.getSoloDamageMult());
       }
     } else if (key === 'magnet') {
       this.player.skills.magnet.active = this.player.skills.magnet.duration;
@@ -8768,6 +8977,10 @@ export class PapaPau3DEngine {
       Object.values(this.player.skills).forEach((s) => {
         s.cd = 0;
       });
+      this.player.kratosRunics.r1.cd = 0;
+      this.player.kratosRunics.r2.cd = 0;
+      this.player.kratosRunics.r3.cd = 0;
+      this.player.kratosRunics.r4.cd = 0;
       this.player.skills.fury.active = 3.0;
       this.sound.playSkill('fury');
       this.createParticles(this.player.x, 2, this.player.z, 0xef4444, 18, 20);
@@ -8812,9 +9025,869 @@ export class PapaPau3DEngine {
     return true;
   }
 
+  private spawnKratosSlashVfx(
+    kId: KratosWeaponId,
+    _level: number,
+    fx: number,
+    fy: number,
+    fz: number,
+    reach: number,
+    combo: number,
+    aimAng: number,
+    heavy = false,
+  ): void {
+    const def = KRATOS_WEAPONS[kId];
+    const visualScale = this.getPlayerVisualScale();
+    const slashY = this.player.y + Math.max(1.8, visualScale * 2.1) + fy * Math.min(4, reach * 0.28);
+    const sx = this.player.x + fx * Math.max(1.6, reach * 0.28);
+    const sz = this.player.z + fz * Math.max(1.6, reach * 0.28);
+    const scaleMult = heavy ? 1.35 : 1.0;
+
+    if (kId === 'draupnir_spear') {
+      // Focused golden piercing wind thrust rings ahead of spear
+      const steps = heavy ? 3 : 2;
+      for (let step = 0; step < steps; step++) {
+        const dist = reach * (0.3 + step * 0.26);
+        const ring = new THREE.Mesh(
+          this.shockwaveRingGeo,
+          new THREE.MeshBasicMaterial({
+            color: heavy ? 0xf59e0b : step === 0 ? def.colorHex : 0xfef08a,
+            transparent: true,
+            opacity: 0.92,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          }),
+        );
+        ring.position.set(this.player.x + fx * dist, slashY, this.player.z + fz * dist);
+        ring.rotation.y = aimAng;
+        ring.scale.setScalar(heavy ? 0.85 : 0.5);
+        this.fxGroup.add(ring);
+        this.explosionRings.push({
+          mesh: ring,
+          life: 0.18 + step * 0.04,
+          maxLife: 0.18 + step * 0.04,
+          endScale: Math.max(2.6, reach * 0.28 * scaleMult),
+        });
+      }
+      this.createParticles(
+        this.player.x + fx * reach * 0.55,
+        slashY,
+        this.player.z + fz * reach * 0.55,
+        heavy ? 0xfbbf24 : 0xfde047,
+        heavy ? 15 : 9,
+        heavy ? 24 : 18,
+      );
+      return;
+    }
+
+    const arcCount = kId === 'blades_of_chaos' || heavy ? 2 : 1;
+    for (let i = 0; i < arcCount; i++) {
+      const arc = new THREE.Mesh(
+        this.meleeSlashGeo,
+        new THREE.MeshBasicMaterial({
+          color: i === 1 ? (heavy ? 0xfef08a : 0xfde047) : def.colorHex,
+          transparent: true,
+          opacity: 0.94,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      arc.position.set(sx, slashY + (i === 1 ? 0.55 : 0), sz);
+      // Orient crescent arc horizontally in front of Kratos, tilted slightly along combo swing
+      const tilt =
+        kId === 'blades_of_chaos' || heavy
+          ? (i === 0 ? 0.34 : -0.34)
+          : combo % 2 === 0
+            ? 0.24
+            : -0.22;
+      arc.rotation.order = 'YXZ';
+      arc.rotation.y = aimAng + Math.PI / 2;
+      arc.rotation.x = -Math.PI / 2 + tilt;
+      arc.scale.setScalar(heavy ? 1.05 : 0.8);
+      this.fxGroup.add(arc);
+      this.explosionRings.push({
+        mesh: arc,
+        life: heavy ? 0.24 : 0.18,
+        maxLife: heavy ? 0.24 : 0.18,
+        endScale: Math.max(4.2, reach * 0.94 * scaleMult),
+      });
+    }
+
+    this.createParticles(
+      this.player.x + fx * reach * 0.52,
+      slashY,
+      this.player.z + fz * reach * 0.52,
+      def.colorHex,
+      kId === 'blade_of_olympus' || heavy ? 16 : 9,
+      heavy ? 24 : 18,
+    );
+  }
+
+  private applyKratosMeleeHit(
+    kId: KratosWeaponId,
+    level: number,
+    reach: number,
+    arcCos: number,
+    dmg: number,
+    fx: number,
+    fy: number,
+    fz: number,
+    fullCircle = false,
+    knockbackMult = 1.0,
+    stunDuration = 0,
+  ): number {
+    const def = KRATOS_WEAPONS[kId];
+    const visualScale = this.getPlayerVisualScale();
+    const ox = this.player.x;
+    const oy = this.player.y + Math.max(1.8, visualScale * 2.0);
+    const oz = this.player.z;
+    const hitColor = def.colorHex;
+    let hitCount = 0;
+
+    for (let k = this.hunters.length - 1; k >= 0; k--) {
+      const h = this.hunters[k];
+      const dx = h.x - ox;
+      const dy = Math.max(1.6, h.radius) - oy;
+      const dz = h.z - oz;
+      const horizDist = Math.hypot(dx, dz);
+      const maxD = reach + h.radius;
+      if (horizDist > maxD || Math.abs(dy) > Math.max(6.5, reach * 0.65)) continue;
+      if (!fullCircle && horizDist > 1.2) {
+        const dot = (dx * fx + dz * fz) / horizDist;
+        if (dot < arcCos) continue;
+      }
+      hitCount++;
+      h.hp -= dmg;
+      h.hitFlash = 0.14;
+      const kbDist = horizDist || 1;
+      const kbSpeed = (kId === 'blade_of_olympus' ? 28 : kId === 'leviathan_axe' ? 22 : 14) * knockbackMult;
+      h.vx = (dx / kbDist) * kbSpeed;
+      h.vz = (dz / kbDist) * kbSpeed;
+      if (kId === 'leviathan_axe' || stunDuration > 0) {
+        h.stunTimer = Math.max(h.stunTimer, stunDuration > 0 ? stunDuration : 1.5);
+      }
+      if ((this.gameMode === 'solo' && this.soloVampireMode) || this.player.kratosRunics.r4.active > 0) {
+        this.player.hp = Math.min(this.player.maxHp, this.player.hp + (this.player.kratosRunics.r4.active > 0 ? 10 : 14));
+      }
+      this.createParticles(h.x, 2.2, h.z, hitColor, 8, 16);
+      if (h.hp <= 0) this.registerPhase2Kill(h, k);
+    }
+
+    if (this.gameMode === 'solo' && this.phase >= 3) {
+      for (let vi = this.vehicles.length - 1; vi >= 0; vi--) {
+        const v = this.vehicles[vi];
+        const vy = v.type === 'jet' ? 14 : v.type === 'attack_heli' ? 11 : 2.5;
+        const dx = v.x - ox;
+        const dy = vy - oy;
+        const dz = v.z - oz;
+        const horizDist = Math.hypot(dx, dz);
+        if (horizDist > reach + v.radius + 1.5) continue;
+        if (Math.abs(dy) > Math.max(7.5, reach * 0.72) && fy < 0.25) continue;
+        if (!fullCircle && horizDist > 2.0) {
+          const dot = (dx * fx + dz * fz) / horizDist;
+          if (dot < arcCos) continue;
+        }
+        hitCount++;
+        v.hp -= dmg * this.furyMultiplier;
+        v.hitFlash = 0.14;
+        this.createParticles(v.x, vy, v.z, hitColor, 10, 18);
+        if (v.hp <= 0) this.destroyVehicle(v, vi);
+      }
+    }
+
+    const isSwarmMode =
+      this.gameMode === 'solo' &&
+      this.phase >= 3 &&
+      PHASE_META[this.phase].objectiveMode === 'devour_swarm';
+    if (isSwarmMode) {
+      for (let si = this.sponges.length - 1; si >= 0; si--) {
+        const s = this.sponges[si];
+        const dx = s.x - ox;
+        const dz = s.z - oz;
+        const horizDist = Math.hypot(dx, dz);
+        if (horizDist > reach + s.radius + 1) continue;
+        if (!fullCircle && horizDist > 1.5 && (dx * fx + dz * fz) / horizDist < arcCos) continue;
+        hitCount++;
+        this.createParticles(s.x, 3.2, s.z, 0x34d399, 12, 18);
+        this.actorsGroup.remove(s.mesh);
+        this.sponges.splice(si, 1);
+        this.player.kills++;
+        this.furyMultiplier = Number((this.furyMultiplier + 0.08).toFixed(2));
+        this.sound.playEat(6);
+        this.advancePhaseObjective(1);
+      }
+    }
+
+    if (this.gameMode === 'solo' && (this.phase >= 3 || kId === 'blade_of_olympus')) {
+      for (const b of this.buildings) {
+        if (b.demolished) continue;
+        const dx = b.x - ox;
+        const dz = b.z - oz;
+        const horizDist = Math.hypot(dx, dz);
+        if (horizDist > reach + b.trunkRadius) continue;
+        if (!fullCircle && horizDist > b.trunkRadius + 1.5 && (dx * fx + dz * fz) / horizDist < arcCos) continue;
+        if (this.phase >= 3) {
+          hitCount++;
+          this.demolishBuilding(b);
+        }
+      }
+    }
+
+    if (this.boss) {
+      const dx = this.boss.x - ox;
+      const dz = this.boss.z - oz;
+      const horizDist = Math.hypot(dx, dz);
+      const bossY = Math.max(3.5, this.boss.radius * 0.72);
+      const dy = bossY - oy;
+      if (
+        horizDist <= reach + this.boss.radius + 2.0 &&
+        Math.abs(dy) <= Math.max(9, reach * 0.85) &&
+        (fullCircle || horizDist <= this.boss.radius + 2.0 || (dx * fx + dz * fz) / (horizDist || 1) >= arcCos)
+      ) {
+        hitCount++;
+        this.createParticles(this.boss.x, bossY, this.boss.z, hitColor, 12, 20);
+        this.damageBoss(dmg * 0.95);
+      }
+    }
+
+    if (this.gameMode === 'multiplayer') {
+      for (const rp of this.remotePlayers.values()) {
+        if (!rp.state.alive) continue;
+        const rRad = this.getPlayerRadiusFor(1, rp.state.meters);
+        const dx = rp.x - ox;
+        const dy = (rp.y || 0) - this.player.y;
+        const dz = rp.z - oz;
+        const horizDist = Math.hypot(dx, dz);
+        if (horizDist > reach + rRad + 1.5 || Math.abs(dy) > Math.max(6.5, reach * 0.65)) continue;
+        if (!fullCircle && horizDist > rRad + 1.2 && (dx * fx + dz * fz) / horizDist < arcCos) continue;
+        hitCount++;
+        this.createParticles(rp.x, (rp.y || 0) + 2.2, rp.z, hitColor, 10, 18);
+        this.net.sendHit(rp.id, Math.round(dmg), 'weapon');
+      }
+    }
+
+    if (hitCount > 0 || fullCircle || kId === 'blade_of_olympus' || (kId === 'leviathan_axe' && level >= 2)) {
+      const impactX = ox + fx * Math.min(reach * 0.55, 8.5);
+      const impactZ = oz + fz * Math.min(reach * 0.55, 8.5);
+      if (hitCount > 0 || fullCircle) {
+        this.spawnShockwaveRing(
+          fullCircle ? ox : impactX,
+          0.35 + this.player.y,
+          fullCircle ? oz : impactZ,
+          hitColor,
+          Math.max(4.5, (fullCircle ? reach : reach * 0.65)),
+          0.26,
+        );
+        this.screenShake = Math.max(this.screenShake, fullCircle ? 0.95 : 0.42);
+      }
+    }
+
+    return hitCount;
+  }
+
+  private fireKratosWeapon(attackKind: 'light' | 'heavy' = 'light'): void {
+    const kId = this.player.kratosWeapon;
+    const lvl = this.player.kratosLevels[kId] ?? 1;
+    const stats = getKratosWeaponStats(kId, lvl);
+    const def = stats.def;
+    const isHeavy = attackKind === 'heavy';
+    const rageActive = this.player.kratosRunics.r4.active > 0;
+
+    const overdriveActive = this.gameMode === 'solo' && this.player.skills.overdrive.active > 0;
+    const cooldownMult =
+      (overdriveActive ? 0.55 : 1.0) *
+      (rageActive ? 0.7 : 1.0) *
+      (isHeavy ? 1.55 : 1.0) *
+      (this.gameMode === 'solo' && this.soloUnlimitedDash ? 0.6 : 1.0);
+    this.player.fireCooldown = stats.cooldown * cooldownMult;
+    const swingDur = Math.min(isHeavy ? 0.38 : 0.28, Math.max(0.14, this.player.fireCooldown * 0.88));
+    this.player.kratosSwingTimer = swingDur;
+    this.player.kratosSwingDuration = swingDur;
+    this.player.kratosSwingCombo = (this.player.kratosSwingCombo + 1) % 3;
+
+    this.sound.playKratosAttack(kId, isHeavy);
+    this.fpRecoil = isHeavy ? 1.35 : 0.85;
+    this.triggerHaptic(isHeavy ? 26 : 14);
+
+    const isFpsAim = this.cameraMode === 'first_person' && !(this.gameMode === 'solo' && this.soloAutoAim);
+    const visualScale = this.getPlayerVisualScale();
+    const baseAng = this.player.aimAngle;
+    let fx = Math.sin(baseAng);
+    let fy = 0;
+    let fz = Math.cos(baseAng);
+    if (isFpsAim) {
+      this.camera.getWorldDirection(_v3A);
+      fx = _v3A.x;
+      fy = _v3A.y;
+      fz = _v3A.z;
+    }
+
+    const reach = stats.meleeReach * Math.max(1, visualScale * 0.72) * (isHeavy ? 1.28 : 1.0);
+    const relicMult =
+      (this.equippedRelic === 'relic_crown' ? 1.35 : 1.0) *
+      (rageActive ? 1.6 : 1.0) *
+      (isHeavy ? 1.85 : 1.0) *
+      this.getSoloDamageMult();
+    const dmg =
+      this.gameMode === 'solo' && this.soloOneHitKill ? 999999 : stats.damage * relicMult;
+
+    this.muzzleFlashLight.color.setHex(rageActive ? 0xef4444 : def.colorHex);
+    this.muzzleFlashLight.intensity = isHeavy ? 9.5 : 6.2;
+    this.muzzleFlashLight.position.set(
+      this.player.x + fx * Math.max(2, reach * 0.35),
+      this.player.y + 2.8,
+      this.player.z + fz * Math.max(2, reach * 0.35),
+    );
+    this.muzzleFlashTimer = isHeavy ? 0.12 : 0.08;
+
+    this.spawnKratosSlashVfx(kId, lvl, fx, fy, fz, reach, this.player.kratosSwingCombo, baseAng, isHeavy);
+    const arcCos = isHeavy ? Math.min(def.meleeArcCos, -0.15) : def.meleeArcCos;
+    const hitCount = this.applyKratosMeleeHit(
+      kId,
+      lvl,
+      reach,
+      arcCos,
+      dmg,
+      fx,
+      fy,
+      fz,
+      false,
+      isHeavy ? 1.55 : 1.0,
+      isHeavy ? 2.2 : 0,
+    );
+    if (isHeavy) {
+      this.screenShake = Math.max(this.screenShake, 0.85);
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.042);
+      const impX = this.player.x + fx * reach * 0.55;
+      const impZ = this.player.z + fz * reach * 0.55;
+      this.spawnShockwaveRing(impX, 0.35 + this.player.y, impZ, rageActive ? 0xef4444 : def.colorHex, Math.max(7.5, reach * 0.72), 0.3);
+      if (hitCount > 0) {
+        this.addFloatingText(impX, 6.2 + this.player.y, impZ, 'GOLPE PESADO!', '#fbbf24');
+      }
+    }
+    if (rageActive && hitCount > 0) {
+      this.player.hp = Math.min(this.player.maxHp, this.player.hp + 8);
+    }
+  }
+
+  public triggerKratosLightAttack(): void {
+    if (this.status !== 'PLAYING' || this.isSoloPaused()) return;
+    if (this.gameMode === 'multiplayer' && (!this.netAlive || this.netFrozenTimer > 0)) return;
+    if (!this.isKratosActive() || !this.isWeaponsUnlocked() || this.player.fireCooldown > 0) return;
+    this.fireKratosWeapon('light');
+  }
+
+  public triggerKratosHeavyAttack(): void {
+    if (this.status !== 'PLAYING' || this.isSoloPaused()) return;
+    if (this.gameMode === 'multiplayer' && (!this.netAlive || this.netFrozenTimer > 0)) return;
+    if (!this.isKratosActive() || !this.isWeaponsUnlocked() || this.player.fireCooldown > 0) return;
+    this.fireKratosWeapon('heavy');
+  }
+
+  public useKratosRunic(slot: KratosRunicSlot): void {
+    if (this.status !== 'PLAYING' || this.isSoloPaused()) return;
+    if (this.gameMode === 'multiplayer' && (!this.netAlive || this.netFrozenTimer > 0)) return;
+    if (!this.isKratosActive()) return;
+
+    const kId = this.player.kratosWeapon;
+    const lvl = this.player.kratosLevels[kId] ?? 1;
+    const stats = getKratosWeaponStats(kId, lvl);
+    const meta = getKratosRunicDef(kId, slot, this.player.kratosEquippedRunics);
+    const runicState = this.player.kratosRunics[slot];
+    if (runicState.cd > 0) return;
+
+    const rageActive = this.player.kratosRunics.r4.active > 0;
+    const cdFactor =
+      (this.gameMode === 'solo' && this.noCooldownMode ? 0 : 1) *
+      (this.gameMode === 'solo' ? this.soloSkillCdMult : 1) *
+      (rageActive && slot !== 'r4' ? 0.72 : 1.0);
+    runicState.maxCd = meta.cd;
+    runicState.cd = cdFactor === 0 ? 0 : Number((meta.cd * cdFactor).toFixed(2));
+
+    const visualScale = this.getPlayerVisualScale();
+    const baseAng = this.player.aimAngle;
+    const fx = Math.sin(baseAng);
+    const fz = Math.cos(baseAng);
+    const relicMult =
+      (this.equippedRelic === 'relic_crown' ? 1.35 : 1.0) *
+      (rageActive ? 1.5 : 1.0) *
+      this.getSoloDamageMult();
+    const baseDmg =
+      this.gameMode === 'solo' && this.soloOneHitKill ? 999999 : stats.damage * relicMult;
+
+    if (slot === 'r3') {
+      this.player.kratosThrowCooldown = 0;
+      this.triggerKratosSpecial();
+      if (this.gameMode === 'multiplayer') {
+        this.net.sendSkill('r3', this.player.x + fx * 14, this.player.z + fz * 14);
+      }
+      return;
+    }
+
+    this.sound.playKratosRunic(kId, slot);
+    this.triggerHaptic(slot === 'r2' || slot === 'r4' ? 32 : 22);
+
+    if (slot === 'r4') {
+      this.player.kratosRunics.r4.active = this.player.kratosRunics.r4.duration;
+      this.player.hp = Math.min(this.player.maxHp, this.player.hp + 30);
+      this.screenShake = Math.max(this.screenShake, 1.45);
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.05);
+      this.player.kratosSwingTimer = 0.34;
+      this.player.kratosSwingDuration = 0.34;
+      this.addFloatingText(this.player.x, 8.5 + this.player.y, this.player.z, 'FÚRIA ESPARTANA!', '#f87171');
+      this.createParticles(this.player.x, 2.5 + this.player.y, this.player.z, 0xef4444, 28, 26);
+      this.spawnShockwaveRing(this.player.x, 0.45 + this.player.y, this.player.z, 0xef4444, 18, 0.38);
+      this.applyKratosMeleeHit(kId, lvl, 16 * Math.max(1, visualScale * 0.72), -1, baseDmg * 1.4, fx, 0, fz, true, 1.6, 2.0);
+      if (this.gameMode === 'multiplayer') {
+        this.net.sendSkill('r4', this.player.x, this.player.z);
+      }
+      this.emitHudSnapshot();
+      return;
+    }
+
+    // slot === 'r1' (Rúnico Leve equipado) or slot === 'r2' (Rúnico Pesado equipado)
+    const isHeavy = slot === 'r2';
+    const swingDur = isHeavy ? 0.42 : 0.34;
+    this.player.kratosSwingTimer = swingDur;
+    this.player.kratosSwingDuration = swingDur;
+    this.player.kratosSwingCombo = (this.player.kratosSwingCombo + 1) % 3;
+    this.fpRecoil = isHeavy ? 1.5 : 1.15;
+    this.screenShake = Math.max(this.screenShake, isHeavy ? 1.55 : 0.95);
+    this.hitstopTimer = Math.max(this.hitstopTimer, isHeavy ? 0.06 : 0.04);
+
+    const archetype = meta.archetype ?? (isHeavy ? 'slam' : 'wave');
+    const dmgMult = meta.damageMult ?? (isHeavy ? 3.05 : 2.15);
+    const stunDur = meta.stunDuration ?? (isHeavy ? 3.2 : 2.3);
+    const kbMult = meta.knockbackMult ?? (isHeavy ? 1.85 : 1.4);
+    const scaleFactor = Math.max(1, visualScale * 0.76);
+    const reach = stats.meleeReach * scaleFactor * (isHeavy ? 1.68 : 1.38);
+    const targetX = this.player.x + fx * Math.min(12, reach * 0.38);
+    const targetZ = this.player.z + fz * Math.min(12, reach * 0.38);
+
+    this.addFloatingText(this.player.x, (isHeavy ? 9.0 : 7.6) + this.player.y, this.player.z, `${meta.name.toUpperCase()}!`, meta.colorCss);
+    this.spawnKratosSlashVfx(kId, lvl, fx, 0, fz, reach, 0, baseAng, true);
+
+    if (archetype === 'spin' || archetype === 'slam' || archetype === 'siphon') {
+      this.spawnKratosSlashVfx(kId, lvl, -fx, 0, -fz, reach, 1, baseAng + Math.PI, true);
+    }
+
+    if (archetype === 'dash') {
+      this.player.dashTimer = 0.25;
+      this.spawnShockwaveRing(this.player.x, 0.42 + this.player.y, this.player.z, meta.colorHex, reach * 0.85, 0.3);
+      this.createParticles(targetX, 2.4 + this.player.y, targetZ, meta.colorHex, 26, 26);
+    } else if (archetype === 'vortex') {
+      // Pull nearby non-boss enemies inward cleanly before blasting
+      for (const h of this.hunters) {
+        const d = Math.hypot(targetX - h.x, targetZ - h.z);
+        if (d > 1.5 && d <= reach * 1.15) {
+          h.x += ((targetX - h.x) / d) * Math.min(6, d * 0.45);
+          h.z += ((targetZ - h.z) / d) * Math.min(6, d * 0.45);
+        }
+      }
+      this.spawnShockwaveRing(targetX, 0.45 + this.player.y, targetZ, meta.colorHex, reach, 0.45);
+      this.spawnShockwaveRing(targetX, 1.4 + this.player.y, targetZ, meta.colorHex, reach * 0.6, 0.35);
+      this.createParticles(targetX, 2.6 + this.player.y, targetZ, meta.colorHex, 34, 24);
+    } else if (archetype === 'rain') {
+      for (let r = 0; r < 5; r++) {
+        const a = (Math.PI * 2 * r) / 5 + baseAng;
+        const dist = 4 + r * 2.2;
+        const rx = targetX + Math.sin(a) * dist;
+        const rz = targetZ + Math.cos(a) * dist;
+        this.spawnShockwaveRing(rx, 0.45 + this.player.y, rz, meta.colorHex, reach * 0.55, 0.42);
+        this.createParticles(rx, 3.2 + this.player.y, rz, meta.colorHex, 14, 26);
+      }
+    } else if (archetype === 'siphon') {
+      this.clearBullets(this.enemyBullets);
+      this.spawnShockwaveRing(this.player.x, 0.5 + this.player.y, this.player.z, meta.colorHex, reach, 0.45);
+      this.createParticles(this.player.x, 2.5 + this.player.y, this.player.z, meta.colorHex, 36, 26);
+      const healAmt = 40;
+      this.player.hp = Math.min(this.player.maxHp, this.player.hp + healAmt);
+      this.addFloatingText(this.player.x, 6.2 + this.player.y, this.player.z, `+${healAmt} HP SAGRADO`, '#93c5fd');
+    } else {
+      this.spawnShockwaveRing(
+        archetype === 'slam' ? targetX : this.player.x,
+        0.45 + this.player.y,
+        archetype === 'slam' ? targetZ : this.player.z,
+        meta.colorHex,
+        reach * (isHeavy ? 1.0 : 0.9),
+        isHeavy ? 0.42 : 0.32,
+      );
+      this.createParticles(targetX, 2.4 + this.player.y, targetZ, meta.colorHex, isHeavy ? 34 : 24, isHeavy ? 28 : 24);
+    }
+
+    if (archetype === 'barrage' || archetype === 'throw' || archetype === 'beam') {
+      const count = archetype === 'beam' ? 3 : archetype === 'throw' ? 3 : 5;
+      const spreadStep = archetype === 'beam' ? 0.045 : archetype === 'throw' ? 0.14 : 0.16;
+      const half = Math.floor(count / 2);
+      for (let i = -half; i <= half; i++) {
+        const ang = baseAng + i * spreadStep;
+        const speed = stats.projectileSpeed * (archetype === 'beam' ? 1.25 : 1.0);
+        const vx = Math.sin(ang) * speed;
+        const vz = Math.cos(ang) * speed;
+        const bx = this.player.x + Math.sin(ang) * (this.getPlayerRadius() + 1.1);
+        const bz = this.player.z + Math.cos(ang) * (this.getPlayerRadius() + 1.1);
+        this.spawnProjectile(
+          this.playerBullets,
+          bx,
+          2.6 + this.player.y,
+          bz,
+          vx,
+          archetype === 'throw' ? 1.4 : 0.4,
+          vz,
+          baseDmg * (isHeavy ? 1.35 : 0.95),
+          meta.colorHex,
+          true,
+          stats.def.projectileRadius * (isHeavy ? 1.25 : 1.05),
+          1.15,
+          false,
+          true,
+          { gravity: archetype === 'throw' ? 4 : 0, kratosWeapon: kId, kratosLevel: lvl },
+        );
+        if (this.gameMode === 'multiplayer') {
+          this.net.sendShoot({
+            x: bx,
+            y: 2.6 + this.player.y,
+            z: bz,
+            vx,
+            vy: archetype === 'throw' ? 1.4 : 0.4,
+            vz,
+            damage: Math.round(baseDmg * (isHeavy ? 1.35 : 0.95)),
+            colorHex: meta.colorHex,
+            explosive: true,
+            pierce: true,
+            gravity: archetype === 'throw' ? 4 : 0,
+            kratosWeapon: kId,
+            kratosLevel: lvl,
+            radius: stats.def.projectileRadius * (isHeavy ? 1.25 : 1.05),
+            life: 1.15,
+          });
+        }
+      }
+    }
+
+    const fullCircle =
+      archetype === 'spin' ||
+      archetype === 'slam' ||
+      archetype === 'vortex' ||
+      archetype === 'siphon' ||
+      archetype === 'rain' ||
+      isHeavy;
+    this.applyKratosMeleeHit(
+      kId,
+      lvl,
+      reach,
+      fullCircle ? -1 : 0.2,
+      baseDmg * dmgMult,
+      fx,
+      0,
+      fz,
+      fullCircle,
+      kbMult,
+      stunDur,
+    );
+    if (this.gameMode === 'multiplayer') {
+      this.net.sendSkill(slot, targetX, targetZ);
+    }
+    this.emitHudSnapshot();
+  }
+
+  public triggerKratosSpecial(): void {
+    if (this.status !== 'PLAYING' || this.isSoloPaused() || (this.gameMode === 'multiplayer' && !this.netAlive)) return;
+    if (!this.isKratosActive() || this.player.kratosThrowCooldown > 0) return;
+
+    const kId = this.player.kratosWeapon;
+    const lvl = this.player.kratosLevels[kId] ?? 1;
+    const stats = getKratosWeaponStats(kId, lvl);
+    const def = stats.def;
+
+    this.player.kratosThrowCooldown = def.throwable ? 0.55 : 0.72;
+    this.player.kratosSwingTimer = 0.26;
+    this.player.kratosSwingDuration = 0.26;
+    this.sound.playKratosAttack(kId);
+    this.fpRecoil = 1.0;
+
+    const isFpsAim = this.cameraMode === 'first_person' && !(this.gameMode === 'solo' && this.soloAutoAim);
+    const visualScale = this.getPlayerVisualScale();
+    const rageActive = this.player.kratosRunics.r4.active > 0;
+    const relicMult =
+      (this.equippedRelic === 'relic_crown' ? 1.35 : 1.0) *
+      (rageActive ? 1.5 : 1.0) *
+      this.getSoloDamageMult();
+    const dmg =
+      this.gameMode === 'solo' && this.soloOneHitKill ? 999999 : stats.damage * relicMult;
+
+    if (!def.throwable) {
+      // Blades of Chaos / Blade of Olympus: Spartan Dash Slam (100% corpo a corpo)
+      this.player.dashTimer = 0.22;
+      const fx = Math.sin(this.player.aimAngle);
+      const fz = Math.cos(this.player.aimAngle);
+      const slamReach = stats.meleeReach * Math.max(1, visualScale * 0.78) * 1.15;
+      this.createParticles(this.player.x, 1.8 + this.player.y, this.player.z, def.colorHex, 16, 22);
+      this.applyKratosMeleeHit(kId, lvl, slamReach, -1, dmg * 1.35, fx, 0, fz, true, 1.35, 1.5);
+      return;
+    }
+
+    // Leviathan Axe & Draupnir Spear: Lore-accurate ranged throw on Shift!
+    const lowGrav =
+      (this.gameMode === 'multiplayer' && this.netLowGravity) ||
+      (this.gameMode === 'solo' && this.soloLowGravity);
+    const hoverY = this.player.y + (lowGrav && this.player.grounded ? 0.65 + Math.abs(Math.sin(this.elapsed * 3.5)) * 1.15 : 0);
+    if (isFpsAim) {
+      this.camera.getWorldDirection(_v3A);
+    }
+
+    const muzzleDist = isFpsAim ? Math.max(1.2, visualScale * 0.9) : this.getPlayerRadius() * 1.15;
+    const baseAng = this.player.aimAngle;
+    const muzzleY = isFpsAim
+      ? hoverY + visualScale * 2.85
+      : hoverY + (this.gameMode === 'solo' && this.phase >= 3 ? 5.2 : 2.6);
+
+    let vx: number;
+    let vy: number;
+    let vz: number;
+    let bx: number;
+    let by = muzzleY;
+    let bz: number;
+    if (isFpsAim) {
+      let dx = _v3A.x;
+      let dy = _v3A.y + (def.gravity > 0 ? 0.04 : 0);
+      let dz = _v3A.z;
+      const len = Math.hypot(dx, dy, dz) || 1;
+      dx /= len;
+      dy /= len;
+      dz /= len;
+      bx = this.camera.position.x + dx * muzzleDist;
+      by = this.camera.position.y + dy * muzzleDist;
+      bz = this.camera.position.z + dz * muzzleDist;
+      vx = dx * stats.projectileSpeed;
+      vy = dy * stats.projectileSpeed;
+      vz = dz * stats.projectileSpeed;
+    } else {
+      bx = this.player.x + Math.sin(baseAng) * muzzleDist;
+      bz = this.player.z + Math.cos(baseAng) * muzzleDist;
+      vx = Math.sin(baseAng) * stats.projectileSpeed;
+      vy = def.gravity > 0 ? def.gravity * 0.42 : 0;
+      vz = Math.cos(baseAng) * stats.projectileSpeed;
+    }
+
+    this.spawnProjectile(
+      this.playerBullets,
+      bx,
+      by,
+      bz,
+      vx,
+      vy,
+      vz,
+      dmg,
+      def.colorHex,
+      true,
+      def.projectileRadius,
+      def.life,
+      false,
+      def.pierce,
+      {
+        gravity: def.gravity,
+        kratosWeapon: kId,
+        kratosLevel: lvl,
+        explosiveRadius: stats.explosiveRadius,
+      },
+    );
+    if (this.gameMode === 'multiplayer') {
+      this.net.sendShoot({
+        x: bx,
+        y: by,
+        z: bz,
+        vx,
+        vy,
+        vz,
+        damage: Math.round(dmg),
+        colorHex: def.colorHex,
+        explosive: true,
+        pierce: def.pierce,
+        gravity: def.gravity,
+        kratosWeapon: kId,
+        kratosLevel: lvl,
+        radius: def.projectileRadius,
+        life: def.life,
+      });
+    }
+  }
+
+  private raycastPlayerHitscan(
+    ox: number,
+    oy: number,
+    oz: number,
+    dx: number,
+    dy: number,
+    dz: number,
+    maxDist: number,
+    dmg: number,
+    pierce: boolean,
+    precisionShot: boolean,
+    knockback?: number,
+    emp?: boolean,
+  ): { hitDist: number; hitX: number; hitY: number; hitZ: number } {
+    type RayHit = {
+      dist: number;
+      kind: 'hunter' | 'vehicle' | 'sponge' | 'boss' | 'remote';
+      index: number;
+      id?: string;
+      hx: number;
+      hy: number;
+      hz: number;
+    };
+    const hits: RayHit[] = [];
+
+    const checkSphere = (
+      tx: number,
+      ty: number,
+      tz: number,
+      r: number,
+      kind: RayHit['kind'],
+      index: number,
+      id?: string,
+    ) => {
+      const rx = tx - ox;
+      const ry = ty - oy;
+      const rz = tz - oz;
+      const proj = rx * dx + ry * dy + rz * dz;
+      if (proj < 0 || proj > maxDist) return;
+      const hx = ox + dx * proj;
+      const hy = oy + dy * proj;
+      const hz = oz + dz * proj;
+      const perpSq = (tx - hx) * (tx - hx) + (ty - hy) * (ty - hy) + (tz - hz) * (tz - hz);
+      if (perpSq <= r * r) {
+        hits.push({ dist: proj, kind, index, id, hx, hy, hz });
+      }
+    };
+
+    for (let i = 0; i < this.hunters.length; i++) {
+      const h = this.hunters[i];
+      const hy = h.type === 'drone' ? 3.2 : Math.max(1.8, h.radius * 1.15);
+      checkSphere(h.x, hy, h.z, h.radius + 0.55, 'hunter', i);
+    }
+
+    if (this.gameMode === 'solo' && this.phase >= 3) {
+      for (let i = 0; i < this.vehicles.length; i++) {
+        const v = this.vehicles[i];
+        const vy = v.type === 'jet' ? 14 : v.type === 'attack_heli' ? 11 : v.type === 'mecha' ? 3.6 : 2.2;
+        checkSphere(v.x, vy, v.z, v.radius + 0.85, 'vehicle', i);
+      }
+    }
+
+    const isSwarmMode =
+      this.gameMode === 'solo' &&
+      this.phase >= 3 &&
+      PHASE_META[this.phase].objectiveMode === 'devour_swarm';
+    if (isSwarmMode) {
+      for (let i = 0; i < this.sponges.length; i++) {
+        const s = this.sponges[i];
+        checkSphere(s.x, 2.2, s.z, s.radius + 0.6, 'sponge', i);
+      }
+    }
+
+    if (this.gameMode === 'multiplayer') {
+      for (const rp of this.remotePlayers.values()) {
+        if (!rp.state.alive) continue;
+        const rRad = this.getPlayerRadiusFor(1, rp.state.meters);
+        checkSphere(rp.x, (rp.y || 0) + Math.max(1.8, rRad * 0.9), rp.z, rRad + 0.5, 'remote', 0, rp.id);
+      }
+    }
+
+    if (this.boss) {
+      checkSphere(this.boss.x, Math.max(3.5, this.boss.radius * 0.72), this.boss.z, this.boss.radius + 0.65, 'boss', 0);
+    }
+
+    hits.sort((a, b) => a.dist - b.dist);
+    const chosen = pierce ? hits : hits.slice(0, 1);
+
+    const deadHunters: number[] = [];
+    const deadVehicles: number[] = [];
+    const deadSponges: number[] = [];
+
+    for (const hit of chosen) {
+      this.createParticles(
+        hit.hx,
+        Math.max(0.8, hit.hy),
+        hit.hz,
+        precisionShot ? 0x34d399 : 0xfacc15,
+        precisionShot ? 9 : 5,
+        14,
+      );
+      if (hit.kind === 'hunter') {
+        const h = this.hunters[hit.index];
+        if (!h) continue;
+        const shieldReduced = h.type === 'riot_shield' && !pierce ? 0.45 : 1.0;
+        h.hp -= dmg * shieldReduced;
+        h.hitFlash = 0.1;
+        if (this.gameMode === 'solo' && this.soloVampireMode) {
+          this.player.hp = Math.min(this.player.maxHp, this.player.hp + 12);
+        }
+        if (emp) h.stunTimer = Math.max(h.stunTimer, 2.2);
+        if (knockback && knockback > 0) {
+          const d = Math.hypot(h.x - ox, h.z - oz) || 1;
+          h.vx = ((h.x - ox) / d) * knockback;
+          h.vz = ((h.z - oz) / d) * knockback;
+        }
+        if (precisionShot) this.addFloatingText(h.x, 5.2, h.z, 'PRECISÃO!', '#34d399');
+        if (h.hp <= 0) deadHunters.push(hit.index);
+      } else if (hit.kind === 'vehicle') {
+        const v = this.vehicles[hit.index];
+        if (!v) continue;
+        v.hp -= dmg * this.furyMultiplier;
+        v.hitFlash = 0.12;
+        if (precisionShot) this.addFloatingText(v.x, 5.5, v.z, 'PRECISÃO!', '#34d399');
+        if (v.hp <= 0) deadVehicles.push(hit.index);
+      } else if (hit.kind === 'sponge') {
+        deadSponges.push(hit.index);
+      } else if (hit.kind === 'boss' && this.boss) {
+        if (precisionShot) this.addFloatingText(this.boss.x, 8, this.boss.z, 'TIRO DE PRECISÃO!', '#34d399');
+        this.damageBoss(dmg);
+      } else if (hit.kind === 'remote' && hit.id) {
+        this.net.sendHit(hit.id, Math.round(dmg), 'weapon');
+      }
+    }
+
+    deadHunters.sort((a, b) => b - a).forEach((idx) => {
+      const h = this.hunters[idx];
+      if (h) this.registerPhase2Kill(h, idx);
+    });
+    deadVehicles.sort((a, b) => b - a).forEach((idx) => {
+      const v = this.vehicles[idx];
+      if (v) this.destroyVehicle(v, idx);
+    });
+    deadSponges.sort((a, b) => b - a).forEach((idx) => {
+      const s = this.sponges[idx];
+      if (s) {
+        this.createParticles(s.x, 3.2, s.z, 0x34d399, 14, 18);
+        this.actorsGroup.remove(s.mesh);
+        this.sponges.splice(idx, 1);
+        this.player.kills++;
+        this.furyMultiplier = Number((this.furyMultiplier + 0.08).toFixed(2));
+        this.sound.playEat(6);
+        this.advancePhaseObjective(1);
+      }
+    });
+
+    if (!pierce && chosen.length > 0) {
+      const first = chosen[0];
+      return { hitDist: Math.max(2, first.dist), hitX: first.hx, hitY: first.hy, hitZ: first.hz };
+    }
+    return {
+      hitDist: maxDist,
+      hitX: ox + dx * maxDist,
+      hitY: oy + dy * maxDist,
+      hitZ: oz + dz * maxDist,
+    };
+  }
+
   private firePlayerWeapon(): void {
     if (!this.isWeaponsUnlocked() || this.player.fireCooldown > 0) return;
     if (this.gameMode === 'multiplayer' && (!this.netAlive || this.netFrozenTimer > 0)) return;
+    if (this.isKratosActive()) {
+      this.fireKratosWeapon();
+      return;
+    }
     if (WEAPONS[this.player.weaponIndex]?.adminOnly && !this.canUseAdminWeapon()) {
       this.player.weaponIndex = HEAVY_FALLBACK_WEAPON_INDEX;
       this.updateWeaponVisual();
@@ -8838,7 +9911,7 @@ export class PapaPau3DEngine {
     const lowGrav =
       (this.gameMode === 'multiplayer' && this.netLowGravity) ||
       (this.gameMode === 'solo' && this.soloLowGravity);
-    const hoverY = lowGrav ? 0.65 + Math.abs(Math.sin(this.elapsed * 3.5)) * 1.15 : 0;
+    const hoverY = this.player.y + (lowGrav && this.player.grounded ? 0.65 + Math.abs(Math.sin(this.elapsed * 3.5)) * 1.15 : 0);
 
     if (isFpsAim) {
       this.fpRecoil = isScopedFps && isSniper ? 0.45 : 1.0;
@@ -8853,9 +9926,7 @@ export class PapaPau3DEngine {
       ? precisionShot
         ? this.camera.position.y + _v3A.y * muzzleDist
         : hoverY + visualScale * 2.85
-      : this.gameMode === 'solo' && this.phase >= 3
-        ? 5.2
-        : 2.6;
+      : hoverY + (this.gameMode === 'solo' && this.phase >= 3 ? 5.2 : 2.6);
     const colorHex = new THREE.Color(w.color).getHex();
 
     this.muzzleFlashLight.color.setHex(colorHex);
@@ -8867,7 +9938,8 @@ export class PapaPau3DEngine {
     );
     this.muzzleFlashTimer = 0.055;
 
-    const projSpeed = isSniper ? Math.max(w.speed, isScopedFps ? 265 : 235) : w.speed;
+    const hitscan = isHitscanFirearm(w) && !w.explosive && !w.firework && !w.homing;
+    const projSpeed = hitscan ? 460 : isSniper ? Math.max(w.speed, isScopedFps ? 265 : 235) : w.speed;
     const baseLife = w.life ?? (w.pierce ? 1.8 : 1.5);
     const life = isSniper ? Math.max(baseLife, 2.35) : baseLife;
     const rad = w.radius ?? (w.explosive ? 0.9 : w.pierce ? 0.62 : 0.45);
@@ -8881,10 +9953,13 @@ export class PapaPau3DEngine {
         ? w.spread * 0.15
         : w.spread;
 
+    const ballisticGravity = w.ballisticGravity ?? (w.firework ? 8 : 0);
+    const isGrenadeArc = Boolean(w.ballisticGravity && w.ballisticGravity > 12);
+
     for (let i = 0; i < w.count; i++) {
-      let vx: number;
-      let vy: number;
-      let vz: number;
+      let dx: number;
+      let dy: number;
+      let dz: number;
       let bx: number;
       let by = muzzleY;
       let bz: number;
@@ -8893,9 +9968,9 @@ export class PapaPau3DEngine {
         const pitchOff = effectiveSpread > 0 ? (Math.random() - 0.5) * effectiveSpread * 0.45 : 0;
         const sinY = Math.sin(yawOff);
         const cosY = Math.cos(yawOff);
-        let dx = _v3A.x * cosY + _v3A.z * sinY;
-        let dz = -_v3A.x * sinY + _v3A.z * cosY;
-        let dy = _v3A.y + pitchOff;
+        dx = _v3A.x * cosY + _v3A.z * sinY;
+        dz = -_v3A.x * sinY + _v3A.z * cosY;
+        dy = _v3A.y + pitchOff;
         const dLen = Math.hypot(dx, dy, dz) || 1;
         dx /= dLen;
         dy /= dLen;
@@ -8908,17 +9983,83 @@ export class PapaPau3DEngine {
           bx = this.player.x + dx * muzzleDist;
           bz = this.player.z + dz * muzzleDist;
         }
-        vx = dx * projSpeed;
-        vy = dy * projSpeed;
-        vz = dz * projSpeed;
       } else {
         const ang = baseAng + (effectiveSpread > 0 ? (Math.random() - 0.5) * effectiveSpread : 0);
         bx = this.player.x + Math.sin(ang) * muzzleDist;
         bz = this.player.z + Math.cos(ang) * muzzleDist;
-        vx = Math.sin(ang) * projSpeed;
-        vy = 0;
-        vz = Math.cos(ang) * projSpeed;
+        dx = Math.sin(ang);
+        dy = 0;
+        dz = Math.cos(ang);
       }
+
+      if (hitscan) {
+        const maxDist = isSniper ? 260 : 145;
+        const rayRes = this.raycastPlayerHitscan(
+          bx,
+          by,
+          bz,
+          dx,
+          dy,
+          dz,
+          maxDist,
+          dmg,
+          Boolean(w.pierce),
+          isSniper && isScopedFps,
+          w.knockback,
+          w.emp,
+        );
+        const tracerLen = Math.min(24, Math.max(8, rayRes.hitDist * 0.35));
+        const tracerLife = Math.max(0.035, Math.min(0.28, rayRes.hitDist / projSpeed));
+        const vx = dx * projSpeed;
+        const vy = dy * projSpeed;
+        const vz = dz * projSpeed;
+        this.spawnProjectile(
+          this.playerBullets,
+          bx,
+          by,
+          bz,
+          vx,
+          vy,
+          vz,
+          0,
+          colorHex,
+          false,
+          rad,
+          tracerLife,
+          false,
+          false,
+          { hitscanTracer: true, tracerLen },
+        );
+        if (this.gameMode === 'multiplayer' && i === 0) {
+          this.net.sendShoot({
+            x: bx,
+            y: by,
+            z: bz,
+            vx,
+            vy,
+            vz,
+            damage: Math.round(dmg),
+            colorHex,
+            explosive: false,
+            pierce: Boolean(w.pierce),
+            hitscan: true,
+            tracerLen,
+            radius: rad,
+            life: tracerLife,
+          });
+        }
+        continue;
+      }
+
+      let vx = dx * projSpeed;
+      let vy = dy * projSpeed;
+      let vz = dz * projSpeed;
+      if (isGrenadeArc) {
+        vy += isFpsAim ? 8.5 : 14.5;
+      } else if (w.firework) {
+        vy += isFpsAim ? 6.5 : 11.5;
+      }
+
       this.spawnProjectile(
         this.playerBullets,
         bx,
@@ -8940,6 +10081,9 @@ export class PapaPau3DEngine {
           knockback: w.knockback,
           firework: w.firework,
           precisionShot: isSniper && isScopedFps,
+          gravity: ballisticGravity,
+          airBurstDist: w.airBurstDist,
+          bounceLeft: w.id.includes('granadas') ? 1 : 0,
         },
       );
       if (this.gameMode === 'multiplayer' && i === 0) {
@@ -8954,6 +10098,10 @@ export class PapaPau3DEngine {
           colorHex,
           explosive: Boolean(w.explosive),
           pierce: Boolean(w.pierce),
+          gravity: ballisticGravity || undefined,
+          firework: w.firework,
+          airBurstDist: w.airBurstDist,
+          homing: w.homing,
           radius: rad,
           life,
         });
@@ -8976,14 +10124,53 @@ export class PapaPau3DEngine {
     life: number,
     isBossShot = false,
     pierce = false,
-    extra?: { homing?: boolean; emp?: boolean; knockback?: number; firework?: boolean; precisionShot?: boolean },
+    extra?: {
+      homing?: boolean;
+      emp?: boolean;
+      knockback?: number;
+      firework?: boolean;
+      precisionShot?: boolean;
+      gravity?: number;
+      airBurstDist?: number;
+      bounceLeft?: number;
+      hitscanTracer?: boolean;
+      tracerLen?: number;
+      kratosWeapon?: KratosWeaponId;
+      kratosLevel?: number;
+      explosiveRadius?: number;
+    },
   ): void {
-    const mesh = new THREE.Mesh(
-      this.bulletGeo,
-      new THREE.MeshBasicMaterial({ color: colorHex }),
-    );
+    const isTracer = Boolean(extra?.hitscanTracer);
+    const mesh = isTracer
+      ? new THREE.Mesh(
+          this.tracerGeo,
+          new THREE.MeshBasicMaterial({
+            color: colorHex,
+            transparent: true,
+            opacity: 0.92,
+          }),
+        )
+      : new THREE.Mesh(
+          this.bulletGeo,
+          new THREE.MeshBasicMaterial({ color: colorHex }),
+        );
     mesh.position.set(x, y, z);
-    mesh.scale.setScalar(radius * 1.6);
+    if (isTracer) {
+      const len = extra?.tracerLen ?? 14;
+      mesh.scale.set(Math.max(0.75, radius * 1.8), Math.max(0.75, radius * 1.8), len);
+      mesh.lookAt(x + vx, y + vy, z + vz);
+    } else if (extra?.kratosWeapon === 'blade_of_olympus') {
+      mesh.scale.set(radius * 3.8, radius * 0.75, radius * 2.2);
+      mesh.lookAt(x + vx, y + vy, z + vz);
+    } else if (extra?.kratosWeapon === 'draupnir_spear') {
+      mesh.scale.set(0.65, 0.65, 3.8);
+      mesh.lookAt(x + vx, y + vy, z + vz);
+    } else if (extra?.homing) {
+      mesh.scale.set(1.1, 1.1, 2.8);
+      mesh.lookAt(x + vx, y + vy, z + vz);
+    } else {
+      mesh.scale.setScalar(radius * 1.6);
+    }
     this.fxGroup.add(mesh);
 
     list.push({
@@ -9005,6 +10192,14 @@ export class PapaPau3DEngine {
       knockback: extra?.knockback,
       firework: extra?.firework,
       precisionShot: extra?.precisionShot,
+      gravity: extra?.gravity,
+      airBurstDist: extra?.airBurstDist,
+      distTraveled: 0,
+      bounceLeft: extra?.bounceLeft,
+      hitscanTracer: isTracer,
+      kratosWeapon: extra?.kratosWeapon,
+      kratosLevel: extra?.kratosLevel,
+      explosiveRadius: extra?.explosiveRadius,
       mesh,
     });
   }
@@ -9114,6 +10309,13 @@ export class PapaPau3DEngine {
       this.hitstopTimer = 0.06;
       this.createParticles(defeated.x, 5, defeated.z, 0xfacc15, 40, 28);
       this.spawnLootDrop(defeated.x, defeated.z, defeated.tier === 'p2_boss2' ? 'relic_crown' : 'burger');
+      if (this.ownerUnlocked) {
+        const gowMats: KratosUpgradeItemId[] = ['chama_congelada', 'chama_caos', 'vento_draupnir', 'essencia_olimpo'];
+        for (let k = 0; k < 2; k++) {
+          const matId = gowMats[Math.floor(Math.random() * gowMats.length)];
+          this.spawnLootDrop(defeated.x + (k === 0 ? -4 : 4), defeated.z + 3, matId);
+        }
+      }
 
       if (this.phase === 1) {
         if (defeated.tier.startsWith('p1_boss_')) {
@@ -9303,7 +10505,23 @@ export class PapaPau3DEngine {
     }
   }
 
-  private createParticles(x: number, y: number, z: number, colorHex: number, count: number, speed: number): void {
+  private createParticles(
+    x: number,
+    y: number,
+    z: number,
+    colorHex: number,
+    count: number,
+    speed: number,
+    opts?: {
+      gravity?: number;
+      growRate?: number;
+      bounceFloor?: boolean;
+      baseScale?: number;
+      minLife?: number;
+      maxLife?: number;
+      upBoost?: number;
+    },
+  ): void {
     const density = this.graphicsSettings.particleDensity;
     if (density === 'off') return;
     const mult = this.potatoMode
@@ -9329,23 +10547,230 @@ export class PapaPau3DEngine {
       this.particleMaterials.set(colorHex, mat);
     }
     const allowed = Math.min(finalCount, maxParticles - this.particles.length);
+    const minL = opts?.minLife ?? 0.4;
+    const maxL = opts?.maxLife ?? 0.75;
+    const upBoost = opts?.upBoost ?? 3;
+    const baseScale = opts?.baseScale ?? 1.0;
     for (let i = 0; i < allowed; i++) {
       const ang = Math.random() * Math.PI * 2;
       const spd = (0.3 + Math.random() * 0.7) * speed;
       const mesh = new THREE.Mesh(this.particleGeo, mat);
       mesh.position.set(x, y, z);
+      mesh.scale.setScalar(baseScale);
       this.fxGroup.add(mesh);
+      const life = minL + Math.random() * Math.max(0.05, maxL - minL);
       this.particles.push({
         x,
         y,
         z,
         vx: Math.cos(ang) * spd,
-        vy: 3 + Math.random() * 10,
+        vy: upBoost + Math.random() * 10,
         vz: Math.sin(ang) * spd,
-        life: 0.4 + Math.random() * 0.35,
-        maxLife: 0.75,
+        life,
+        maxLife: life,
+        gravity: opts?.gravity,
+        growRate: opts?.growRate,
+        bounceFloor: opts?.bounceFloor,
+        baseScale,
         mesh,
       });
+    }
+  }
+
+  private spawnShockwaveRing(x: number, y: number, z: number, colorHex: number, endScale: number, maxLife = 0.36): void {
+    const ring = new THREE.Mesh(
+      this.shockwaveRingGeo,
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, Math.max(0.28, y), z);
+    ring.scale.setScalar(0.8);
+    this.fxGroup.add(ring);
+    this.explosionRings.push({ mesh: ring, life: maxLife, maxLife, endScale });
+  }
+
+  private spawnFlashLight(x: number, y: number, z: number, colorHex: number, maxIntensity: number, range: number): void {
+    if (this.potatoMode || this.explosionFlashes.length >= 4) return;
+    const light = new THREE.PointLight(colorHex, maxIntensity, range, 1.5);
+    light.position.set(x, Math.max(1.2, y), z);
+    this.fxGroup.add(light);
+    this.explosionFlashes.push({ light, life: 0.22, maxLife: 0.22, maxIntensity });
+  }
+
+  private triggerFireworkExplosion(
+    x: number,
+    y: number,
+    z: number,
+    damage: number,
+    dealDamage = true,
+    directHitId?: string,
+  ): void {
+    this.sound.playFireworkBurst();
+    this.spawnFlashLight(x, y, z, 0xfde047, 11, 52);
+    this.spawnShockwaveRing(x, Math.max(0.4, y * 0.4), z, 0xf472b6, 13, 0.38);
+
+    const palette = [0xf472b6, 0x38bdf8, 0xfacc15, 0x34d399, 0xa855f7, 0xffffff];
+    for (const c of palette) {
+      this.createParticles(x, Math.max(1.5, y), z, c, 9, 28, {
+        gravity: 16,
+        upBoost: 8,
+        baseScale: 1.35,
+        minLife: 0.55,
+        maxLife: 1.05,
+        bounceFloor: true,
+      });
+    }
+
+    const distToCam = Math.hypot(x - this.player.x, z - this.player.z);
+    const shakeFactor = Math.max(0, 1 - distToCam / 130);
+    this.screenShake = Math.max(this.screenShake, shakeFactor * 0.95);
+
+    if (!dealDamage || damage <= 0) return;
+    const radius = 15;
+    for (let k = this.hunters.length - 1; k >= 0; k--) {
+      const other = this.hunters[k];
+      if (Math.hypot(x - other.x, z - other.z) <= radius + other.radius) {
+        other.hp -= damage * 0.85;
+        other.hitFlash = 0.12;
+        if (other.hp <= 0) this.registerPhase2Kill(other, k);
+      }
+    }
+    if (this.gameMode === 'solo' && this.phase >= 3) {
+      for (let vi = this.vehicles.length - 1; vi >= 0; vi--) {
+        const v = this.vehicles[vi];
+        if (Math.hypot(x - v.x, z - v.z) <= radius + v.radius) {
+          v.hp -= damage * 0.85 * this.furyMultiplier;
+          v.hitFlash = 0.12;
+          if (v.hp <= 0) this.destroyVehicle(v, vi);
+        }
+      }
+    }
+    if (this.boss && Math.hypot(x - this.boss.x, z - this.boss.z) <= radius + this.boss.radius) {
+      this.damageBoss(damage * 0.8);
+    }
+    if (this.gameMode === 'multiplayer') {
+      for (const rp of this.remotePlayers.values()) {
+        if (!rp.state.alive || rp.id === directHitId) continue;
+        const rRad = this.getPlayerRadiusFor(1, rp.state.meters);
+        if (Math.hypot(x - rp.x, z - rp.z) <= radius + rRad) {
+          this.net.sendHit(rp.id, Math.round(damage * 0.75), 'weapon');
+        }
+      }
+    }
+  }
+
+  private triggerExplosion(
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    damage: number,
+    colorHex: number,
+    opts?: {
+      emp?: boolean;
+      firework?: boolean;
+      frost?: boolean;
+      olympus?: boolean;
+      dealDamage?: boolean;
+      directHitId?: string;
+      skipHunterIdx?: number;
+    },
+  ): void {
+    if (opts?.firework) {
+      this.triggerFireworkExplosion(x, y, z, damage, opts.dealDamage !== false, opts.directHitId);
+      return;
+    }
+
+    const boomScale = Math.min(1.9, Math.max(0.75, radius / 12));
+    this.sound.playExplosion(boomScale);
+
+    const flashHex = opts?.frost ? 0x67e8f9 : opts?.olympus ? 0x60a5fa : opts?.emp ? 0x22d3ee : 0xffaa33;
+    this.spawnFlashLight(x, Math.max(1.4, y), z, flashHex, 14, radius * 4.2);
+    this.spawnShockwaveRing(x, Math.max(0.28, y * 0.35), z, colorHex || flashHex, Math.max(4.5, radius * 1.15), 0.34);
+
+    // Core flash + fireball + rising smoke + bouncing shrapnel
+    this.createParticles(x, Math.max(0.8, y), z, 0xfef9c3, 6, 12, {
+      gravity: 0,
+      growRate: 3.4,
+      baseScale: 1.9,
+      minLife: 0.14,
+      maxLife: 0.24,
+    });
+    this.createParticles(x, Math.max(0.8, y), z, opts?.frost ? 0x38bdf8 : opts?.olympus ? 0x60a5fa : 0xf97316, 14, 24, {
+      gravity: -3,
+      growRate: 2.8,
+      baseScale: 1.5,
+      minLife: 0.28,
+      maxLife: 0.52,
+    });
+    this.createParticles(x, Math.max(1.0, y + 0.6), z, opts?.frost ? 0xe0f2fe : 0xef4444, 10, 28, {
+      gravity: 26,
+      bounceFloor: true,
+      baseScale: 1.1,
+      minLife: 0.35,
+      maxLife: 0.65,
+    });
+    this.createParticles(x, Math.max(1.1, y + 0.8), z, 0x334155, 8, 12, {
+      gravity: -8.5,
+      growRate: 2.4,
+      baseScale: 1.6,
+      upBoost: 6,
+      minLife: 0.55,
+      maxLife: 0.95,
+    });
+
+    const distToCam = Math.hypot(x - this.player.x, z - this.player.z);
+    const shakeFactor = Math.max(0, 1 - distToCam / 145);
+    this.screenShake = Math.max(this.screenShake, shakeFactor * Math.min(2.4, 0.75 + radius * 0.08));
+
+    if (opts?.dealDamage === false || damage <= 0) return;
+
+    for (let k = this.hunters.length - 1; k >= 0; k--) {
+      if (k === opts?.skipHunterIdx) continue;
+      const other = this.hunters[k];
+      const d = Math.hypot(x - other.x, z - other.z);
+      if (d <= radius + other.radius) {
+        const falloff = Math.max(0.4, 1 - d / (radius + other.radius + 4));
+        other.hp -= damage * falloff;
+        other.hitFlash = 0.12;
+        if (opts?.emp) other.stunTimer = Math.max(other.stunTimer, 2.4);
+        if (opts?.frost) other.stunTimer = Math.max(other.stunTimer, 1.5);
+        if (other.hp <= 0) this.registerPhase2Kill(other, k);
+      }
+    }
+
+    if (this.gameMode === 'solo' && this.phase >= 3) {
+      for (let vi = this.vehicles.length - 1; vi >= 0; vi--) {
+        const v = this.vehicles[vi];
+        const vy = v.type === 'jet' ? 14 : v.type === 'attack_heli' ? 11 : 2.5;
+        const d = Math.hypot(x - v.x, y - vy, z - v.z);
+        if (d <= radius + v.radius + 2.5) {
+          const falloff = Math.max(0.45, 1 - d / (radius + v.radius + 5));
+          v.hp -= damage * falloff * this.furyMultiplier;
+          v.hitFlash = 0.14;
+          if (v.hp <= 0) this.destroyVehicle(v, vi);
+        }
+      }
+    }
+
+    if (this.boss && Math.hypot(x - this.boss.x, z - this.boss.z) <= radius + this.boss.radius) {
+      this.damageBoss(damage * 0.78);
+    }
+
+    if (this.gameMode === 'multiplayer') {
+      for (const rp of this.remotePlayers.values()) {
+        if (!rp.state.alive || rp.id === opts?.directHitId) continue;
+        const rRad = this.getPlayerRadiusFor(1, rp.state.meters);
+        if (Math.hypot(x - rp.x, z - rp.z) <= radius + rRad) {
+          this.net.sendHit(rp.id, Math.round(damage * 0.72), 'weapon');
+        }
+      }
     }
   }
 
@@ -9595,6 +11020,16 @@ export class PapaPau3DEngine {
     if (this.player.dashTimer > 0) this.player.dashTimer = Math.max(0, this.player.dashTimer - realDt);
     if (this.player.dashCooldown > 0) this.player.dashCooldown = Math.max(0, this.player.dashCooldown - realDt);
     if (this.player.fireCooldown > 0) this.player.fireCooldown = Math.max(0, this.player.fireCooldown - realDt);
+    if (this.player.kratosSwingTimer > 0) this.player.kratosSwingTimer = Math.max(0, this.player.kratosSwingTimer - realDt);
+    if (this.player.kratosThrowCooldown > 0) this.player.kratosThrowCooldown = Math.max(0, this.player.kratosThrowCooldown - realDt);
+    (['r1', 'r2', 'r3', 'r4'] as KratosRunicSlot[]).forEach((rs) => {
+      if (this.player.kratosRunics[rs].cd > 0) {
+        this.player.kratosRunics[rs].cd = Math.max(0, this.player.kratosRunics[rs].cd - realDt);
+      }
+    });
+    if (this.player.kratosRunics.r4.active > 0) {
+      this.player.kratosRunics.r4.active = Math.max(0, this.player.kratosRunics.r4.active - realDt);
+    }
     if (this.freezeEnemiesTimer > 0) this.freezeEnemiesTimer = Math.max(0, this.freezeEnemiesTimer - realDt);
     if (this.soloTimeSlowTimer > 0) this.soloTimeSlowTimer = Math.max(0, this.soloTimeSlowTimer - realDt);
     if (this.soloInvisibleTimer > 0) this.soloInvisibleTimer = Math.max(0, this.soloInvisibleTimer - realDt);
@@ -9650,6 +11085,10 @@ export class PapaPau3DEngine {
       Object.values(this.player.skills).forEach((s) => {
         s.cd = 0;
       });
+      this.player.kratosRunics.r1.cd = 0;
+      this.player.kratosRunics.r2.cd = 0;
+      this.player.kratosRunics.r3.cd = 0;
+      this.player.kratosRunics.r4.cd = 0;
     }
 
     if (this.hitstopTimer > 0) {
@@ -9911,10 +11350,11 @@ export class PapaPau3DEngine {
       } else {
         let mx = 0;
         let mz = 0;
-        if (this.keys['KeyW'] || this.keys['ArrowUp']) mz -= 1;
-        if (this.keys['KeyS'] || this.keys['ArrowDown']) mz += 1;
-        if (this.keys['KeyA'] || this.keys['ArrowLeft']) mx -= 1;
-        if (this.keys['KeyD'] || this.keys['ArrowRight']) mx += 1;
+        const kb = this.getKeybinds();
+        if (this.keys[kb.moveUp] || this.keys['ArrowUp']) mz -= 1;
+        if (this.keys[kb.moveDown] || this.keys['ArrowDown']) mz += 1;
+        if (this.keys[kb.moveLeft] || this.keys['ArrowLeft']) mx -= 1;
+        if (this.keys[kb.moveRight] || this.keys['ArrowRight']) mx += 1;
 
         if (this.touchMove.active) {
           mx = this.touchMove.dx;
@@ -9942,12 +11382,28 @@ export class PapaPau3DEngine {
       }
 
       this.updateAimAngle();
-      if (this.isWeaponsUnlocked() && (this.pointerDown || this.keys['Space'] || this.touchMove.firing)) {
+      if (this.isWeaponsUnlocked() && (this.pointerDown || this.touchMove.firing)) {
         this.firePlayerWeapon();
       }
 
       this.player.x += this.player.vx * dt;
       this.player.z += this.player.vz * dt;
+
+      // Vertical jump physics (real gravity + ground landing)
+      const grav = lowGrav ? 18 : 48;
+      if (!this.player.grounded || this.player.vy !== 0) {
+        this.player.vy -= grav * dt;
+        this.player.y += this.player.vy * dt;
+        if (this.player.y <= 0) {
+          if (this.player.vy < -14) {
+            this.sound.playLand(Math.min(1.5, Math.abs(this.player.vy) / 22));
+            this.createParticles(this.player.x, 0.25, this.player.z, 0x94a3b8, 7, 10);
+          }
+          this.player.y = 0;
+          this.player.vy = 0;
+          this.player.grounded = true;
+        }
+      }
 
       if (this.gameMode === 'solo' && this.phase >= 3) {
         for (const b of this.buildings) {
@@ -9964,18 +11420,41 @@ export class PapaPau3DEngine {
       this.player.z = Math.max(-HALF_WORLD + pRadius, Math.min(HALF_WORLD - pRadius, this.player.z));
 
       // Animate Papa-Pau 3D Rig
-      const hoverY = lowGrav ? 0.65 + Math.abs(Math.sin(this.elapsed * 3.5)) * 1.15 : 0;
+      const hoverY = this.player.y + (lowGrav && this.player.grounded ? 0.65 + Math.abs(Math.sin(this.elapsed * 3.5)) * 1.15 : 0);
       this.playerRig.group.position.set(this.player.x, hoverY, this.player.z);
       const armedNow = this.isWeaponsUnlocked();
       const displayRot = armedNow ? this.player.aimAngle : this.player.facingAngle;
       this.playerRig.group.rotation.y = displayRot;
 
       const movingMag = Math.min(1, Math.hypot(this.player.vx, this.player.vz) / 14);
-      const swing = Math.sin(this.player.walkCycle) * 0.65 * movingMag;
+      const swing = this.player.grounded ? Math.sin(this.player.walkCycle) * 0.65 * movingMag : 0.25;
       this.playerRig.leftLeg.rotation.x = swing;
       this.playerRig.rightLeg.rotation.x = -swing;
-      this.playerRig.leftArm.rotation.x = -swing * 0.7;
-      this.playerRig.rightArm.rotation.x = armedNow ? -1.15 : swing * 0.7;
+      const isKratosSwing = armedNow && this.isKratosActive() && this.player.kratosSwingTimer > 0;
+      if (isKratosSwing) {
+        const swingP = 1 - this.player.kratosSwingTimer / Math.max(0.08, this.player.kratosSwingDuration);
+        const dir = this.player.kratosSwingCombo % 2 === 0 ? 1 : -1;
+        const arcWave = Math.sin(swingP * Math.PI);
+        if (this.player.kratosWeapon === 'draupnir_spear') {
+          this.playerRig.rightArm.rotation.set(-1.35 - arcWave * 0.45, 0, 0);
+          this.playerRig.leftArm.rotation.set(-swing * 0.7, 0, 0);
+        } else if (this.player.kratosWeapon === 'blades_of_chaos') {
+          this.playerRig.rightArm.rotation.set(-1.05 - arcWave * 0.85, (swingP - 0.5) * 1.6 * dir, -0.35 * dir);
+          this.playerRig.leftArm.rotation.set(-1.05 - arcWave * 0.85, -(swingP - 0.5) * 1.6 * dir, 0.35 * dir);
+        } else {
+          this.playerRig.rightArm.rotation.set(-1.15 - arcWave * 1.05, (swingP - 0.5) * 1.35 * dir, -0.45 * dir);
+          this.playerRig.leftArm.rotation.set(-swing * 0.7, 0, 0);
+        }
+      } else {
+        this.playerRig.leftArm.rotation.set(
+          armedNow && this.isKratosActive() && this.player.kratosWeapon === 'blades_of_chaos'
+            ? -0.95
+            : -swing * 0.7,
+          0,
+          0,
+        );
+        this.playerRig.rightArm.rotation.set(armedNow ? -1.15 : swing * 0.7, 0, 0);
+      }
       this.playerRig.jaw.rotation.x = this.playerRig.skinControls.monsterMawGroup.visible
         ? this.player.biteTimer > 0
           ? 0.68
@@ -9988,16 +11467,20 @@ export class PapaPau3DEngine {
         this.playerRig.skinControls.propSeraphRingsGroup.rotation.y += dt * 0.9;
       }
 
-      if (armedNow && WEAPONS[this.player.weaponIndex]?.spinBarrels) {
+      if (armedNow && !this.isKratosActive() && WEAPONS[this.player.weaponIndex]?.spinBarrels) {
         const spinGroup = this.playerRig.weaponSpinGroups.get(this.player.weaponIndex);
         if (spinGroup) {
-          const firing = this.pointerDown || this.keys['Space'] || this.touchMove.firing;
+          const firing = this.pointerDown || this.touchMove.firing;
           const isAdminGun = Boolean(WEAPONS[this.player.weaponIndex]?.adminOnly);
           spinGroup.rotation.z += dt * (firing ? (isAdminGun ? 48 : 28) : isAdminGun ? 8 : 3.5);
         }
       }
 
-      const furyOnLocal = sk.fury.active > 0 || sk.overdrive.active > 0 || sk.eclipse.active > 0;
+      const furyOnLocal =
+        sk.fury.active > 0 ||
+        sk.overdrive.active > 0 ||
+        sk.eclipse.active > 0 ||
+        this.player.kratosRunics.r4.active > 0;
       const scLocal = this.playerRig.skinControls;
       this.playerRig.furyAura.visible = furyOnLocal;
       if ((this.gameMode === 'solo' && this.soloInvisibleTimer > 0) || (this.gameMode === 'multiplayer' && this.netInvisibleTimer > 0)) {
@@ -10036,6 +11519,7 @@ export class PapaPau3DEngine {
         }
         rp.rig.group.visible = true;
         rp.x = THREE.MathUtils.damp(rp.x, rp.state.x, 12, dt);
+        rp.y = THREE.MathUtils.damp(rp.y, rp.state.y ?? 0, 14, dt);
         rp.z = THREE.MathUtils.damp(rp.z, rp.state.z, 12, dt);
         const targetRot = rp.state.aimAngle;
         let rotDiff = targetRot - rp.rotY;
@@ -10043,17 +11527,19 @@ export class PapaPau3DEngine {
         while (rotDiff < -Math.PI) rotDiff += Math.PI * 2;
         rp.rotY += rotDiff * Math.min(1, dt * 14);
 
-        const rHoverY = this.netLowGravity ? 0.65 + Math.abs(Math.sin(this.elapsed * 3.5 + rp.walkCycle)) * 1.15 : 0;
+        const rHoverY = rp.y + (this.netLowGravity && rp.y < 0.05 ? 0.65 + Math.abs(Math.sin(this.elapsed * 3.5 + rp.walkCycle)) * 1.15 : 0);
         rp.rig.group.position.set(rp.x, rHoverY, rp.z);
         rp.rig.group.rotation.y = rp.rotY;
         const sc = this.getPlayerVisualScaleFor(1, rp.state.meters);
         rp.rig.group.scale.setScalar(sc);
 
         rp.walkCycle += dt * (11 * rp.state.walkSpeed);
-        const swing = Math.sin(rp.walkCycle) * 0.65 * rp.state.walkSpeed;
+        const swing = rp.y > 0.2 ? 0.25 : Math.sin(rp.walkCycle) * 0.65 * rp.state.walkSpeed;
         rp.rig.leftLeg.rotation.x = swing;
         rp.rig.rightLeg.rotation.x = -swing;
-        rp.rig.leftArm.rotation.x = -swing * 0.7;
+        const remoteIsKratos = Boolean(rp.state.isOwner) && isKratosSkin(rp.skinId);
+        rp.rig.leftArm.rotation.x =
+          remoteIsKratos && rp.state.kratosWeapon === 'blades_of_chaos' ? -0.95 : -swing * 0.7;
         rp.rig.rightArm.rotation.x = -1.15;
         rp.rig.jaw.rotation.x = rp.rig.skinControls.monsterMawGroup.visible
           ? rp.state.biteTimer > 0
@@ -10068,11 +11554,15 @@ export class PapaPau3DEngine {
         }
 
         rp.rig.weaponMount.visible = true;
-        syncRigWeaponVisual(rp.rig, rp.state.weaponIndex, Boolean(rp.state.isOwner));
-        if (WEAPONS[rp.state.weaponIndex]?.spinBarrels) {
-          const rSpin = rp.rig.weaponSpinGroups.get(rp.state.weaponIndex);
-          if (rSpin) {
-            rSpin.rotation.z += dt * (WEAPONS[rp.state.weaponIndex]?.adminOnly ? 36 : 20);
+        if (remoteIsKratos && rp.state.kratosWeapon) {
+          syncRigKratosWeapon(rp.rig, rp.state.kratosWeapon, rp.state.kratosLevel ?? 1);
+        } else {
+          syncRigWeaponVisual(rp.rig, rp.state.weaponIndex, Boolean(rp.state.isOwner));
+          if (WEAPONS[rp.state.weaponIndex]?.spinBarrels) {
+            const rSpin = rp.rig.weaponSpinGroups.get(rp.state.weaponIndex);
+            if (rSpin) {
+              rSpin.rotation.z += dt * (WEAPONS[rp.state.weaponIndex]?.adminOnly ? 36 : 20);
+            }
           }
         }
         const rsc = rp.rig.skinControls;
@@ -10741,106 +12231,190 @@ export class PapaPau3DEngine {
 
       if (pb.homing) {
         let bestX: number | null = null;
+        let bestY = 2.2;
         let bestZ: number | null = null;
-        let bestDist = 75;
-        if (this.boss) {
-          const bd = Math.hypot(this.boss.x - pb.x, this.boss.z - pb.z);
-          if (bd < bestDist) {
-            bestDist = bd;
-            bestX = this.boss.x;
-            bestZ = this.boss.z;
+        let bestScore = Infinity;
+        const speedMag = Math.hypot(pb.vx, pb.vy, pb.vz) || 1;
+        const curDx = pb.vx / speedMag;
+        const curDy = pb.vy / speedMag;
+        const curDz = pb.vz / speedMag;
+
+        const considerHoming = (tx: number, ty: number, tz: number, weight = 1.0) => {
+          const d = Math.hypot(tx - pb.x, ty - pb.y, tz - pb.z);
+          if (d > 190 || d < 0.2) return;
+          const dot = ((tx - pb.x) * curDx + (ty - pb.y) * curDy + (tz - pb.z) * curDz) / d;
+          const anglePenalty = (1 - Math.max(-0.5, dot)) * 35;
+          const score = (d + anglePenalty) * weight;
+          if (score < bestScore) {
+            bestScore = score;
+            bestX = tx;
+            bestY = ty;
+            bestZ = tz;
           }
+        };
+
+        if (this.boss) {
+          considerHoming(this.boss.x, Math.max(3.5, this.boss.radius * 0.65), this.boss.z, 0.85);
         }
         for (const h of this.hunters) {
-          const hd = Math.hypot(h.x - pb.x, h.z - pb.z);
-          if (hd < bestDist) {
-            bestDist = hd;
-            bestX = h.x;
-            bestZ = h.z;
-          }
+          considerHoming(h.x, h.type === 'drone' ? 3.2 : 2.0, h.z, 1.0);
         }
         if (this.gameMode === 'solo' && this.phase >= 3) {
           for (const v of this.vehicles) {
-            const vd = Math.hypot(v.x - pb.x, v.z - pb.z);
-            if (vd < bestDist) {
-              bestDist = vd;
-              bestX = v.x;
-              bestZ = v.z;
-            }
+            const vy = v.type === 'jet' ? 14 : v.type === 'attack_heli' ? 11 : 2.5;
+            considerHoming(v.x, vy, v.z, v.type === 'jet' || v.type === 'attack_heli' ? 0.85 : 0.95);
           }
         }
         if (this.gameMode === 'multiplayer') {
           for (const rp of this.remotePlayers.values()) {
             if (!rp.state.alive) continue;
-            const rd = Math.hypot(rp.x - pb.x, rp.z - pb.z);
-            if (rd < bestDist) {
-              bestDist = rd;
-              bestX = rp.x;
-              bestZ = rp.z;
-            }
+            considerHoming(rp.x, (rp.y || 0) + 2.2, rp.z, 0.95);
           }
         }
+
         if (bestX !== null && bestZ !== null) {
-          const spd = Math.hypot(pb.vx, pb.vz) || 1;
-          const desiredAng = Math.atan2(bestX - pb.x, bestZ - pb.z);
-          const currAng = Math.atan2(pb.vx, pb.vz);
-          let diff = desiredAng - currAng;
-          while (diff > Math.PI) diff -= Math.PI * 2;
-          while (diff < -Math.PI) diff += Math.PI * 2;
-          const nextAng = currAng + Math.max(-dt * 4.8, Math.min(dt * 4.8, diff));
-          pb.vx = Math.sin(nextAng) * spd;
-          pb.vz = Math.cos(nextAng) * spd;
+          const tdx = bestX - pb.x;
+          const tdy = bestY - pb.y;
+          const tdz = bestZ - pb.z;
+          const tdLen = Math.hypot(tdx, tdy, tdz) || 1;
+          const desiredDx = tdx / tdLen;
+          const desiredDy = tdy / tdLen;
+          const desiredDz = tdz / tdLen;
+          const blend = Math.min(1, dt * 7.8);
+          let nx = THREE.MathUtils.lerp(curDx, desiredDx, blend);
+          let ny = THREE.MathUtils.lerp(curDy, desiredDy, blend);
+          let nz = THREE.MathUtils.lerp(curDz, desiredDz, blend);
+          const nLen = Math.hypot(nx, ny, nz) || 1;
+          pb.vx = (nx / nLen) * speedMag;
+          pb.vy = (ny / nLen) * speedMag;
+          pb.vz = (nz / nLen) * speedMag;
+          pb.mesh.lookAt(pb.x + pb.vx, pb.y + pb.vy, pb.z + pb.vz);
+        }
+
+        if (Math.random() < 0.75) {
+          this.createParticles(pb.x, pb.y, pb.z, 0xe2e8f0, 1, 3, {
+            gravity: -3,
+            growRate: 1.8,
+            baseScale: 0.75,
+            upBoost: 0.5,
+            minLife: 0.18,
+            maxLife: 0.32,
+          });
         }
       }
 
+      if (pb.gravity && pb.gravity > 0) {
+        pb.vy -= pb.gravity * dt;
+      }
+
       const prevX = pb.x;
+      const prevY = pb.y;
       const prevZ = pb.z;
       pb.x += pb.vx * dt;
       pb.y += pb.vy * dt;
       pb.z += pb.vz * dt;
+      const stepDist = Math.hypot(pb.x - prevX, pb.y - prevY, pb.z - prevZ);
+      pb.distTraveled = (pb.distTraveled ?? 0) + stepDist;
       pb.life -= dt;
       pb.mesh.position.set(pb.x, pb.y, pb.z);
 
+      if (pb.kratosWeapon === 'leviathan_axe') {
+        pb.mesh.rotation.x += dt * 18;
+        pb.mesh.rotation.y += dt * 9;
+      } else if (pb.kratosWeapon === 'blades_of_chaos') {
+        pb.mesh.rotation.z += dt * 22;
+      } else if (pb.hitscanTracer || pb.kratosWeapon === 'draupnir_spear' || pb.kratosWeapon === 'blade_of_olympus') {
+        pb.mesh.lookAt(pb.x + pb.vx, pb.y + pb.vy, pb.z + pb.vz);
+      }
+
+      // Firework mid-air detonation after traveling airBurstDist meters
+      if (pb.firework && pb.distTraveled >= (pb.airBurstDist ?? 24)) {
+        this.triggerFireworkExplosion(pb.x, Math.max(2.5, pb.y), pb.z, pb.damage, true);
+        this.fxGroup.remove(pb.mesh);
+        (pb.mesh.material as THREE.Material).dispose();
+        this.playerBullets.splice(i, 1);
+        continue;
+      }
+
+      if (pb.hitscanTracer) {
+        if (pb.life <= 0 || Math.abs(pb.x) > HALF_WORLD || Math.abs(pb.z) > HALF_WORLD) {
+          this.fxGroup.remove(pb.mesh);
+          (pb.mesh.material as THREE.Material).dispose();
+          this.playerBullets.splice(i, 1);
+        }
+        continue;
+      }
+
       if (pb.life <= 0 || Math.abs(pb.x) > HALF_WORLD || Math.abs(pb.z) > HALF_WORLD) {
-        this.fxGroup.remove(pb.mesh);
-        (pb.mesh.material as THREE.Material).dispose();
-        this.playerBullets.splice(i, 1);
-        continue;
-      }
-
-      if (pb.y <= 0.18 && pb.vy < 0) {
-        this.createParticles(pb.x, 0.25, pb.z, pb.explosive ? 0xf97316 : 0xfacc15, pb.explosive ? 16 : 5, 16);
-        if (pb.explosive) {
-          this.sound.playExplosion(1.0);
-          this.screenShake = Math.max(this.screenShake, 0.9);
-          for (let k = this.hunters.length - 1; k >= 0; k--) {
-            const other = this.hunters[k];
-            if (Math.hypot(pb.x - other.x, pb.z - other.z) < 14) {
-              other.hp -= pb.damage * 0.75;
-              if (other.hp <= 0) this.registerPhase2Kill(other, k);
-            }
-          }
-          if (this.boss && Math.hypot(pb.x - this.boss.x, pb.z - this.boss.z) < this.boss.radius + 12) {
-            this.damageBoss(pb.damage * 0.75);
-          }
-        }
-        this.fxGroup.remove(pb.mesh);
-        (pb.mesh.material as THREE.Material).dispose();
-        this.playerBullets.splice(i, 1);
-        continue;
-      }
-
-      const triggerSpecialImpact = (ix: number, iy: number, iz: number) => {
-        if (pb.explosive) {
-          this.sound.playExplosion(0.95);
-        }
         if (pb.firework) {
-          this.createParticles(ix, iy + 0.8, iz, 0xf472b6, 10, 26);
-          this.createParticles(ix, iy + 1.0, iz, 0x38bdf8, 10, 26);
-          this.createParticles(ix, iy + 0.9, iz, 0xfacc15, 10, 26);
-          this.createParticles(ix, iy + 1.1, iz, 0x34d399, 8, 24);
+          this.triggerFireworkExplosion(pb.x, Math.max(2.5, pb.y), pb.z, pb.damage, true);
+        } else if (pb.explosive && pb.life <= 0) {
+          const expCol = (pb.mesh.material as THREE.MeshBasicMaterial).color.getHex();
+          this.triggerExplosion(pb.x, Math.max(0.8, pb.y), pb.z, pb.explosiveRadius ?? 13, pb.damage * 0.75, expCol, {
+            emp: pb.emp,
+            frost: pb.kratosWeapon === 'leviathan_axe',
+            olympus: pb.kratosWeapon === 'blade_of_olympus',
+          });
         }
-        if (pb.emp) {
+        this.fxGroup.remove(pb.mesh);
+        (pb.mesh.material as THREE.Material).dispose();
+        this.playerBullets.splice(i, 1);
+        continue;
+      }
+
+      if (pb.y <= 0.25 && pb.vy < 0) {
+        if (pb.bounceLeft && pb.bounceLeft > 0) {
+          pb.bounceLeft -= 1;
+          pb.y = 0.28;
+          pb.vy = Math.abs(pb.vy) * 0.45;
+          pb.vx *= 0.68;
+          pb.vz *= 0.68;
+          this.createParticles(pb.x, 0.35, pb.z, 0x94a3b8, 4, 8);
+          continue;
+        }
+        const expCol = (pb.mesh.material as THREE.MeshBasicMaterial).color.getHex();
+        if (pb.explosive) {
+          this.triggerExplosion(pb.x, 0.5, pb.z, pb.explosiveRadius ?? 14, pb.damage * 0.85, expCol, {
+            emp: pb.emp,
+            firework: pb.firework,
+            frost: pb.kratosWeapon === 'leviathan_axe',
+            olympus: pb.kratosWeapon === 'blade_of_olympus',
+          });
+        } else {
+          this.createParticles(pb.x, 0.25, pb.z, 0xfacc15, 5, 14);
+        }
+        this.fxGroup.remove(pb.mesh);
+        (pb.mesh.material as THREE.Material).dispose();
+        this.playerBullets.splice(i, 1);
+        continue;
+      }
+
+      const triggerSpecialImpact = (
+        ix: number,
+        iy: number,
+        iz: number,
+        opts?: { skipHunterIdx?: number; directHitId?: string },
+      ) => {
+        const expCol = (pb.mesh.material as THREE.MeshBasicMaterial).color.getHex();
+        if (pb.explosive || pb.firework) {
+          this.triggerExplosion(
+            ix,
+            Math.max(1.0, iy),
+            iz,
+            pb.explosiveRadius ?? 14,
+            pb.damage * 0.78,
+            expCol,
+            {
+              emp: pb.emp,
+              firework: pb.firework,
+              frost: pb.kratosWeapon === 'leviathan_axe',
+              olympus: pb.kratosWeapon === 'blade_of_olympus',
+              skipHunterIdx: opts?.skipHunterIdx,
+              directHitId: opts?.directHitId,
+            },
+          );
+        }
+        if (pb.emp && !pb.explosive) {
           this.createParticles(ix, iy, iz, 0x22d3ee, 14, 20);
           for (const other of this.hunters) {
             if (Math.hypot(ix - other.x, iz - other.z) < 16) {
@@ -10898,22 +12472,7 @@ export class PapaPau3DEngine {
           if (pb.precisionShot) {
             this.addFloatingText(h.x, 5.2, h.z, 'PRECISÃO!', '#34d399');
           }
-          triggerSpecialImpact(h.x, pb.y, h.z);
-
-          if (pb.explosive) {
-            this.screenShake = 1.2;
-            this.createParticles(pb.x, pb.y, pb.z, 0xf97316, 18, 22);
-            for (let k = this.hunters.length - 1; k >= 0; k--) {
-              const other = this.hunters[k];
-              if (k !== j && Math.hypot(pb.x - other.x, pb.z - other.z) < 14) {
-                other.hp -= pb.damage * 0.75;
-                if (other.hp <= 0) {
-                  this.registerPhase2Kill(other, k);
-                  if (k < j) j--;
-                }
-              }
-            }
-          }
+          triggerSpecialImpact(h.x, pb.y, h.z, { skipHunterIdx: j });
 
           if (h.hp <= 0) this.registerPhase2Kill(h, j);
           if (!pb.pierce) break;
@@ -10925,7 +12484,9 @@ export class PapaPau3DEngine {
           const v = this.vehicles[vi];
           const vid = `v_${vi}`;
           if (pb.pierce && pb.hitIds?.has(vid)) continue;
-          const vHitR = v.radius + pb.radius;
+          const vy = v.type === 'jet' ? 14 : v.type === 'attack_heli' ? 11 : 2.5;
+          if (Math.abs(pb.y - vy) > (v.type === 'jet' || v.type === 'attack_heli' ? 7.5 : 8.5)) continue;
+          const vHitR = v.radius + pb.radius + 1.0;
           if (distSqPointToSegment2D(v.x, v.z, prevX, prevZ, pb.x, pb.z) <= vHitR * vHitR) {
             if (pb.pierce) pb.hitIds?.add(vid);
             else hit = true;
@@ -10973,7 +12534,7 @@ export class PapaPau3DEngine {
             if (pb.pierce) pb.hitIds?.add(rp.id);
             else hit = true;
             this.createParticles(rp.x, Math.max(1.5, pb.y), rp.z, pb.precisionShot ? 0x34d399 : 0xfacc15, 8, 14);
-            triggerSpecialImpact(rp.x, pb.y, rp.z);
+            triggerSpecialImpact(rp.x, pb.y, rp.z, { directHitId: rp.id });
             this.net.sendHit(rp.id, Math.round(pb.damage), 'weapon');
             if (!pb.pierce) break;
           }
@@ -11003,15 +12564,45 @@ export class PapaPau3DEngine {
     // Update Remote Rival Bullets (Visual)
     for (let i = this.remoteBullets.length - 1; i >= 0; i--) {
       const rb = this.remoteBullets[i];
+      if (rb.gravity && rb.gravity > 0) {
+        rb.vy -= rb.gravity * dt;
+      }
+      const rPrevX = rb.x;
+      const rPrevY = rb.y;
+      const rPrevZ = rb.z;
       rb.x += rb.vx * dt;
       rb.y += rb.vy * dt;
       rb.z += rb.vz * dt;
+      rb.distTraveled = (rb.distTraveled ?? 0) + Math.hypot(rb.x - rPrevX, rb.y - rPrevY, rb.z - rPrevZ);
       rb.life -= dt;
       rb.mesh.position.set(rb.x, rb.y, rb.z);
+      if (rb.kratosWeapon === 'leviathan_axe') {
+        rb.mesh.rotation.x += dt * 18;
+      } else if (rb.hitscanTracer) {
+        rb.mesh.lookAt(rb.x + rb.vx, rb.y + rb.vy, rb.z + rb.vz);
+      }
 
-      const hitSelf = this.netAlive && Math.hypot(this.player.x - rb.x, this.player.z - rb.z) < pRadius + rb.radius;
-      if (hitSelf || rb.life <= 0 || Math.abs(rb.x) > HALF_WORLD || Math.abs(rb.z) > HALF_WORLD) {
-        if (hitSelf) {
+      if (rb.firework && rb.distTraveled >= (rb.airBurstDist ?? 24)) {
+        this.triggerFireworkExplosion(rb.x, Math.max(2.5, rb.y), rb.z, 0, false);
+        this.fxGroup.remove(rb.mesh);
+        (rb.mesh.material as THREE.Material).dispose();
+        this.remoteBullets.splice(i, 1);
+        continue;
+      }
+
+      const hitSelf = !rb.hitscanTracer && this.netAlive && Math.hypot(this.player.x - rb.x, this.player.z - rb.z) < pRadius + rb.radius;
+      const hitFloor = !rb.hitscanTracer && rb.y <= 0.25 && rb.vy < 0;
+      if (hitSelf || hitFloor || rb.life <= 0 || Math.abs(rb.x) > HALF_WORLD || Math.abs(rb.z) > HALF_WORLD) {
+        if (rb.firework) {
+          this.triggerFireworkExplosion(rb.x, Math.max(2.5, rb.y), rb.z, 0, false);
+        } else if (rb.explosive && (hitSelf || hitFloor)) {
+          const expCol = (rb.mesh.material as THREE.MeshBasicMaterial).color.getHex();
+          this.triggerExplosion(rb.x, Math.max(0.6, rb.y), rb.z, 12, 0, expCol, {
+            dealDamage: false,
+            frost: rb.kratosWeapon === 'leviathan_axe',
+            olympus: rb.kratosWeapon === 'blade_of_olympus',
+          });
+        } else if (hitSelf) {
           this.createParticles(rb.x, rb.y, rb.z, 0xfacc15, 6, 12);
         }
         this.fxGroup.remove(rb.mesh);
@@ -11242,6 +12833,7 @@ export class PapaPau3DEngine {
         const moveMag = Math.min(1, Math.hypot(this.player.vx, this.player.vz) / 14);
         this.net.sendPlayerState({
           x: this.player.x,
+          y: this.player.y,
           z: this.player.z,
           facingAngle: this.player.facingAngle,
           aimAngle: this.player.aimAngle,
@@ -11249,6 +12841,8 @@ export class PapaPau3DEngine {
           phase: 1,
           eaten: this.player.eaten,
           weaponIndex: this.player.weaponIndex,
+          kratosWeapon: this.isKratosActive() ? this.player.kratosWeapon : undefined,
+          kratosLevel: this.isKratosActive() ? (this.player.kratosLevels[this.player.kratosWeapon] ?? 1) : undefined,
           walkSpeed: moveMag,
           biteTimer: Math.max(0, this.player.biteTimer),
           furyActive: furyOn,
@@ -11271,6 +12865,9 @@ export class PapaPau3DEngine {
     const p = this.player;
     const sk = p.skills;
     const isMp = this.gameMode === 'multiplayer';
+    const isKratos = this.isKratosActive();
+    const kStats = getKratosWeaponStats(p.kratosWeapon, p.kratosLevels[p.kratosWeapon] ?? 1);
+    const activeWeaponLabel = isKratos ? `${kStats.levelName} (Nv.${kStats.level})` : WEAPONS[p.weaponIndex].name;
     const currentStage =
       STAGES.find((s) => p.meters >= s.min && p.meters < s.max) ?? STAGES[STAGES.length - 1];
     const nextBoss = this.phase1BossMilestones.find((m) => !this.spawnedPhase1Bosses[m]);
@@ -11298,14 +12895,14 @@ export class PapaPau3DEngine {
       phaseProgress = p.kills;
       phaseGoal = Math.max(10, p.kills + 5);
       phaseObjectiveLabel = 'eliminados';
-      stageName = `Arena Aberta · ${WEAPONS[p.weaponIndex].name}`;
+      stageName = `Arena Aberta · ${activeWeaponLabel}`;
       nextStageLabel = `${p.kills} eliminados · ${p.eaten} devorados`;
       growthPct = Math.min(100, (p.meters / 100) * 100);
     } else if (this.phase === 2) {
       phaseProgress = p.kills;
       phaseGoal = p.phase2Goal;
       phaseObjectiveLabel = 'inimigos armados';
-      stageName = `Fase 2: Exterminador · ${WEAPONS[p.weaponIndex].name}`;
+      stageName = `Fase 2: Exterminador · ${activeWeaponLabel}`;
       nextStageLabel = this.boss
         ? this.boss.name
         : this.bossDefeated
@@ -11354,9 +12951,42 @@ export class PapaPau3DEngine {
       nextStageLabel,
       growthPct,
       weaponIndex: p.weaponIndex,
-      weaponName: WEAPONS[p.weaponIndex].name,
+      weaponName: activeWeaponLabel,
       weaponCategory: WEAPONS[p.weaponIndex].category,
       weaponsUnlocked: isArmed,
+      isKratos,
+      kratosWeaponId: p.kratosWeapon,
+      kratosLevels: { ...p.kratosLevels },
+      kratosEquippedRunics: {
+        leviathan_axe: { ...p.kratosEquippedRunics.leviathan_axe },
+        blades_of_chaos: { ...p.kratosEquippedRunics.blades_of_chaos },
+        draupnir_spear: { ...p.kratosEquippedRunics.draupnir_spear },
+        blade_of_olympus: { ...p.kratosEquippedRunics.blade_of_olympus },
+      },
+      kratosRunics: {
+        r1: {
+          cd: p.kratosRunics.r1.cd,
+          maxCd: getKratosRunicDef(p.kratosWeapon, 'r1', p.kratosEquippedRunics).cd,
+          active: false,
+        },
+        r2: {
+          cd: p.kratosRunics.r2.cd,
+          maxCd: getKratosRunicDef(p.kratosWeapon, 'r2', p.kratosEquippedRunics).cd,
+          active: false,
+        },
+        r3: {
+          cd: p.kratosRunics.r3.cd,
+          maxCd: getKratosRunicDef(p.kratosWeapon, 'r3', p.kratosEquippedRunics).cd,
+          active: false,
+        },
+        r4: {
+          cd: p.kratosRunics.r4.cd,
+          maxCd: p.kratosRunics.r4.maxCd,
+          active: p.kratosRunics.r4.active > 0,
+        },
+      },
+      spartanRageLeft: p.kratosRunics.r4.active,
+      playerGrounded: p.grounded,
       unlockedNextPhase: isMp ? null : this.unlockedNextPhase,
       phasePromptOpen: isMp ? false : this.phasePromptOpen,
       boss: {
@@ -11539,15 +13169,25 @@ export class PapaPau3DEngine {
     if (aimActive !== undefined) this.touchMove.aimActive = aimActive;
   }
 
+  private getKeybinds() {
+    return this.graphicsSettings.keybinds ?? DEFAULT_KEYBINDS;
+  }
+
   private onKeyDown = (e: KeyboardEvent): void => {
     // Do not intercept typing inside modal or chat inputs
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (this.isSoloPaused()) return;
 
+    const kb = this.getKeybinds();
     this.keys[e.code] = true;
-    if (e.code === 'Space') {
+    if (e.code === kb.jump) {
       e.preventDefault();
+      if (!e.repeat && this.status === 'PLAYING') {
+        this.triggerJump();
+      }
+    }
+    if (e.code === kb.dash && !e.repeat) {
       if (this.status === 'PLAYING' && !this.isWeaponsUnlocked()) {
         this.triggerDash();
       }
@@ -11563,7 +13203,7 @@ export class PapaPau3DEngine {
       return;
     }
     if (
-      e.code !== 'KeyV' &&
+      e.code !== kb.cameraMode &&
       this.cameraMode === 'first_person' &&
       this.fpLockDesired &&
       !this.pointerLocked
@@ -11571,18 +13211,48 @@ export class PapaPau3DEngine {
       this.renderer.domElement.style.cursor = 'none';
       this.requestCanvasPointerLock('fps');
     }
-    if (e.code === 'KeyQ' || e.code === 'Digit1') this.useSkill('s1');
-    if (e.code === 'KeyE' || e.code === 'Digit2') this.useSkill('s2');
-    if (e.code === 'KeyR' || e.code === 'Digit3') this.useSkill('s3');
-    if (e.code === 'KeyF' || e.code === 'Digit4') this.useSkill('s4');
-    if (e.code === 'KeyX' || e.code === 'Digit5') this.useSkill('s5');
-    if (e.code === 'KeyZ' || e.code === 'Digit6') this.useSkill('s6');
-    if (e.code === 'KeyG' || e.code === 'Digit7') this.useSkill('s7');
-    if (e.code === 'KeyT' || e.code === 'Digit8') this.useSkill('s8');
-    if (e.code === 'KeyY' || e.code === 'Digit9') this.useSkill('s9');
-    if (e.code === 'KeyU' || e.code === 'Digit0') this.useSkill('s10');
-    if (e.code === 'KeyV') this.toggleCameraMode();
-    if (e.code === 'Tab') {
+
+    if (this.isKratosActive()) {
+      if (e.code === kb.kratosLight && !e.repeat) {
+        this.triggerKratosLightAttack();
+      } else if (e.code === kb.kratosHeavy && !e.repeat) {
+        this.triggerKratosHeavyAttack();
+      }
+      if (!e.repeat) {
+        if (e.code === kb.runicLight || e.code === 'Digit1') this.useKratosRunic('r1');
+        else if (e.code === kb.runicHeavy || e.code === 'Digit2') this.useKratosRunic('r2');
+        else if (e.code === kb.runicSpecial || e.code === 'Digit3') this.useKratosRunic('r3');
+        else if (e.code === kb.spartanRage || e.code === 'Digit4') this.useKratosRunic('r4');
+      }
+    } else if (this.gameMode === 'solo') {
+      const skillSlots: SkillSlot[] = ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10'];
+      let matched = false;
+      for (const slot of skillSlots) {
+        if (e.code === kb[slot]) {
+          this.useSkill(slot);
+          matched = true;
+        }
+      }
+      if (!matched) {
+        const digitFallback: Record<string, SkillSlot> = {
+          Digit1: 's1',
+          Digit2: 's2',
+          Digit3: 's3',
+          Digit4: 's4',
+          Digit5: 's5',
+          Digit6: 's6',
+          Digit7: 's7',
+          Digit8: 's8',
+          Digit9: 's9',
+          Digit0: 's10',
+        };
+        const fbSlot = digitFallback[e.code];
+        if (fbSlot) this.useSkill(fbSlot);
+      }
+    }
+
+    if (e.code === kb.cameraMode) this.toggleCameraMode();
+    if (e.code === kb.weaponWheel) {
       e.preventDefault();
       if (!e.repeat && this.isWeaponsUnlocked() && !this.tabHeld) {
         this.tabHeld = true;
@@ -11604,7 +13274,7 @@ export class PapaPau3DEngine {
         }, 160);
       }
     }
-    if (e.code === 'KeyC') {
+    if (e.code === kb.cycleWeapon) {
       e.preventDefault();
       if (!e.repeat) {
         this.cycleWeapon();
@@ -11634,6 +13304,7 @@ export class PapaPau3DEngine {
   };
 
   private onKeyUp = (e: KeyboardEvent): void => {
+    const kb = this.getKeybinds();
     this.keys[e.code] = false;
     if (
       e.code === 'Escape' &&
@@ -11648,7 +13319,7 @@ export class PapaPau3DEngine {
         this.requestCanvasPointerLock('fps');
       }
     } else if (
-      e.code !== 'KeyV' &&
+      e.code !== kb.cameraMode &&
       this.status === 'PLAYING' &&
       this.cameraMode === 'first_person' &&
       this.fpLockDesired &&
@@ -11657,7 +13328,7 @@ export class PapaPau3DEngine {
     ) {
       this.requestCanvasPointerLock('fps');
     }
-    if (e.code === 'Tab') {
+    if (e.code === kb.weaponWheel) {
       if (this.tabHoldTimer !== null) {
         window.clearTimeout(this.tabHoldTimer);
         this.tabHoldTimer = null;
@@ -11823,6 +13494,16 @@ export class PapaPau3DEngine {
 
   private onMouseDown = (e: MouseEvent): void => {
     if (this.isSyntheticMouseAfterTouch(e) || this.status !== 'PLAYING' || this.isSoloPaused()) return;
+    const kb = this.getKeybinds();
+    const mouseCode = `Mouse${e.button}`;
+    if (this.isKratosActive() && kb.kratosHeavy === mouseCode) {
+      this.triggerKratosHeavyAttack();
+      return;
+    }
+    if (this.isKratosActive() && kb.kratosLight === mouseCode && e.button !== 0) {
+      this.triggerKratosLightAttack();
+      return;
+    }
     if (e.button === 2) {
       if (this.cameraMode === 'first_person') {
         this.adsHeldMouse = true;
@@ -12017,7 +13698,9 @@ export class PapaPau3DEngine {
     const lowGravCam =
       (this.gameMode === 'multiplayer' && this.netLowGravity) ||
       (this.gameMode === 'solo' && this.soloLowGravity);
-    const hoverCamY = lowGravCam ? 0.65 + Math.abs(Math.sin(this.elapsed * 3.5)) * 1.15 : 0;
+    const hoverCamY =
+      this.player.y +
+      (lowGravCam && this.player.grounded ? 0.65 + Math.abs(Math.sin(this.elapsed * 3.5)) * 1.15 : 0);
 
     this.syncCameraVisibility();
 
@@ -12062,14 +13745,36 @@ export class PapaPau3DEngine {
           const basePosX = THREE.MathUtils.lerp(0.44, 0.0, this.adsBlend);
           const basePosY = THREE.MathUtils.lerp(-0.34, -0.21, this.adsBlend);
           const basePosZ = THREE.MathUtils.lerp(-0.78, -0.58, this.adsBlend);
-          this.fpWeaponAnchor.position.set(
-            basePosX + bobX,
-            basePosY - bobY + this.fpRecoil * 0.025,
-            basePosZ + this.fpRecoil * 0.11,
-          );
-          this.fpWeaponAnchor.rotation.set(this.fpRecoil * 0.12, 0, -bobX * 0.8);
-          if (this.fpWeaponSpinGroup) {
-            const firing = this.pointerDown || this.keys['Space'] || this.touchMove.firing;
+          const isKratosSwingFp = this.isKratosActive() && this.player.kratosSwingTimer > 0;
+          if (isKratosSwingFp) {
+            const swingP = 1 - this.player.kratosSwingTimer / Math.max(0.08, this.player.kratosSwingDuration);
+            const dir = this.player.kratosSwingCombo % 2 === 0 ? 1 : -1;
+            const arcWave = Math.sin(swingP * Math.PI);
+            if (this.player.kratosWeapon === 'draupnir_spear') {
+              this.fpWeaponAnchor.position.set(
+                basePosX + bobX,
+                basePosY - bobY,
+                basePosZ - arcWave * 0.42,
+              );
+              this.fpWeaponAnchor.rotation.set(-arcWave * 0.15, 0, 0);
+            } else {
+              this.fpWeaponAnchor.position.set(
+                basePosX + bobX - arcWave * 0.24 * dir,
+                basePosY - bobY + arcWave * 0.08,
+                basePosZ - arcWave * 0.22,
+              );
+              this.fpWeaponAnchor.rotation.set(-arcWave * 0.85, arcWave * 0.9 * dir, 0.55 * dir * arcWave);
+            }
+          } else {
+            this.fpWeaponAnchor.position.set(
+              basePosX + bobX,
+              basePosY - bobY + this.fpRecoil * 0.025,
+              basePosZ + this.fpRecoil * 0.11,
+            );
+            this.fpWeaponAnchor.rotation.set(this.fpRecoil * 0.12, 0, -bobX * 0.8);
+          }
+          if (this.fpWeaponSpinGroup && !this.isKratosActive()) {
+            const firing = this.pointerDown || this.touchMove.firing;
             const isAdminGun = Boolean(WEAPONS[this.player.weaponIndex]?.adminOnly);
             this.fpWeaponSpinGroup.rotation.z += dt * (firing ? (isAdminGun ? 48 : 28) : isAdminGun ? 8 : 3.5);
           }
@@ -12092,7 +13797,7 @@ export class PapaPau3DEngine {
       let baseDist = (25 + visualScale * 7.2) * this.camZoom;
       let shoulderRight = 0;
       let lookAhead = 0;
-      let lookY = visualScale * 1.5;
+      let lookY = hoverCamY + visualScale * 1.5;
 
       if (this.cameraMode === 'gta_very_close') {
         baseDist = (8.8 + visualScale * 3.1) * this.camZoom;
@@ -12138,7 +13843,7 @@ export class PapaPau3DEngine {
       }
 
       const horizDist = Math.cos(targetPitch) * baseDist;
-      const camHeight = Math.max(2.5, Math.sin(targetPitch) * baseDist + visualScale * 1.5);
+      const camHeight = hoverCamY + Math.max(2.5, Math.sin(targetPitch) * baseDist + visualScale * 1.5);
       const offsetX = Math.sin(targetYaw) * horizDist + Math.cos(targetYaw) * shoulderRight;
       const offsetZ = Math.cos(targetYaw) * horizDist - Math.sin(targetYaw) * shoulderRight;
       const lookX = this.player.x - Math.sin(targetYaw) * lookAhead + Math.cos(targetYaw) * (shoulderRight * 0.65);
@@ -12209,15 +13914,53 @@ export class PapaPau3DEngine {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const pt = this.particles[i];
       pt.x += pt.vx * dt;
-      pt.y = Math.max(0.2, pt.y + pt.vy * dt);
-      pt.vy -= 22 * dt;
+      pt.vy -= (pt.gravity ?? 22) * dt;
+      pt.y += pt.vy * dt;
+      if (pt.y <= 0.2) {
+        pt.y = 0.2;
+        if (pt.bounceFloor && pt.vy < -2) {
+          pt.vy = Math.abs(pt.vy) * 0.42;
+          pt.vx *= 0.72;
+          pt.vz *= 0.72;
+        } else {
+          pt.vy = 0;
+        }
+      }
       pt.z += pt.vz * dt;
       pt.life -= dt;
       pt.mesh.position.set(pt.x, pt.y, pt.z);
-      pt.mesh.scale.setScalar(Math.max(0.01, pt.life / pt.maxLife));
+      const tNorm = Math.max(0.01, pt.life / pt.maxLife);
+      const scaleVal = pt.growRate
+        ? (pt.baseScale ?? 1) * (1 + (1 - tNorm) * pt.growRate) * Math.min(1, tNorm * 2.2)
+        : (pt.baseScale ?? 1) * tNorm;
+      pt.mesh.scale.setScalar(Math.max(0.01, scaleVal));
       if (pt.life <= 0) {
         this.fxGroup.remove(pt.mesh);
         this.particles.splice(i, 1);
+      }
+    }
+
+    for (let i = this.explosionRings.length - 1; i >= 0; i--) {
+      const er = this.explosionRings[i];
+      er.life -= dt;
+      const p = 1 - Math.max(0, er.life / er.maxLife);
+      er.mesh.scale.setScalar(0.8 + p * er.endScale);
+      const mat = er.mesh.material as THREE.MeshBasicMaterial;
+      mat.opacity = Math.max(0, (1 - p) * 0.85);
+      if (er.life <= 0) {
+        this.fxGroup.remove(er.mesh);
+        mat.dispose();
+        this.explosionRings.splice(i, 1);
+      }
+    }
+
+    for (let i = this.explosionFlashes.length - 1; i >= 0; i--) {
+      const ef = this.explosionFlashes[i];
+      ef.life -= dt;
+      ef.light.intensity = Math.max(0, ef.maxIntensity * (ef.life / ef.maxLife));
+      if (ef.life <= 0) {
+        this.fxGroup.remove(ef.light);
+        this.explosionFlashes.splice(i, 1);
       }
     }
   }
@@ -12360,6 +14103,10 @@ export class PapaPau3DEngine {
     this.particleMaterials.forEach((m) => m.dispose());
     this.particleMaterials.clear();
     this.bulletGeo.dispose();
+    this.tracerGeo.dispose();
+    this.shockwaveRingGeo.dispose();
+    this.meleeSlashGeo.dispose();
+    this.fireballGeo.dispose();
     this.particleGeo.dispose();
     this.rubbleGeo.dispose();
     this.rubbleMat.dispose();

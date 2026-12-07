@@ -31,6 +31,8 @@ import {
   ActiveGlobalThemeState,
   AuthUser,
   ChatBubbleLabel,
+  createDefaultKratosEquippedRunics,
+  createDefaultKratosLevels,
   CUSTOM_SKIN_ID,
   type CustomSkinConfig,
   FloatingLabel,
@@ -39,6 +41,7 @@ import {
   GlobalThemeId,
   HudSnapshot,
   loadCustomSkinConfig,
+  OWNER_KRATOS_SKINS,
   PhaseBannerInfo,
   PublicRoomInfo,
   RankEntry,
@@ -89,6 +92,18 @@ const INITIAL_HUD: HudSnapshot = {
     weaponName: WEAPONS[0].name,
     weaponCategory: WEAPONS[0].category,
     weaponsUnlocked: false,
+    isKratos: false,
+    kratosWeaponId: 'leviathan_axe',
+    kratosLevels: createDefaultKratosLevels(),
+    kratosEquippedRunics: createDefaultKratosEquippedRunics(),
+    spartanRageLeft: 0,
+    kratosRunics: {
+      r1: { cd: 0, maxCd: 7.5, active: false },
+      r2: { cd: 0, maxCd: 11.0, active: false },
+      r3: { cd: 0, maxCd: 1.0, active: false },
+      r4: { cd: 0, maxCd: 16.0, active: false },
+    },
+    playerGrounded: true,
     unlockedNextPhase: null,
     phasePromptOpen: false,
     boss: {
@@ -207,7 +222,12 @@ export default function App() {
   const [selectedSkin, setSelectedSkin] = useState<SkinId>(() => {
     try {
       const saved = localStorage.getItem(SKIN_STORAGE_KEY) as SkinId | null;
-      if (saved && (saved === CUSTOM_SKIN_ID || SKIN_CATALOG.some((s) => s.id === saved))) {
+      if (
+        saved &&
+        (saved === CUSTOM_SKIN_ID ||
+          SKIN_CATALOG.some((s) => s.id === saved) ||
+          OWNER_KRATOS_SKINS.some((s) => s.id === saved))
+      ) {
         return saved;
       }
     } catch {
@@ -1097,6 +1117,12 @@ export default function App() {
           onToggleAds={() => engineRef.current?.toggleTouchAds()}
           onCycleWeapon={() => engineRef.current?.cycleWeapon()}
           onSelectWeapon={(idx) => engineRef.current?.selectWeapon(idx)}
+          onSelectKratosWeapon={(id) => engineRef.current?.selectKratosWeapon(id)}
+          onKratosSpecial={() => engineRef.current?.triggerKratosSpecial()}
+          onKratosLightAttack={() => engineRef.current?.triggerKratosLightAttack()}
+          onKratosHeavyAttack={() => engineRef.current?.triggerKratosHeavyAttack()}
+          onUseKratosRunic={(slot) => engineRef.current?.useKratosRunic(slot)}
+          onJump={() => engineRef.current?.triggerJump()}
           onOpenInventory={() => setShowInventory(true)}
           onOpenSkins={() => setShowSkins(true)}
           onOpenSettings={() => setShowSettings(true)}
@@ -1610,7 +1636,7 @@ export default function App() {
           </div>
 
           <div className="hidden sm:block [@media(max-height:520px)]:hidden theme-surface backdrop-blur-md border rounded-xl px-4 py-1.5 text-xs text-zinc-200 text-center shrink-0">
-            WASD Mover · Botão Direito / Scroll Câmera GTA · Espaço / Clique Bote ou Atirar · Q-U Habilidades · Tab/C Arma · V Câmera (GTA / 1ª Pessoa / Fixas)
+            WASD Mover · Espaço Pular · Clique Esquerdo Atirar / Ataque Leve (Kratos) · Shift Pesado (Kratos) / Bote · Q-U Habilidades (Solo) · Q/E/R/F Rúnicos (Kratos) · Teclas Configuráveis
           </div>
         </div>
       )}
@@ -1679,6 +1705,11 @@ export default function App() {
           onClose={() => setShowInventory(false)}
           onUseItem={(idx) => engineRef.current?.useInventoryItem(idx)}
           onDropItem={(idx) => engineRef.current?.dropInventoryItem(idx)}
+          onSelectKratosWeapon={(id) => engineRef.current?.selectKratosWeapon(id)}
+          onUpgradeKratosWeapon={(id) => engineRef.current?.upgradeKratosWeapon(id) ?? false}
+          onEquipKratosRunic={(wId, category, runicId) =>
+            engineRef.current?.equipKratosRunic(wId, category, runicId) ?? false
+          }
         />
       )}
 
@@ -1741,6 +1772,7 @@ export default function App() {
         <SkinsModal
           currentSkinId={selectedSkin}
           customSkinConfig={customSkinConfig}
+          ownerUnlocked={ownerUnlocked || hud.ownerUnlocked}
           onSelectSkin={handleSelectSkin}
           onChangeCustomSkin={handleChangeCustomSkin}
           onClose={() => setShowSkins(false)}

@@ -26,6 +26,7 @@ import {
   type CustomSkinConfig,
 } from './src/game/customSkin.ts';
 import { SKIN_CATALOG } from './src/game/skins.ts';
+import { KRATOS_WEAPON_ORDER, isKratosSkin, type KratosWeaponId } from './src/game/kratos.ts';
 import type { BossVisualKind, NetBossState } from './src/game/types.ts';
 import { ADMIN_WEAPON_INDEX, REGULAR_WEAPON_MAX_INDEX, WEAPONS } from './src/game/weapons.ts';
 
@@ -73,6 +74,7 @@ type GamePhase =
   | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20;
 
 const LOOT_ITEMS = ['medkit', 'burger', 'ammo_crate', 'relic_fang', 'relic_crown'] as const;
+const KRATOS_UPGRADE_ITEMS = ['chama_congelada', 'chama_caos', 'vento_draupnir', 'essencia_olimpo'] as const;
 const PLAYER_PALETTE = [
   { hex: 0x34d399, css: '#34d399' },
   { hex: 0x38bdf8, css: '#38bdf8' },
@@ -84,7 +86,7 @@ const PLAYER_PALETTE = [
   { hex: 0x2dd4bf, css: '#2dd4bf' },
 ];
 
-type ItemId = (typeof LOOT_ITEMS)[number];
+type ItemId = (typeof LOOT_ITEMS)[number] | (typeof KRATOS_UPGRADE_ITEMS)[number];
 
 interface StoredUser {
   nick: string;
@@ -140,6 +142,7 @@ interface ServerPlayer {
   colorHex: number;
   colorCss: string;
   x: number;
+  y: number;
   z: number;
   facingAngle: number;
   aimAngle: number;
@@ -150,6 +153,8 @@ interface ServerPlayer {
   kills: number;
   eaten: number;
   weaponIndex: number;
+  kratosWeapon?: KratosWeaponId;
+  kratosLevel?: number;
   walkSpeed: number;
   biteTimer: number;
   furyActive: boolean;
@@ -939,14 +944,26 @@ function getOrCreateRoom(
 }
 
 const VALID_SKIN_IDS = new Set(SKIN_CATALOG.map((skin) => skin.id));
+const VALID_KRATOS_WEAPON_IDS = new Set<string>(KRATOS_WEAPON_ORDER);
 
-function sanitizeSkinId(raw: unknown): string {
-  if (typeof raw === 'string' && (raw === CUSTOM_SKIN_ID || VALID_SKIN_IDS.has(raw))) return raw;
+function sanitizeSkinId(raw: unknown, isOwner = false): string {
+  if (typeof raw === 'string') {
+    if (isOwner && isKratosSkin(raw)) return raw;
+    if (raw === CUSTOM_SKIN_ID || VALID_SKIN_IDS.has(raw)) return raw;
+  }
   return 'papa_pau';
+}
+
+function sanitizeKratosWeapon(raw: unknown): KratosWeaponId {
+  if (typeof raw === 'string' && VALID_KRATOS_WEAPON_IDS.has(raw)) {
+    return raw as KratosWeaponId;
+  }
+  return 'leviathan_axe';
 }
 
 function serializePlayer(p: ServerPlayer, room?: RoomState) {
   const freeAdminActive = Boolean(room && room.freeAdminUntil > Date.now());
+  const kratosActive = p.isOwner && isKratosSkin(p.skinId);
   return {
     id: p.id,
     name: p.name,
@@ -957,6 +974,7 @@ function serializePlayer(p: ServerPlayer, room?: RoomState) {
     colorHex: p.colorHex,
     colorCss: p.colorCss,
     x: Number(p.x.toFixed(2)),
+    y: Number((p.y || 0).toFixed(2)),
     z: Number(p.z.toFixed(2)),
     facingAngle: Number(p.facingAngle.toFixed(3)),
     aimAngle: Number(p.aimAngle.toFixed(3)),
@@ -967,6 +985,12 @@ function serializePlayer(p: ServerPlayer, room?: RoomState) {
     kills: p.kills,
     eaten: p.eaten,
     weaponIndex: p.weaponIndex,
+    ...(kratosActive
+      ? {
+          kratosWeapon: p.kratosWeapon ?? 'leviathan_axe',
+          kratosLevel: p.kratosLevel ?? 1,
+        }
+      : {}),
     walkSpeed: Number(p.walkSpeed.toFixed(2)),
     biteTimer: Number(p.biteTimer.toFixed(2)),
     furyActive: p.furyActive,
@@ -1745,7 +1769,8 @@ async function startServer(): Promise<void> {
         });
       }
     }
-    // Drop 4 celebratory loots around the defeated boss
+    // Drop 4 celebratory loots around the defeated boss (plus GoW forge items when an Owner is present)
+    const hasOwnerInRoom = Array.from(room.players.values()).some((pl) => pl.isOwner);
     for (let i = 0; i < 4 && room.loots.length < 48; i++) {
       const a = (Math.PI * 2 * i) / 4;
       room.loots.push({
@@ -1754,6 +1779,17 @@ async function startServer(): Promise<void> {
         z: clamp(Number((defeated.z + Math.sin(a) * 10).toFixed(2)), -HALF_WORLD + 10, HALF_WORLD - 10),
         itemId: i === 0 ? 'relic_crown' : i === 1 ? 'relic_fang' : 'burger',
       });
+    }
+    if (hasOwnerInRoom) {
+      for (let i = 0; i < KRATOS_UPGRADE_ITEMS.length && room.loots.length < 52; i++) {
+        const a = (Math.PI * 2 * i) / KRATOS_UPGRADE_ITEMS.length + 0.4;
+        room.loots.push({
+          id: crypto.randomUUID(),
+          x: clamp(Number((defeated.x + Math.cos(a) * 14).toFixed(2)), -HALF_WORLD + 10, HALF_WORLD - 10),
+          z: clamp(Number((defeated.z + Math.sin(a) * 14).toFixed(2)), -HALF_WORLD + 10, HALF_WORLD - 10),
+          itemId: KRATOS_UPGRADE_ITEMS[i],
+        });
+      }
     }
     broadcastRoom(room, {
       type: 'net:boss_defeated',
@@ -1968,7 +2004,8 @@ async function startServer(): Promise<void> {
         const angle = Math.random() * Math.PI * 2;
         const spawnDist = 14 + Math.random() * 24;
 
-        const joinSkinId = sanitizeSkinId(msg.skinId);
+        const joinSkinId = sanitizeSkinId(msg.skinId, ownerFlag);
+        const kratosActive = ownerFlag && isKratosSkin(joinSkinId);
         const player: ServerPlayer = {
           id: playerId,
           name: displayName,
@@ -1982,6 +2019,7 @@ async function startServer(): Promise<void> {
           colorHex: palette.hex,
           colorCss: palette.css,
           x: Math.cos(angle) * spawnDist,
+          y: 0,
           z: Math.sin(angle) * spawnDist,
           facingAngle: 0,
           aimAngle: 0,
@@ -1992,6 +2030,7 @@ async function startServer(): Promise<void> {
           kills: 0,
           eaten: 0,
           weaponIndex: 0,
+          ...(kratosActive ? { kratosWeapon: 'leviathan_axe', kratosLevel: 1 } : {}),
           walkSpeed: 0,
           biteTimer: 0,
           furyActive: false,
@@ -2085,9 +2124,11 @@ async function startServer(): Promise<void> {
         if (!actor.alive) return;
         const frozenNow = Date.now() < actor.frozenUntil;
         const nx = clamp(Number(msg.x), -HALF_WORLD, HALF_WORLD);
+        const ny = clamp(Number(msg.y ?? 0), 0, 120);
         const nz = clamp(Number(msg.z), -HALF_WORLD, HALF_WORLD);
         if (!frozenNow && Math.hypot(nx - actor.x, nz - actor.z) <= 55) {
           actor.x = nx;
+          actor.y = ny;
           actor.z = nz;
         }
         actor.facingAngle = clamp(Number(msg.facingAngle), -Math.PI * 2, Math.PI * 2);
@@ -2100,7 +2141,7 @@ async function startServer(): Promise<void> {
         actor.furyActive = Boolean(msg.furyActive);
         actor.shieldActive = Boolean(msg.shieldActive);
         if (typeof msg.skinId === 'string') {
-          actor.skinId = sanitizeSkinId(msg.skinId);
+          actor.skinId = sanitizeSkinId(msg.skinId, actor.isOwner);
         }
         if (actor.skinId === CUSTOM_SKIN_ID) {
           if (msg.customSkin && typeof msg.customSkin === 'object') {
@@ -2108,6 +2149,13 @@ async function startServer(): Promise<void> {
           }
         } else {
           actor.customSkin = undefined;
+        }
+        if (actor.isOwner && isKratosSkin(actor.skinId)) {
+          actor.kratosWeapon = sanitizeKratosWeapon(msg.kratosWeapon ?? actor.kratosWeapon);
+          actor.kratosLevel = Math.floor(clamp(Number(msg.kratosLevel ?? actor.kratosLevel ?? 1), 1, 5));
+        } else {
+          actor.kratosWeapon = undefined;
+          actor.kratosLevel = undefined;
         }
 
         const nextMeters = clamp(Number(msg.meters), 1.0, 500000.0);
@@ -2137,23 +2185,36 @@ async function startServer(): Promise<void> {
         if (now - actor.lastShotAt < minGap) return;
         actor.lastShotAt = now;
 
+        const kratosShoot = actor.isOwner && isKratosSkin(actor.skinId) && msg.kratosWeapon;
         broadcastRoom(
           room,
           {
             type: 'net:projectile',
             ownerId: actor.id,
             x: clamp(Number(msg.x), -HALF_WORLD, HALF_WORLD),
-            y: clamp(Number(msg.y), 0.5, 30),
+            y: clamp(Number(msg.y), 0.2, 160),
             z: clamp(Number(msg.z), -HALF_WORLD, HALF_WORLD),
-            vx: clamp(Number(msg.vx), -260, 260),
-            vy: clamp(Number(msg.vy), -50, 50),
-            vz: clamp(Number(msg.vz), -260, 260),
-            damage: clamp(Number(msg.damage), 1, 500),
+            vx: clamp(Number(msg.vx), -650, 650),
+            vy: clamp(Number(msg.vy), -320, 320),
+            vz: clamp(Number(msg.vz), -650, 650),
+            damage: clamp(Number(msg.damage), 1, 800),
             colorHex: Number(msg.colorHex) || actor.colorHex,
             explosive: Boolean(msg.explosive),
             pierce: Boolean(msg.pierce),
-            radius: clamp(Number(msg.radius), 0.2, 2.5),
-            life: clamp(Number(msg.life), 0.1, 3.0),
+            hitscan: Boolean(msg.hitscan),
+            gravity: clamp(Number(msg.gravity ?? 0), 0, 150),
+            firework: Boolean(msg.firework),
+            airBurstDist: clamp(Number(msg.airBurstDist ?? 0), 0, 120),
+            tracerLen: clamp(Number(msg.tracerLen ?? 0), 0, 260),
+            homing: Boolean(msg.homing),
+            ...(kratosShoot
+              ? {
+                  kratosWeapon: sanitizeKratosWeapon(msg.kratosWeapon),
+                  kratosLevel: Math.floor(clamp(Number(msg.kratosLevel ?? 1), 1, 5)),
+                }
+              : {}),
+            radius: clamp(Number(msg.radius), 0.12, 2.5),
+            life: clamp(Number(msg.life), 0.04, 5.0),
           },
           actor.id,
         );
@@ -2259,6 +2320,10 @@ async function startServer(): Promise<void> {
 
       if (msg.type === 'player:skill') {
         if (!actor.alive || typeof msg.slot !== 'string') return;
+        const isKratosRunicSlot =
+          msg.slot === 'r1' || msg.slot === 'r2' || msg.slot === 'r3' || msg.slot === 'r4';
+        if (!isKratosRunicSlot) return;
+        if (!actor.isOwner) return;
         broadcastRoom(
           room,
           {
@@ -3680,11 +3745,19 @@ async function startServer(): Promise<void> {
           }
           case 'own_m_relic_rain': {
             let spawned = 0;
-            while (spawned < 12 && room.loots.length < 48) {
-              room.loots.push(createTypedLootEntry(spawned % 2 === 0 ? 'relic_fang' : 'relic_crown'));
+            const pool: ItemId[] = [
+              'relic_fang',
+              'relic_crown',
+              'chama_congelada',
+              'chama_caos',
+              'vento_draupnir',
+              'essencia_olimpo',
+            ];
+            while (spawned < 14 && room.loots.length < 52) {
+              room.loots.push(createTypedLootEntry(pool[spawned % pool.length]));
               spawned++;
             }
-            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `👑 OWNER invocou +${spawned} relíquias raras!`, color: '#c084fc' });
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `👑 OWNER invocou +${spawned} relíquias e chamas de forja!`, color: '#c084fc' });
             break;
           }
           case 'own_m_all_atomizer':

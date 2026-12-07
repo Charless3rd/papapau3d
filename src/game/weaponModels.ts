@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { WEAPONS, type WeaponDef, type WeaponId } from './types';
+import { WEAPONS, type KratosWeaponId, type WeaponDef, type WeaponId } from './types';
 
 export interface WeaponMaterialKit {
   gunMetal: THREE.MeshStandardMaterial;
@@ -1250,3 +1250,281 @@ export function getCachedEnemyWeaponModel(weaponId: WeaponId): THREE.Group {
   }
   return proto.clone();
 }
+
+export function buildKratosWeapon3DModel(
+  id: KratosWeaponId,
+  level: number,
+  mats: WeaponMaterialKit,
+): THREE.Group {
+  const g = new THREE.Group();
+  const lvl = Math.max(1, Math.floor(level || 1));
+
+  const {
+    gunMetal,
+    gunDark,
+    gunGold,
+    gunWood,
+    gunChrome,
+    gunRed,
+    gunBrass,
+    gunGlass,
+  } = mats;
+
+  const box = (
+    sx: number,
+    sy: number,
+    sz: number,
+    mat: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+    rx = 0,
+    ry = 0,
+    rz = 0,
+  ) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+    m.position.set(x, y, z);
+    if (rx || ry || rz) m.rotation.set(rx, ry, rz);
+    g.add(m);
+    return m;
+  };
+
+  const cyl = (
+    rt: number,
+    rb: number,
+    len: number,
+    mat: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+    rx = Math.PI / 2,
+    ry = 0,
+    rz = 0,
+    segs = 12,
+  ) => {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, len, segs), mat);
+    m.position.set(x, y, z);
+    if (rx || ry || rz) m.rotation.set(rx, ry, rz);
+    g.add(m);
+    return m;
+  };
+
+  const torus = (
+    r: number,
+    tube: number,
+    mat: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+    rx = 0,
+    ry = 0,
+  ) => {
+    const m = new THREE.Mesh(new THREE.TorusGeometry(r, tube, 8, 16), mat);
+    m.position.set(x, y, z);
+    if (rx || ry) m.rotation.set(rx, ry, 0);
+    g.add(m);
+    return m;
+  };
+
+  if (id === 'leviathan_axe') {
+    // Leviathan Axe (Nv 1..4 matching image_4efbef11.png + image_c9064cce.png)
+    const frostGlow = mats.getGlowMat(lvl >= 4 ? '#7dd3fc' : lvl >= 3 ? '#38bdf8' : '#0284c7');
+    const shaftMat = lvl >= 3 ? gunRed : gunWood;
+    const collarMat = lvl >= 4 ? gunGold : lvl === 3 ? gunBrass : lvl === 2 ? gunChrome : gunDark;
+    const bladeBodyMat = lvl >= 4 ? gunDark : lvl >= 2 ? gunMetal : gunDark;
+    const edgeMat = lvl >= 4 ? frostGlow : gunChrome;
+    const trimMat = lvl >= 4 ? gunGold : lvl === 3 ? gunBrass : gunChrome;
+
+    // Curved ergonomic wooden/crimson haft (+Z forward)
+    cyl(0.052, 0.058, 0.92, shaftMat, 0, 0.0, 0.42, Math.PI / 2, 0, 0, 12);
+    cyl(0.056, 0.052, 0.62, shaftMat, 0, 0.04, 1.08, Math.PI / 2 - 0.12, 0, 0, 12);
+
+    // Gripped leather wraps / dwarf metal ribs along shaft
+    for (let i = 0; i < (lvl >= 3 ? 4 : 3); i++) {
+      torus(0.06, 0.014, collarMat, 0, 0.01, 0.18 + i * 0.18);
+    }
+
+    // Evolved Pommel (Iron -> Wolf Silver -> Spiked Bronze -> Royal Gold)
+    cyl(0.072, 0.085, 0.16, collarMat, 0, -0.02, -0.04, Math.PI / 2, 0, 0, 10);
+    if (lvl >= 2) {
+      box(0.085, 0.11, 0.12, collarMat, 0, -0.07, -0.1, 0.35);
+    }
+    if (lvl >= 4) {
+      box(0.05, 0.16, 0.14, gunGold, 0, 0.04, 1.44); // crown finial at top of socket
+    }
+
+    // Axe head socket & cross-brace
+    box(0.11, 0.16, 0.24, collarMat, 0, 0.07, 1.32);
+    // Back poll spur
+    box(0.07, 0.12, 0.18, bladeBodyMat, 0, 0.07, 1.18, -0.2);
+    if (lvl >= 3) {
+      box(0.04, 0.08, 0.14, trimMat, 0, 0.07, 1.12, -0.2);
+    }
+
+    // Main curved Axe Blade projecting +Y
+    const bladeScale = 1 + (lvl - 1) * 0.14;
+    const bladeShape = new THREE.Shape();
+    bladeShape.moveTo(0, 0.06);
+    bladeShape.lineTo(0.24 * bladeScale, 0.14 * bladeScale);
+    bladeShape.quadraticCurveTo(0.56 * bladeScale, 0.34 * bladeScale, 0.66 * bladeScale, 0.56 * bladeScale);
+    bladeShape.lineTo(0.42 * bladeScale, 0.68 * bladeScale);
+    bladeShape.quadraticCurveTo(0.2 * bladeScale, 0.44 * bladeScale, -0.14, 0.2);
+    bladeShape.closePath();
+
+    const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
+      depth: 0.048,
+      bevelEnabled: true,
+      bevelThickness: 0.012,
+      bevelSize: 0.01,
+      bevelSegments: 1,
+    });
+    bladeGeo.center();
+    const bladeMesh = new THREE.Mesh(bladeGeo, bladeBodyMat);
+    bladeMesh.rotation.y = Math.PI / 2;
+    bladeMesh.position.set(0, 0.33 * bladeScale, 1.36);
+    g.add(bladeMesh);
+
+    // Sharp frosted/silver cutting bevel edge & Nordic rune veins
+    box(0.025, 0.54 * bladeScale, 0.065, edgeMat, 0, 0.44 * bladeScale, 1.62, 0.36);
+    if (lvl >= 2) {
+      box(0.062, 0.26 * bladeScale, 0.035, lvl >= 4 ? frostGlow : trimMat, 0, 0.34 * bladeScale, 1.44, 0.25);
+      box(0.062, 0.032, 0.24 * bladeScale, lvl >= 4 ? frostGlow : trimMat, 0, 0.38 * bladeScale, 1.48, -0.35);
+    }
+    if (lvl >= 4) {
+      // Iconic gold Nordic collar & glowing diamond frost crystals
+      box(0.135, 0.18, 0.14, gunGold, 0, 0.08, 1.33);
+      box(0.08, 0.08, 0.08, frostGlow, 0, 0.18, 1.34, Math.PI / 4, 0, Math.PI / 4);
+    }
+  } else if (id === 'blades_of_chaos') {
+    // Blades of Chaos (Nv 1..5 matching image_ac91d0dc.png + image_92669d0c.png)
+    const emberGlow = mats.getGlowMat(lvl >= 5 ? '#ff5518' : lvl >= 3 ? '#f97316' : '#dc2626');
+    const guardMat = lvl >= 5 ? gunGold : lvl === 4 ? gunBrass : lvl === 3 ? gunBrass : lvl === 2 ? gunChrome : gunDark;
+    const gripMat = lvl >= 4 ? gunDark : lvl >= 2 ? gunMetal : gunRed;
+
+    // Hilt & Pommel ring for chains
+    cyl(0.044, 0.048, 0.36, gripMat, 0, 0.0, 0.18, Math.PI / 2, 0, 0, 10);
+    torus(0.068, 0.018, guardMat, 0, 0.0, -0.02, 0, Math.PI / 2);
+    // Hanging chain links from pommel
+    for (let c = 0; c < 4; c++) {
+      torus(0.042, 0.012, gunChrome, 0, -0.06 - c * 0.075, -0.04, 0, c % 2 === 0 ? 0 : Math.PI / 2);
+    }
+
+    // Beast-claw / Serpentine Crossguard
+    box(0.11, 0.26, 0.14, guardMat, 0, 0.04, 0.4);
+    if (lvl >= 3) {
+      torus(0.11, 0.026, guardMat, 0, -0.08, 0.42, 0, Math.PI / 2);
+      // Glowing crimson jewel eye on guard
+      box(0.125, 0.048, 0.048, emberGlow, 0, 0.08, 0.42);
+    }
+
+    // Iconic Broad Serrated Swept Chaos Blade (+Z forward)
+    const bLen = 1.02 + (lvl - 1) * 0.06;
+    const bladeShape = new THREE.Shape();
+    bladeShape.moveTo(0, -0.11);
+    bladeShape.lineTo(bLen * 0.82, -0.06);
+    bladeShape.lineTo(bLen * 1.12, 0.22); // swept upturned point
+    bladeShape.lineTo(bLen * 0.78, 0.19);
+    bladeShape.lineTo(bLen * 0.68, 0.12);
+    bladeShape.lineTo(bLen * 0.52, 0.18);
+    bladeShape.lineTo(bLen * 0.4, 0.11);
+    bladeShape.lineTo(bLen * 0.24, 0.17);
+    bladeShape.lineTo(0, 0.13);
+    bladeShape.closePath();
+
+    const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
+      depth: 0.036,
+      bevelEnabled: true,
+      bevelThickness: 0.012,
+      bevelSize: 0.008,
+      bevelSegments: 1,
+    });
+    bladeGeo.center();
+    const bladeMesh = new THREE.Mesh(bladeGeo, lvl >= 4 ? gunMetal : gunDark);
+    bladeMesh.rotation.y = -Math.PI / 2;
+    bladeMesh.position.set(0, 0.05, 0.96);
+    g.add(bladeMesh);
+
+    // Polished/serrated silver-chrome edge trim & glowing magma runes
+    box(0.022, 0.045, bLen * 0.85, gunChrome, 0, -0.075, 0.92);
+    if (lvl >= 2) {
+      box(0.052, 0.024, bLen * 0.65, emberGlow, 0, 0.03, 0.92);
+    }
+    if (lvl >= 4) {
+      box(0.054, 0.02, 0.24, emberGlow, 0, 0.08, 0.88, 0.45);
+      box(0.054, 0.02, 0.24, emberGlow, 0, 0.08, 1.12, -0.45);
+    }
+  } else if (id === 'draupnir_spear') {
+    // Draupnir Spear (Nv 1..4 matching image_d83a19f0.png + image_86c1ae12.png)
+    const windGlow = mats.getGlowMat(lvl >= 4 ? '#fef08a' : '#f59e0b');
+    const shaftMat = lvl >= 4 ? gunGold : lvl === 3 ? gunBrass : lvl === 2 ? gunChrome : gunBrass;
+    const tipTrimMat = lvl >= 4 ? gunGold : lvl === 3 ? gunBrass : gunChrome;
+
+    // Long slender spear shaft extending behind & far ahead
+    cyl(0.032, 0.036, 2.35, shaftMat, 0, 0.02, 0.72, Math.PI / 2, 0, 0, 12);
+    // Butt spike finial
+    const butt = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.18, 8), tipTrimMat);
+    butt.rotation.x = -Math.PI / 2;
+    butt.position.set(0, 0.02, -0.48);
+    g.add(butt);
+
+    // Crimson Spartan pennant below collar (gaining gold meander border on Nv 3+)
+    box(0.018, 0.24, 0.44, gunRed, 0, -0.11, 1.05);
+    if (lvl >= 3) {
+      box(0.022, 0.04, 0.44, gunGold, 0, -0.21, 1.05);
+    }
+
+    // Ornate spearhead collar & ruby gem
+    box(0.09, 0.14, 0.14, tipTrimMat, 0, 0.02, 1.56);
+    box(0.1, 0.055, 0.055, gunRed, 0, 0.02, 1.6);
+
+    // Double-edged spearhead leaf
+    const tipBody = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.62, 4), gunChrome);
+    tipBody.scale.set(0.32, 1, 1.15);
+    tipBody.rotation.x = Math.PI / 2;
+    tipBody.position.set(0, 0.02, 1.94);
+    g.add(tipBody);
+
+    // Central gold/wind fuller ridge
+    box(0.042, 0.024, 0.44, lvl >= 4 ? windGlow : tipTrimMat, 0, 0.02, 1.84);
+    if (lvl >= 2) {
+      torus(0.048, 0.012, gunGold, 0, 0.02, 1.34); // Draupnir duplicating ring!
+    }
+  } else {
+    // Blade of Olympus (Nv 1..4 matching image_55a01c29.png + image_edae6b63.png)
+    const olympusGlow = mats.getGlowMat(lvl >= 4 ? '#e0f2fe' : lvl >= 3 ? '#7dd3fc' : '#38bdf8');
+    const guardMat = lvl >= 3 ? gunGold : gunBrass;
+    const widthScale = 1 + (lvl - 1) * 0.12;
+
+    // Sculpted bronze/gold grip + glowing celestial pommel crystal
+    cyl(0.042, 0.046, 0.38, gunBrass, 0, 0, 0.18, Math.PI / 2, 0, 0, 10);
+    box(0.085, 0.085, 0.1, olympusGlow, 0, 0, -0.02, Math.PI / 4, 0, Math.PI / 4);
+
+    // Ornate Horned Olympus Crossguard with glowing blue core gems
+    box(0.12, 0.42 * widthScale, 0.22, guardMat, 0, 0, 0.46);
+    box(0.08, 0.56 * widthScale, 0.12, gunGold, 0, 0, 0.52);
+    [-0.12, 0, 0.12].forEach((gy) => {
+      box(0.135, 0.055, 0.055, olympusGlow, 0, gy, 0.48);
+    });
+
+    // Bronze/Gold inner tapered broadsword spine
+    box(0.046, 0.11 * widthScale, 1.24, guardMat, 0, 0, 1.16);
+
+    // Luminous Celestial Sky-Blue / White Energy Blade Wings
+    box(0.026, 0.24 * widthScale, 1.34, olympusGlow, 0, 0, 1.22);
+    // Tapered sharp energy tip
+    const tipCone = new THREE.Mesh(new THREE.ConeGeometry(0.135 * widthScale, 0.42, 4), olympusGlow);
+    tipCone.scale.set(0.28, 1, 1);
+    tipCone.rotation.x = Math.PI / 2;
+    tipCone.position.set(0, 0, 2.04);
+    g.add(tipCone);
+
+    if (lvl >= 3) {
+      // Radiant celestial energy aura halo along the blade
+      box(0.068, 0.28 * widthScale, 1.28, gunGlass, 0, 0, 1.26);
+    }
+  }
+
+  mergeStaticMeshesInGroup(g);
+  return g;
+}
+

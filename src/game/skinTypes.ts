@@ -298,4 +298,5 @@ export interface SkinDef {
   materialFinish: SkinMaterialFinish;
   uniqueProp?: SkinUniqueProp;
   hasCane?: boolean;
+  ownerOnly?: boolean;
 }

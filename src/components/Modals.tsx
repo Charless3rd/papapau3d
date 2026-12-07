@@ -28,6 +28,7 @@ import {
   Gamepad2,
   Gauge,
   Globe,
+  Keyboard,
   Lock,
   Megaphone,
   Monitor,
@@ -58,9 +59,13 @@ import {
   CrosshairSize,
   CrosshairStyle,
   DEFAULT_GRAPHICS_SETTINGS,
+  DEFAULT_KEYBINDS,
+  formatKeyCodeLabel,
   FpsTarget,
   GraphicsSettings,
   isMobileHardware,
+  KEYBIND_META,
+  KeybindActionId,
   ParticleDensityPreset,
   QualityScale,
   RenderDistancePreset,
@@ -80,18 +85,28 @@ import {
   AbuseEventCategory,
   ADMIN_ABUSE_CATEGORIES,
   ADMIN_ABUSE_EVENTS,
+  ALL_SKINS_WITH_OWNER,
   buildCustomSkinDef,
   CAMERA_MODE_META,
   CAMERA_MODE_ORDER,
   CameraMode,
+  createDefaultKratosEquippedRunics,
   CUSTOM_SKIN_ID,
   type CustomSkinConfig,
   DEFAULT_CUSTOM_SKIN_CONFIG,
   GamePhase,
+  getKratosRunicById,
+  getKratosWeaponRunicPool,
+  getKratosWeaponStats,
   GLOBAL_THEME_EVENTS,
   GlobalThemeId,
   HudSnapshot,
   ITEM_CATALOG,
+  KRATOS_WEAPON_ORDER,
+  KRATOS_WEAPONS,
+  type KratosRunicCategory,
+  type KratosWeaponId,
+  OWNER_KRATOS_SKINS,
   PHASE_META,
   PublicRoomInfo,
   randomizeCustomSkinConfig,
@@ -113,12 +128,20 @@ import {
   SkinUniqueProp,
   SkinWingStyle,
 } from '../game/types';
+import { KratosWeaponIconSvg } from './weaponIcons';
 
 interface InventoryModalProps {
   hud: HudSnapshot;
   onClose: () => void;
   onUseItem: (index: number) => void;
   onDropItem: (index: number) => void;
+  onSelectKratosWeapon?: (id: KratosWeaponId) => void;
+  onUpgradeKratosWeapon?: (id: KratosWeaponId) => boolean;
+  onEquipKratosRunic?: (
+    weaponId: KratosWeaponId,
+    category: KratosRunicCategory,
+    runicId: string,
+  ) => boolean;
 }
 
 export const InventoryModal: React.FC<InventoryModalProps> = ({
@@ -126,14 +149,20 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   onClose,
   onUseItem,
   onDropItem,
+  onSelectKratosWeapon,
+  onUpgradeKratosWeapon,
+  onEquipKratosRunic,
 }) => {
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const [runicWeaponTab, setRunicWeaponTab] = useState<KratosWeaponId>(hud.kratosWeaponId);
+  const [forgeFeedback, setForgeFeedback] = useState<string | null>(null);
   const current = hud.inventory[selectedIdx] ?? null;
   const relicDef = hud.equippedRelic ? ITEM_CATALOG[hud.equippedRelic] : null;
+  const isUpgradeMat = current?.type === 'upgrade';
 
   return (
-    <div className="fixed inset-0 bg-zinc-950/80 backdrop-blur-sm flex items-center justify-center p-4 z-40">
-      <div className="max-w-lg w-full theme-surface backdrop-blur-md border-2 border-amber-400/80 rounded-3xl p-5 sm:p-6 text-white shadow-2xl">
+    <div className="fixed inset-0 bg-zinc-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-40">
+      <div className="max-w-2xl w-full max-h-[90dvh] overflow-y-auto theme-surface backdrop-blur-md border-2 border-amber-400/80 rounded-3xl p-5 sm:p-6 text-white shadow-2xl">
         <div className="flex justify-between items-center mb-4">
           <div className="flex items-center gap-2.5">
             <Backpack className="w-6 h-6 text-amber-300 theme-accent-text" />
@@ -142,7 +171,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                 Mochila do Papa-Pau
               </h2>
               <p className="text-xs text-zinc-400 mt-1">
-                Selecione um item para usar ou equipar (Atalho: I)
+                Selecione um item para usar, equipar ou forjar armas divinas (Atalho: I)
               </p>
             </div>
           </div>
@@ -154,6 +183,285 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
             <span>Fechar</span>
           </button>
         </div>
+
+        {hud.isKratos && (
+          <div className="mb-4 bg-gradient-to-br from-amber-950/60 via-zinc-950/90 to-red-950/50 border-2 border-amber-400/70 rounded-2xl p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <Crown className="w-4 h-4 text-amber-300" />
+                  <span className="font-game text-sm sm:text-base text-amber-300">
+                    Arsenal Espartano · Evolução God of War Ragnarök
+                  </span>
+                </div>
+                <p className="text-[11px] text-zinc-300 mt-0.5">
+                  Equipe qualquer uma das 4 armas divinas e evolua com itens de forja (chamas e vento).
+                </p>
+              </div>
+              {forgeFeedback && (
+                <span className="text-[11px] font-game px-2 py-0.5 rounded-lg bg-amber-400/20 border border-amber-400/60 text-amber-200">
+                  {forgeFeedback}
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {KRATOS_WEAPON_ORDER.map((wId) => {
+                const lvl = hud.kratosLevels[wId] ?? 1;
+                const kStats = getKratosWeaponStats(wId, lvl);
+                const def = KRATOS_WEAPONS[wId];
+                const isEquipped = hud.kratosWeaponId === wId;
+                const matQty =
+                  hud.inventory.find((s) => s.id === def.upgradeItemId)?.qty ?? 0;
+                const canUpgrade = kStats.nextCost !== null && matQty >= kStats.nextCost;
+
+                return (
+                  <div
+                    key={wId}
+                    className={`rounded-2xl border p-2.5 flex flex-col justify-between gap-2 transition ${
+                      isEquipped
+                        ? 'bg-zinc-900/95 border-amber-400 shadow-lg'
+                        : 'bg-zinc-950/85 border-zinc-700/80'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <div
+                        className="w-16 h-11 rounded-xl bg-zinc-900 border flex items-center justify-center shrink-0"
+                        style={{ borderColor: `${def.colorCss}88` }}
+                      >
+                        <KratosWeaponIconSvg
+                          id={wId}
+                          level={lvl}
+                          active={isEquipped}
+                          className="w-14 h-9"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            className="font-game text-xs sm:text-sm font-bold truncate"
+                            style={{ color: def.glowCss }}
+                          >
+                            {kStats.levelName}
+                          </span>
+                          <span className="font-num text-[10px] font-bold px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-amber-300 shrink-0">
+                            Nv.{lvl}/{def.maxLevel}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-zinc-400 mt-0.5 flex flex-wrap gap-x-2">
+                          <span>Dano: <strong className="text-zinc-200">{kStats.damage}</strong></span>
+                          <span>Área: <strong className="text-zinc-200">{kStats.explosiveRadius.toFixed(1)}m</strong></span>
+                        </div>
+                        <div className="text-[10px] text-zinc-400 mt-0.5">
+                          Forja: <span className="text-amber-200 font-semibold">{def.upgradeItemName}</span>{' '}
+                          <span className="font-num text-zinc-300">({matQty})</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onSelectKratosWeapon?.(wId)}
+                        className={`flex-1 py-1.5 px-2 rounded-xl font-game text-[11px] font-bold transition cursor-pointer ${
+                          isEquipped
+                            ? 'bg-amber-400 text-zinc-950'
+                            : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-600'
+                        }`}
+                      >
+                        {isEquipped ? 'Equipada' : 'Equipar'}
+                      </button>
+
+                      {kStats.nextCost !== null ? (
+                        <button
+                          type="button"
+                          disabled={!canUpgrade}
+                          onClick={() => {
+                            const ok = onUpgradeKratosWeapon?.(wId) ?? false;
+                            if (ok) {
+                              setForgeFeedback(`${def.shortName} evoluída para Nv.${lvl + 1}!`);
+                            } else {
+                              setForgeFeedback(
+                                `Precisa de ${kStats.nextCost}x ${def.upgradeItemName}.`,
+                              );
+                            }
+                          }}
+                          className={`flex-1 py-1.5 px-2 rounded-xl font-game text-[11px] font-bold transition ${
+                            canUpgrade
+                              ? 'bg-emerald-500 hover:bg-emerald-400 text-zinc-950 cursor-pointer'
+                              : 'bg-zinc-800/80 text-zinc-500 border border-zinc-700/60 cursor-not-allowed'
+                          }`}
+                        >
+                          Evoluir ({kStats.nextCost}x)
+                        </button>
+                      ) : (
+                        <span className="flex-1 py-1.5 px-2 rounded-xl text-center font-game text-[10px] font-bold bg-amber-500/20 border border-amber-400/50 text-amber-200">
+                          NÍVEL MÁXIMO
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Ataques Rúnicos por Arma (2 ativos: 1 Leve + 1 Pesado, dentre 10 opções por arma) */}
+            {(() => {
+              const equippedMap = hud.kratosEquippedRunics ?? createDefaultKratosEquippedRunics();
+              const activePair = equippedMap[runicWeaponTab] ?? createDefaultKratosEquippedRunics()[runicWeaponTab];
+              const lightPool = getKratosWeaponRunicPool(runicWeaponTab, 'light');
+              const heavyPool = getKratosWeaponRunicPool(runicWeaponTab, 'heavy');
+              const eqLight = getKratosRunicById(runicWeaponTab, activePair.light) ?? lightPool[0];
+              const eqHeavy = getKratosRunicById(runicWeaponTab, activePair.heavy) ?? heavyPool[0];
+              const tabWeaponDef = KRATOS_WEAPONS[runicWeaponTab];
+
+              return (
+                <div className="mt-3 pt-3 border-t border-amber-500/30">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <div>
+                      <div className="font-game text-xs sm:text-sm text-amber-200 flex items-center gap-1.5">
+                        <Zap className="w-3.5 h-3.5 text-amber-300" />
+                        <span>Ataques Rúnicos · 2 Ativos por Arma (10 Opções)</span>
+                      </div>
+                      <p className="text-[10px] text-zinc-400">
+                        Escolha 1 Rúnico Leve e 1 Rúnico Pesado para equipar em {tabWeaponDef.name}.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Seletor de arma para configurar Rúnicos */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 mb-2.5">
+                    {KRATOS_WEAPON_ORDER.map((wId) => {
+                      const wDef = KRATOS_WEAPONS[wId];
+                      const activeTab = runicWeaponTab === wId;
+                      return (
+                        <button
+                          key={wId}
+                          type="button"
+                          onClick={() => setRunicWeaponTab(wId)}
+                          className={`px-2 py-1.5 rounded-xl border text-[11px] font-game transition truncate cursor-pointer ${
+                            activeTab
+                              ? 'bg-zinc-800 border-amber-400 text-amber-200 font-bold shadow'
+                              : 'bg-zinc-950/75 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          {wDef.shortName}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Resumo dos 2 Slots Ativos */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-2.5 text-[11px]">
+                    <div className="rounded-xl bg-sky-950/45 border border-sky-400/50 px-2.5 py-1.5">
+                      <div className="text-[9px] uppercase tracking-wider text-sky-300 font-bold">
+                        Ativo 1 · Ataque Rúnico Leve
+                      </div>
+                      <div className="font-game text-xs text-white truncate">
+                        {eqLight?.name}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-amber-950/45 border border-amber-400/50 px-2.5 py-1.5">
+                      <div className="text-[9px] uppercase tracking-wider text-amber-300 font-bold">
+                        Ativo 2 · Ataque Rúnico Pesado
+                      </div>
+                      <div className="font-game text-xs text-white truncate">
+                        {eqHeavy?.name}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 5 Leves + 5 Pesados = 10 Opções para esta arma */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {/* Coluna Leve */}
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-game font-bold text-sky-300 uppercase tracking-wider">
+                        Ataques Rúnicos Leves (5)
+                      </div>
+                      {lightPool.map((opt) => {
+                        const equipped = activePair.light === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              const ok = onEquipKratosRunic?.(runicWeaponTab, 'light', opt.id);
+                              if (ok) {
+                                setForgeFeedback(`Rúnico Leve equipado em ${tabWeaponDef.shortName}: ${opt.name}`);
+                              }
+                            }}
+                            className={`w-full text-left rounded-xl border p-2 transition cursor-pointer ${
+                              equipped
+                                ? 'bg-sky-950/70 border-sky-400 shadow'
+                                : 'bg-zinc-950/80 border-zinc-800 hover:border-zinc-600'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="font-game text-[11px] font-bold text-sky-200 truncate">
+                                {opt.name}
+                              </span>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <span className="font-num text-[9px] text-zinc-400">{opt.cd.toFixed(1)}s</span>
+                                {equipped && (
+                                  <span className="px-1.5 py-0.5 rounded bg-sky-400 text-zinc-950 font-game text-[9px] font-bold">
+                                    ATIVO
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <p className="text-[10px] text-zinc-400 leading-snug mt-0.5">{opt.desc}</p>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Coluna Pesado */}
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-game font-bold text-amber-300 uppercase tracking-wider">
+                        Ataques Rúnicos Pesados (5)
+                      </div>
+                      {heavyPool.map((opt) => {
+                        const equipped = activePair.heavy === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              const ok = onEquipKratosRunic?.(runicWeaponTab, 'heavy', opt.id);
+                              if (ok) {
+                                setForgeFeedback(`Rúnico Pesado equipado em ${tabWeaponDef.shortName}: ${opt.name}`);
+                              }
+                            }}
+                            className={`w-full text-left rounded-xl border p-2 transition cursor-pointer ${
+                              equipped
+                                ? 'bg-amber-950/70 border-amber-400 shadow'
+                                : 'bg-zinc-950/80 border-zinc-800 hover:border-zinc-600'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="font-game text-[11px] font-bold text-amber-200 truncate">
+                                {opt.name}
+                              </span>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <span className="font-num text-[9px] text-zinc-400">{opt.cd.toFixed(1)}s</span>
+                                {equipped && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-400 text-zinc-950 font-game text-[9px] font-bold">
+                                    ATIVO
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <p className="text-[10px] text-zinc-400 leading-snug mt-0.5">{opt.desc}</p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-2.5 mb-4 text-xs">
           <div className="theme-card border rounded-2xl p-3">
@@ -227,11 +535,20 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
-              disabled={!current}
+              disabled={!current || isUpgradeMat}
+              title={
+                isUpgradeMat
+                  ? 'Use este material no painel Arsenal Espartano acima para evoluir as armas de Kratos.'
+                  : undefined
+              }
               onClick={() => onUseItem(selectedIdx)}
               className="bg-emerald-500 disabled:bg-zinc-800 disabled:text-zinc-500 hover:bg-emerald-400 text-zinc-950 font-game font-bold text-xs sm:text-sm px-4 py-2 rounded-xl transition"
             >
-              {current?.type === 'relic' ? 'Equipar' : 'Usar'}
+              {isUpgradeMat
+                ? 'Material de Forja'
+                : current?.type === 'relic'
+                  ? 'Equipar'
+                  : 'Usar'}
             </button>
             <button
               disabled={!current}
@@ -1872,6 +2189,7 @@ const Skin3DPreviewCanvas: React.FC<{
 interface SkinsModalProps {
   currentSkinId: SkinId;
   customSkinConfig: CustomSkinConfig;
+  ownerUnlocked?: boolean;
   onSelectSkin: (skinId: SkinId) => void;
   onChangeCustomSkin: (next: CustomSkinConfig) => void;
   onClose: () => void;
@@ -2851,6 +3169,7 @@ type CustomizerSectionId = 'all' | 'skin' | 'body' | 'hair' | 'head' | 'eyeback'
 export const SkinsModal: React.FC<SkinsModalProps> = ({
   currentSkinId,
   customSkinConfig,
+  ownerUnlocked = false,
   onSelectSkin,
   onChangeCustomSkin,
   onClose,
@@ -2923,7 +3242,7 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
     if (currentSkinId === CUSTOM_SKIN_ID) {
       return buildCustomSkinDef(customSkinConfig);
     }
-    return SKIN_CATALOG.find((s) => s.id === currentSkinId) ?? SKIN_CATALOG[0];
+    return ALL_SKINS_WITH_OWNER.find((s) => s.id === currentSkinId) ?? SKIN_CATALOG[0];
   }, [currentSkinId, customSkinConfig]);
 
   const updateCustom = <K extends keyof CustomSkinConfig>(
@@ -3584,6 +3903,97 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
               ref={gridScrollRef}
               className="min-h-0 overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 gap-2.5 content-start"
             >
+              {(filter === 'all' || filter === 'chefes') &&
+                safePage === 1 &&
+                (!query ||
+                  OWNER_KRATOS_SKINS.some(
+                    (ks) =>
+                      ks.name.toLowerCase().includes(query) ||
+                      ks.desc.toLowerCase().includes(query) ||
+                      'kratos'.includes(query) ||
+                      'god of war'.includes(query),
+                  )) && (
+                  <div className="col-span-full bg-gradient-to-br from-amber-950/60 via-zinc-950 to-red-950/50 border-2 border-amber-400/75 rounded-2xl p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                      <div className="flex items-center gap-1.5">
+                        <Crown className="w-4 h-4 text-amber-300" />
+                        <span className="font-game text-xs sm:text-sm text-amber-300">
+                          Exclusivo Owner — Kratos (God of War)
+                        </span>
+                      </div>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-md border flex items-center gap-1 ${
+                          ownerUnlocked
+                            ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                            : 'bg-zinc-900 border-zinc-700 text-zinc-400'
+                        }`}
+                      >
+                        {ownerUnlocked ? (
+                          <>
+                            <Crown className="w-3 h-3" />
+                            <span>OWNER LIBERADO · 4 ARMAS DIVINAS</span>
+                          </>
+                        ) : (
+                          <>
+                            <Lock className="w-3 h-3" />
+                            <span>BLOQUEADO (EXCLUSIVO OWNER)</span>
+                          </>
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {OWNER_KRATOS_SKINS.map((skin) => {
+                        const equipped = skin.id === currentSkinId;
+                        return (
+                          <button
+                            key={skin.id}
+                            type="button"
+                            disabled={!ownerUnlocked}
+                            onClick={() => {
+                              if (ownerUnlocked) onSelectSkin(skin.id);
+                            }}
+                            className={`text-left rounded-2xl border-2 p-2.5 flex items-center gap-2.5 transition ${
+                              !ownerUnlocked
+                                ? 'bg-zinc-950/75 border-zinc-800 opacity-60 cursor-not-allowed'
+                                : equipped
+                                  ? 'bg-amber-950/65 border-amber-400 shadow-lg cursor-pointer'
+                                  : 'bg-zinc-950 border-amber-500/40 hover:border-amber-300 cursor-pointer'
+                            }`}
+                          >
+                            <SkinAvatarPreview skin={skin} />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="font-game text-xs sm:text-sm text-amber-200 truncate">
+                                  {skin.name}
+                                </span>
+                                {equipped ? (
+                                  <span className="bg-emerald-500 text-zinc-950 text-[9px] font-bold px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0">
+                                    <Check className="w-2.5 h-2.5" />
+                                    <span>USO</span>
+                                  </span>
+                                ) : !ownerUnlocked ? (
+                                  <span className="bg-zinc-800 text-zinc-400 text-[9px] font-bold px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0">
+                                    <Lock className="w-2.5 h-2.5" />
+                                    <span>OWNER</span>
+                                  </span>
+                                ) : (
+                                  <span className="bg-amber-400/20 text-amber-300 border border-amber-400/50 text-[9px] font-bold px-1.5 py-0.5 rounded-md shrink-0">
+                                    OWNER
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-zinc-400 mt-0.5 line-clamp-2">
+                                {skin.desc}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
               {pageItems.length === 0 ? (
                 <div className="col-span-full text-center text-zinc-500 text-sm py-10">
                   Nenhuma skin encontrada para &ldquo;{search}&rdquo;.
@@ -4497,7 +4907,7 @@ export const AdminAbuseModal: React.FC<AdminAbuseModalProps> = ({
   );
 };
 
-type SettingsTab = 'graphics' | 'camera' | 'controls' | 'audio' | 'hud';
+type SettingsTab = 'graphics' | 'camera' | 'controls' | 'keybinds' | 'audio' | 'hud';
 
 interface SettingsModalProps {
   settings: GraphicsSettings;
@@ -4526,6 +4936,49 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [activeTab, setActiveTab] = useState<SettingsTab>('graphics');
   const [updateCheckStatus, setUpdateCheckStatus] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [listeningKeybind, setListeningKeybind] = useState<KeybindActionId | null>(null);
+
+  useEffect(() => {
+    if (!listeningKeybind) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code === 'Escape') {
+        setListeningKeybind(null);
+        return;
+      }
+      onUpdateSettings({
+        ...settings,
+        keybinds: {
+          ...DEFAULT_KEYBINDS,
+          ...settings.keybinds,
+          [listeningKeybind]: e.code,
+        },
+      });
+      setListeningKeybind(null);
+    };
+    const onMouse = (e: MouseEvent) => {
+      if (e.button === 1 || e.button === 2) {
+        e.preventDefault();
+        e.stopPropagation();
+        onUpdateSettings({
+          ...settings,
+          keybinds: {
+            ...DEFAULT_KEYBINDS,
+            ...settings.keybinds,
+            [listeningKeybind]: `Mouse${e.button}`,
+          },
+        });
+        setListeningKeybind(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('mousedown', onMouse, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('mousedown', onMouse, true);
+    };
+  }, [listeningKeybind, settings, onUpdateSettings]);
 
   const currentBuildId =
     typeof __APP_BUILD_ID__ !== 'undefined' ? __APP_BUILD_ID__ : 'dev';
@@ -4551,7 +5004,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleResetDefaults = () => {
-    onUpdateSettings({ ...DEFAULT_GRAPHICS_SETTINGS });
+    onUpdateSettings({
+      ...DEFAULT_GRAPHICS_SETTINGS,
+      keybinds: { ...DEFAULT_KEYBINDS },
+    });
   };
 
   const handleCheckSiteUpdate = async () => {
@@ -4604,6 +5060,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     { id: 'graphics', label: 'Gráficos', icon: <Monitor className="w-3.5 h-3.5" /> },
     { id: 'camera', label: 'Câmera & Mira', icon: <Camera className="w-3.5 h-3.5" /> },
     { id: 'controls', label: 'Controles', icon: <Gamepad2 className="w-3.5 h-3.5" /> },
+    { id: 'keybinds', label: 'Teclas', icon: <Keyboard className="w-3.5 h-3.5" /> },
     { id: 'audio', label: 'Áudio', icon: <Volume2 className="w-3.5 h-3.5" /> },
     { id: 'hud', label: 'HUD & Sistema', icon: <Eye className="w-3.5 h-3.5" /> },
   ];
@@ -5432,6 +5889,108 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 </div>
               </div>
+            </div>
+          )}
+
+          {activeTab === 'keybinds' && (
+            <div className="space-y-3">
+              <div className="theme-card border border-amber-400/40 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-game text-amber-300">
+                    Editor de Teclas (Keybinds)
+                  </div>
+                  <div className="text-[11px] text-zinc-300">
+                    Clique em qualquer tecla para redefinir. Pressione <span className="text-amber-300 font-bold">ESC</span> para cancelar.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setListeningKeybind(null);
+                    onUpdateSettings({
+                      ...settings,
+                      keybinds: { ...DEFAULT_KEYBINDS },
+                    });
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-game text-amber-300 flex items-center gap-1 cursor-pointer transition"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Restaurar Teclas</span>
+                </button>
+              </div>
+
+              {(
+                [
+                  { id: 'movement', title: 'Movimento, Câmera & Armas', accent: 'text-emerald-300' },
+                  { id: 'kratos', title: 'Kratos / God of War (Ataques & Rúnicos)', accent: 'text-amber-300' },
+                  { id: 'soloSkills', title: 'Habilidades Clássicas (Apenas Modo Solo)', accent: 'text-sky-300' },
+                ] as const
+              ).map((section) => {
+                const items = KEYBIND_META.filter((m) => m.group === section.id);
+                const currentKb = settings.keybinds ?? DEFAULT_KEYBINDS;
+                return (
+                  <div key={section.id} className="theme-card border rounded-2xl p-3.5 space-y-2">
+                    <div className={`text-[11px] font-game uppercase tracking-wider ${section.accent}`}>
+                      {section.title}
+                    </div>
+                    <div className="space-y-1.5">
+                      {items.map((item) => {
+                        const isListening = listeningKeybind === item.id;
+                        const boundCode = currentKb[item.id] ?? DEFAULT_KEYBINDS[item.id];
+                        return (
+                          <div
+                            key={item.id}
+                            className={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 border transition ${
+                              isListening
+                                ? 'bg-amber-500/15 border-amber-400'
+                                : 'bg-zinc-900/70 border-zinc-800'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-white truncate">{item.label}</div>
+                              <div className="text-[10px] text-zinc-400 truncate">{item.desc}</div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {isListening && (item.id === 'kratosLight' || item.id === 'kratosHeavy') && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onUpdateSettings({
+                                      ...settings,
+                                      keybinds: {
+                                        ...DEFAULT_KEYBINDS,
+                                        ...settings.keybinds,
+                                        [item.id]: 'Mouse0',
+                                      },
+                                    });
+                                    setListeningKeybind(null);
+                                  }}
+                                  className="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-[10px] font-game text-zinc-200 cursor-pointer"
+                                  title="Definir como Clique Esquerdo do Mouse (LMB)"
+                                >
+                                  LMB
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setListeningKeybind(isListening ? null : item.id)}
+                                className={`min-w-[78px] px-2.5 py-1 rounded-xl text-[11px] font-game font-bold border cursor-pointer transition ${
+                                  isListening
+                                    ? 'bg-amber-400 border-amber-300 text-zinc-950 animate-pulse'
+                                    : 'bg-zinc-950 hover:bg-zinc-800 border-zinc-600 text-emerald-300'
+                                }`}
+                              >
+                                {isListening ? 'Pressione...' : formatKeyCodeLabel(boundCode)}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
 

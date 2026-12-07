@@ -1,5 +1,5 @@
 import React from 'react';
-import type { WeaponDef, WeaponId } from '../game/types';
+import type { KratosWeaponId, WeaponDef, WeaponId } from '../game/types';
 
 interface WeaponSilhouetteProps {
   weapon: WeaponDef;
@@ -770,3 +770,168 @@ export const WeaponSilhouette: React.FC<WeaponSilhouetteProps> = ({ weapon, acti
     </g>
   );
 };
+
+interface KratosWeaponSilhouetteProps {
+  id: KratosWeaponId;
+  level?: number;
+  active?: boolean;
+}
+
+export const KratosWeaponSilhouette: React.FC<KratosWeaponSilhouetteProps> = ({
+  id,
+  level = 1,
+  active = false,
+}) => {
+  const stroke = '#09090b';
+  const isUpgraded = level >= 3;
+  const isMax = level >= 4;
+
+  const renderKratosWeapon = () => {
+    switch (id) {
+      case 'leviathan_axe': {
+        const blade = active ? '#bae6fd' : '#7dd3fc';
+        const runeGlow = isUpgraded ? '#38bdf8' : '#0ea5e9';
+        const trim = isMax ? '#facc15' : isUpgraded ? '#cbd5e1' : '#94a3b8';
+        const wood = '#7c3f1d';
+        return (
+          <g>
+            {/* Curved Nordic shaft */}
+            <path
+              d="M-34,12 Q-6,4 18,-8 L22,-4 Q-4,8 -31,17 Z"
+              fill={wood}
+            />
+            {/* Pommel */}
+            <path d="M-36,11 L-30,17 L-37,20 L-41,15 Z" fill={trim} />
+            {/* Axe head + crescent frost blade */}
+            <path
+              d="M12,-10 L24,-18 C32,-10 35,3 27,13 L13,6 C17,1 16,-4 12,-10 Z"
+              fill={blade}
+            />
+            {/* Collar & gold rune crest */}
+            <rect x="13" y="-12" width="7" height="10" rx="1.5" transform="rotate(-24 16 -7)" fill={trim} />
+            {/* Frost runes etched in blade */}
+            <path
+              d="M21,-9 L27,-2 L24,6 M22,-1 L29,-1"
+              fill="none"
+              stroke={runeGlow}
+              strokeWidth="1.8"
+            />
+            {isMax && (
+              <circle cx="17" cy="-8" r="2.2" fill="#facc15" stroke={stroke} strokeWidth="1" />
+            )}
+          </g>
+        );
+      }
+
+      case 'blades_of_chaos': {
+        const steel = active ? '#fed7aa' : '#cbd5e1';
+        const ember = isUpgraded ? '#ff5a1f' : '#ea580c';
+        const gold = isMax ? '#facc15' : '#d97706';
+        return (
+          <g>
+            {/* Chain arcs */}
+            <path
+              d="M-36,12 Q-24,18 -14,9"
+              fill="none"
+              stroke="#94a3b8"
+              strokeWidth="2.4"
+              strokeDasharray="3 2"
+            />
+            <path
+              d="M-34,-8 Q-22,-14 -12,-5"
+              fill="none"
+              stroke="#94a3b8"
+              strokeWidth="2.4"
+              strokeDasharray="3 2"
+            />
+            {/* Upper blade */}
+            <g transform="translate(2,-4) rotate(-14)">
+              <rect x="-15" y="-2.2" width="11" height="4.4" rx="1" fill="#451a03" />
+              <path d="M-4,-6 L2,-5 L0,5 L-4,6 Z" fill={gold} />
+              <path
+                d="M1,-4 L20,-7 L32,-2 L26,4 L18,3 L12,6 L1,4 Z"
+                fill={steel}
+              />
+              <line x1="5" y1="0" x2="24" y2="-1" stroke={ember} strokeWidth="2.2" />
+            </g>
+            {/* Lower crossed blade */}
+            <g transform="translate(4,6) rotate(14)">
+              <rect x="-15" y="-2.2" width="11" height="4.4" rx="1" fill="#451a03" />
+              <path d="M-4,-6 L2,-5 L0,5 L-4,6 Z" fill={gold} />
+              <path
+                d="M1,-4 L20,-7 L32,-2 L26,4 L18,3 L12,6 L1,4 Z"
+                fill={steel}
+              />
+              <line x1="5" y1="0" x2="24" y2="-1" stroke={ember} strokeWidth="2.2" />
+            </g>
+          </g>
+        );
+      }
+
+      case 'draupnir_spear': {
+        const gold = isMax ? '#fde047' : '#fbbf24';
+        const shaft = isUpgraded ? '#d97706' : '#92400e';
+        const tip = active ? '#fef9c3' : '#e2e8f0';
+        return (
+          <g>
+            {/* Red Spartan sash banner */}
+            <path d="M2,1 L10,1 L7,14 L-1,11 Z" fill="#dc2626" />
+            {/* Long golden shaft */}
+            <rect x="-38" y="-2" width="54" height="4" rx="1.5" fill={shaft} />
+            {/* Draupnir ring & buttcap */}
+            <circle cx="-39" cy="0" r="3.4" fill={gold} />
+            <circle cx="8" cy="0" r="3.2" fill={gold} />
+            {/* Slender spearhead */}
+            <path d="M15,-4.5 L42,0 L15,4.5 L12,0 Z" fill={tip} />
+            <line x1="16" y1="0" x2="36" y2="0" stroke={gold} strokeWidth="1.6" />
+          </g>
+        );
+      }
+
+      case 'blade_of_olympus': {
+        const blade = active ? '#dbeafe' : '#93c5fd';
+        const aura = isUpgraded ? '#38bdf8' : '#2563eb';
+        const gold = '#f59e0b';
+        return (
+          <g>
+            {/* Hilt & pommel */}
+            <circle cx="-36" cy="0" r="3.6" fill={gold} />
+            <rect x="-33" y="-2.5" width="14" height="5" rx="1" fill="#78350f" />
+            {/* Winged Olympian crossguard */}
+            <path d="M-20,-13 L-13,-5 L-13,5 L-20,13 L-11,4 L-11,-4 Z" fill={gold} />
+            <circle cx="-15" cy="0" r="2.8" fill={aura} />
+            {/* Broad celestial blade */}
+            <path
+              d="M-12,-6 L26,-5 L42,0 L26,5 L-12,6 Z"
+              fill={blade}
+            />
+            <line x1="-9" y1="0" x2="33" y2="0" stroke={aura} strokeWidth="2.8" />
+            {isMax && (
+              <line x1="-6" y1="0" x2="31" y2="0" stroke="#ffffff" strokeWidth="1.1" />
+            )}
+          </g>
+        );
+      }
+    }
+  };
+
+  return (
+    <g
+      stroke={stroke}
+      strokeWidth="1.9"
+      strokeLinejoin="round"
+      strokeLinecap="round"
+    >
+      {renderKratosWeapon()}
+    </g>
+  );
+};
+
+export const KratosWeaponIconSvg: React.FC<
+  KratosWeaponSilhouetteProps & { className?: string }
+> = ({ id, level = 1, active = true, className = 'w-16 h-8' }) => (
+  <svg viewBox="-46 -22 94 44" className={className}>
+    <KratosWeaponSilhouette id={id} level={level} active={active} />
+  </svg>
+);
+

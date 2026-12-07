@@ -3,10 +3,15 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   ActiveGlobalThemeState,
   getGlobalThemeDef,
+  getKratosWeaponStats,
+  KRATOS_WEAPON_ORDER,
+  KRATOS_WEAPONS,
+  type KratosWeaponId,
   WEAPONS,
   type WeaponDef,
   type WeaponId,
 } from '../game/types';
+import { KratosWeaponSilhouette, WeaponSilhouette } from './weaponIcons';
 
 interface WeaponWheelProps {
   open: boolean;
@@ -15,6 +20,10 @@ interface WeaponWheelProps {
   globalTheme?: ActiveGlobalThemeState | null;
   onSelectWeapon: (index: number) => void;
   onClose: () => void;
+  isKratos?: boolean;
+  kratosWeaponId?: KratosWeaponId;
+  kratosLevels?: Record<KratosWeaponId, number>;
+  onSelectKratosWeapon?: (id: KratosWeaponId) => void;
 }
 
 interface IndexedWeapon extends WeaponDef {
@@ -70,6 +79,10 @@ const SECTOR_COUNT = WHEEL_SLOTS.length;
 const SECTOR_STEP = (Math.PI * 2) / SECTOR_COUNT;
 const START_OFFSET = -Math.PI / 2 - SECTOR_STEP / 2;
 
+const KRATOS_SECTOR_COUNT = KRATOS_WEAPON_ORDER.length;
+const KRATOS_SECTOR_STEP = (Math.PI * 2) / KRATOS_SECTOR_COUNT;
+const KRATOS_START_OFFSET = -Math.PI / 2 - KRATOS_SECTOR_STEP / 2;
+
 function polar(cx: number, cy: number, r: number, angleRad: number): [number, number] {
   return [cx + Math.cos(angleRad) * r, cy + Math.sin(angleRad) * r];
 }
@@ -109,8 +122,16 @@ function computeWeaponStats(w: WeaponDef) {
   return { damage, fireRate, accuracy, range };
 }
 
-import { WeaponSilhouette } from './weaponIcons';
-
+function computeKratosWheelStats(id: KratosWeaponId, level: number) {
+  const s = getKratosWeaponStats(id, level);
+  const burst = s.damage * (id === 'blades_of_chaos' ? 2 : 1);
+  const damage = clampPct(Math.pow(burst / 240, 0.72) * 100);
+  const rof = 1 / Math.max(0.08, s.cooldown);
+  const fireRate = clampPct((Math.log10(rof + 0.5) / Math.log10(14)) * 100);
+  const area = clampPct((s.explosiveRadius / 18) * 100);
+  const range = clampPct((s.meleeReach / 25) * 100);
+  return { stats: s, damage, fireRate, area, range };
+}
 
 export const WeaponWheel: React.FC<WeaponWheelProps> = ({
   open,
@@ -119,6 +140,10 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
   globalTheme,
   onSelectWeapon,
   onClose,
+  isKratos = false,
+  kratosWeaponId = 'leviathan_axe',
+  kratosLevels,
+  onSelectKratosWeapon,
 }) => {
   const wheelBoxRef = useRef<HTMLDivElement | null>(null);
   const virtualCursorRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -151,6 +176,7 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
   const currentWeaponSlot = currentWeapon ? getSlotForWeapon(currentWeapon) : 'pistols';
 
   const [selectedSlot, setSelectedSlot] = useState<WheelSlotId>(currentWeaponSlot);
+  const [selectedKratosId, setSelectedKratosId] = useState<KratosWeaponId>(kratosWeaponId);
   const [rememberedWeaponBySlot, setRememberedWeaponBySlot] = useState<
     Partial<Record<WheelSlotId, number>>
   >({});
@@ -158,6 +184,10 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
   useEffect(() => {
     if (!open) return;
     virtualCursorRef.current = { x: 0, y: 0 };
+    if (isKratos) {
+      setSelectedKratosId(kratosWeaponId);
+      return;
+    }
     if (!currentWeapon) return;
     const slot = getSlotForWeapon(currentWeapon);
     setSelectedSlot(slot);
@@ -165,7 +195,7 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
       ...prev,
       [slot]: currentWeapon.index,
     }));
-  }, [open, currentWeapon?.index]);
+  }, [open, isKratos, kratosWeaponId, currentWeapon?.index]);
 
   const getSlotActiveWeapon = useCallback(
     (slotId: WheelSlotId): { weapon: IndexedWeapon | undefined; pos: number; total: number } => {
@@ -200,8 +230,34 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
     [getSlotActiveWeapon, currentWeaponIndex, onSelectWeapon],
   );
 
+  const activateKratosWeapon = useCallback(
+    (id: KratosWeaponId) => {
+      setSelectedKratosId(id);
+      if (id !== kratosWeaponId) {
+        onSelectKratosWeapon?.(id);
+      }
+    },
+    [kratosWeaponId, onSelectKratosWeapon],
+  );
+
+  const stepKratosWeapon = useCallback(
+    (dir: 1 | -1) => {
+      const curIdx = KRATOS_WEAPON_ORDER.indexOf(selectedKratosId);
+      const nextIdx =
+        curIdx === -1
+          ? 0
+          : (curIdx + dir + KRATOS_WEAPON_ORDER.length) % KRATOS_WEAPON_ORDER.length;
+      activateKratosWeapon(KRATOS_WEAPON_ORDER[nextIdx]);
+    },
+    [selectedKratosId, activateKratosWeapon],
+  );
+
   const stepWithinSlot = useCallback(
     (dir: 1 | -1) => {
+      if (isKratos) {
+        stepKratosWeapon(dir);
+        return;
+      }
       const list = weaponsBySlot.get(selectedSlot) ?? [];
       if (list.length === 0) return;
       const curPos = list.findIndex((w) => w.index === (activeWeapon?.index ?? currentWeaponIndex));
@@ -212,7 +268,15 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
         onSelectWeapon(nextWeapon.index);
       }
     },
-    [weaponsBySlot, selectedSlot, activeWeapon?.index, currentWeaponIndex, onSelectWeapon],
+    [
+      isKratos,
+      stepKratosWeapon,
+      weaponsBySlot,
+      selectedSlot,
+      activeWeapon?.index,
+      currentWeaponIndex,
+      onSelectWeapon,
+    ],
   );
 
   useEffect(() => {
@@ -244,6 +308,17 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
     (dx: number, dy: number, minDeadzone = 20) => {
       const dist = Math.hypot(dx, dy);
       if (dist < minDeadzone) return;
+      if (isKratos) {
+        let ang = Math.atan2(dy, dx) - KRATOS_START_OFFSET;
+        while (ang < 0) ang += Math.PI * 2;
+        while (ang >= Math.PI * 2) ang -= Math.PI * 2;
+        const idx = Math.floor(ang / KRATOS_SECTOR_STEP) % KRATOS_SECTOR_COUNT;
+        const kId = KRATOS_WEAPON_ORDER[idx];
+        if (kId !== selectedKratosId) {
+          activateKratosWeapon(kId);
+        }
+        return;
+      }
       let ang = Math.atan2(dy, dx) - START_OFFSET;
       while (ang < 0) ang += Math.PI * 2;
       while (ang >= Math.PI * 2) ang -= Math.PI * 2;
@@ -253,7 +328,7 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
         activateSlot(slotId);
       }
     },
-    [selectedSlot, activateSlot],
+    [isKratos, selectedKratosId, activateKratosWeapon, selectedSlot, activateSlot],
   );
 
   // Radial mouse tracking across the full viewport while open (supports both unlocked & FPS pointer-locked movement)
@@ -306,7 +381,276 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
     };
   }, [open, updateSlotFromClientPoint, updateSlotFromDelta, stepWithinSlot]);
 
-  if (!open || !activeWeapon) return null;
+  if (!open) return null;
+
+  // ==================== KRATOS 4-SECTOR SPARTAN WHEEL ====================
+  if (isKratos) {
+    const activeKId = selectedKratosId;
+    const activeKLevel = kratosLevels?.[activeKId] ?? 1;
+    const kComputed = computeKratosWheelStats(activeKId, activeKLevel);
+    const kDef = KRATOS_WEAPONS[activeKId];
+    const kPos = KRATOS_WEAPON_ORDER.indexOf(activeKId) + 1;
+    const activeAccent = themeUi ? wheelAccent : kDef.colorCss;
+    const activeSecondary = themeUi ? wheelSecondary : kDef.glowCss;
+
+    const kStatRows = [
+      { label: 'Dano', value: kComputed.damage },
+      { label: 'Velocidade', value: kComputed.fireRate },
+      { label: 'Área Rúnica', value: kComputed.area },
+      { label: 'Alcance', value: kComputed.range },
+    ];
+
+    return (
+      <div
+        className="fixed inset-0 z-40 flex items-center justify-center bg-black/32 pointer-events-none select-none"
+        role="dialog"
+        aria-modal="false"
+        aria-label="Arsenal Espartano de Kratos"
+      >
+        <div
+          className="fixed top-2.5 right-2.5 sm:top-4 sm:right-4 w-48 sm:w-60 theme-surface border px-3 py-2.5 shadow-2xl pointer-events-none"
+          style={{
+            borderRadius: 0,
+            borderColor: activeAccent,
+          }}
+        >
+          <div className="flex items-center justify-between gap-2 mb-1.5 pb-1 border-b border-white/15">
+            <span className="text-[10px] font-bold tracking-wider uppercase text-amber-300">
+              Arsenal Espartano
+            </span>
+            <span
+              className="text-[10px] font-num font-bold px-1.5 py-0.5 bg-zinc-950/80 border"
+              style={{ borderColor: activeAccent, color: activeSecondary }}
+            >
+              Nv. {kComputed.stats.level}/{kDef.maxLevel}
+            </span>
+          </div>
+          <div className="space-y-2">
+            {kStatRows.map((row) => (
+              <div key={row.label}>
+                <div className="text-[11px] sm:text-xs font-semibold text-white leading-none mb-1 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+                  {row.label}
+                </div>
+                <div className="relative h-[7px] w-full bg-white/25 overflow-hidden">
+                  <div
+                    className="h-full transition-[width] duration-150 ease-out"
+                    style={{
+                      width: `${row.value}%`,
+                      backgroundColor: activeAccent,
+                    }}
+                  />
+                  <div className="absolute inset-0 grid grid-cols-5 pointer-events-none">
+                    <div className="border-r border-black/80" />
+                    <div className="border-r border-black/80" />
+                    <div className="border-r border-black/80" />
+                    <div className="border-r border-black/80" />
+                    <div />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div
+          ref={wheelBoxRef}
+          className="relative w-[min(82vw,72dvh,420px)] h-[min(82vw,72dvh,420px)] rounded-full flex items-center justify-center pointer-events-auto"
+        >
+          <svg
+            viewBox={`0 0 ${SVG_SIZE} ${SVG_SIZE}`}
+            className="w-full h-full overflow-visible"
+          >
+            <defs>
+              <radialGradient id="kratosSelectedWedgeGrad" cx="50%" cy="50%" r="50%">
+                <stop offset="45%" stopColor={`${activeSecondary}70`} />
+                <stop offset="82%" stopColor={`${activeAccent}bf`} />
+                <stop offset="100%" stopColor={`${activeAccent}ea`} />
+              </radialGradient>
+              <radialGradient id="kratosSelectedIconAura" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor={`${activeSecondary}75`} />
+                <stop offset="65%" stopColor={`${activeAccent}35`} />
+                <stop offset="100%" stopColor={`${activeAccent}00`} />
+              </radialGradient>
+              <radialGradient id="kratosCenterHaze" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor="rgba(16, 12, 10, 0.72)" />
+                <stop offset="80%" stopColor="rgba(16, 12, 10, 0.56)" />
+                <stop offset="100%" stopColor="rgba(16, 12, 10, 0.24)" />
+              </radialGradient>
+              <filter id="kratosWeaponGlow" x="-45%" y="-45%" width="190%" height="190%">
+                <feDropShadow dx="0" dy="0" stdDeviation="4.5" floodColor={activeSecondary} floodOpacity="0.95" />
+                <feDropShadow dx="0" dy="0" stdDeviation="1.8" floodColor="#ffffff" floodOpacity="0.85" />
+              </filter>
+              <filter id="kratosArcGlow" x="-30%" y="-30%" width="160%" height="160%">
+                <feDropShadow dx="0" dy="0" stdDeviation="4.5" floodColor={activeAccent} floodOpacity="0.95" />
+              </filter>
+            </defs>
+
+            <circle cx={CENTER} cy={CENTER} r={R_INNER} fill="url(#kratosCenterHaze)" />
+
+            {KRATOS_WEAPON_ORDER.map((kId, idx) => ({ kId, idx }))
+              .sort((a, b) => Number(activeKId === a.kId) - Number(activeKId === b.kId))
+              .map(({ kId, idx }) => {
+                const wDef = KRATOS_WEAPONS[kId];
+                const lvl = kratosLevels?.[kId] ?? 1;
+                const a0 = KRATOS_START_OFFSET + idx * KRATOS_SECTOR_STEP;
+                const a1 = a0 + KRATOS_SECTOR_STEP;
+                const mid = (a0 + a1) / 2;
+                const isSelected = activeKId === kId;
+                const isEquipped = kratosWeaponId === kId;
+                const iconR = (R_OUTER + R_INNER) / 2 - 4;
+                const [ix, iy] = polar(CENTER, CENTER, iconR, mid);
+                const iconScale = isSelected ? 1.12 : 0.88;
+
+                return (
+                  <g
+                    key={kId}
+                    className="cursor-pointer"
+                    onClick={() => {
+                      if (isSelected) {
+                        onClose();
+                      } else {
+                        activateKratosWeapon(kId);
+                      }
+                    }}
+                  >
+                    <path
+                      d={buildWedgePath(a0, a1)}
+                      fill={
+                        isSelected
+                          ? 'url(#kratosSelectedWedgeGrad)'
+                          : 'rgba(34, 24, 20, 0.76)'
+                      }
+                      stroke={isSelected ? `${wDef.glowCss}e6` : 'rgba(18, 12, 10, 0.85)'}
+                      strokeWidth={isSelected ? '2.4' : '1.8'}
+                    />
+
+                    {(isSelected || isEquipped) && (
+                      <path
+                        d={buildOuterArcPath(a0, a1, isSelected ? R_OUTER + 0.5 : R_OUTER - 1.5)}
+                        fill="none"
+                        stroke={wDef.colorCss}
+                        strokeWidth={isSelected ? 6 : 3.5}
+                        strokeLinecap="butt"
+                        filter={isSelected ? 'url(#kratosArcGlow)' : undefined}
+                        style={{ pointerEvents: 'none' }}
+                      />
+                    )}
+
+                    {isSelected && (
+                      <circle
+                        cx={ix}
+                        cy={iy - 4}
+                        r={42}
+                        fill="url(#kratosSelectedIconAura)"
+                        style={{ pointerEvents: 'none' }}
+                      />
+                    )}
+
+                    <g
+                      transform={`translate(${ix.toFixed(2)}, ${(iy - (isSelected ? 8 : 6)).toFixed(2)})`}
+                      style={{ pointerEvents: 'none' }}
+                    >
+                      <g
+                        filter={isSelected ? 'url(#kratosWeaponGlow)' : undefined}
+                        style={{
+                          transform: `scale(${iconScale})`,
+                          transformBox: 'view-box',
+                          transformOrigin: '0px 0px',
+                          transition: 'transform 130ms cubic-bezier(0.22, 1, 0.36, 1), filter 130ms ease-out',
+                        }}
+                      >
+                        <KratosWeaponSilhouette id={kId} level={lvl} active={isSelected} />
+                      </g>
+                    </g>
+
+                    <text
+                      x={ix}
+                      y={iy + (isSelected ? 22 : 19)}
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      fontSize={isSelected ? '12.5' : '11.5'}
+                      fontWeight="700"
+                      fontFamily="JetBrains Mono, monospace"
+                      stroke="#09090b"
+                      strokeWidth="3.2"
+                      paintOrder="stroke"
+                      style={{ pointerEvents: 'none' }}
+                    >
+                      <tspan fill={isSelected ? '#ffffff' : '#fde68a'}>{wDef.shortName}</tspan>
+                      <tspan fill={wDef.glowCss} fontSize="10.5">
+                        {` · Nv.${lvl}/${wDef.maxLevel}`}
+                      </tspan>
+                    </text>
+                  </g>
+                );
+              })}
+          </svg>
+
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <div className="w-[46%] max-w-[198px] text-center flex flex-col items-center pointer-events-auto">
+              <button
+                type="button"
+                onClick={onClose}
+                title="Confirmar arma divina"
+                className="font-sans font-bold text-sm sm:text-[16px] leading-tight text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.98)] hover:text-amber-200 transition-colors cursor-pointer px-1"
+                style={{ textWrap: 'balance' }}
+              >
+                {kComputed.stats.levelName}
+              </button>
+
+              <div className="mt-1.5 flex items-center justify-center gap-1.5 sm:gap-2">
+                <button
+                  type="button"
+                  onClick={() => stepKratosWeapon(-1)}
+                  aria-label="Arma anterior de Kratos"
+                  style={{ color: activeAccent }}
+                  className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center hover:text-white active:scale-90 transition cursor-pointer touch-manipulation drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]"
+                >
+                  <ChevronLeft className="w-5 h-5 sm:w-6 sm:h-6 stroke-[3]" />
+                </button>
+
+                <span className="font-num text-xs sm:text-sm font-bold text-white tabular-nums drop-shadow-[0_2px_3px_rgba(0,0,0,0.98)] min-w-[44px]">
+                  {kPos} / {KRATOS_WEAPON_ORDER.length}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => stepKratosWeapon(1)}
+                  aria-label="Próxima arma de Kratos"
+                  style={{ color: activeAccent }}
+                  className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center hover:text-white active:scale-90 transition cursor-pointer touch-manipulation drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]"
+                >
+                  <ChevronRight className="w-5 h-5 sm:w-6 sm:h-6 stroke-[3]" />
+                </button>
+              </div>
+
+              <div
+                className="mt-1 text-[10px] sm:text-[11px] font-semibold drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] truncate max-w-full"
+                style={{ color: activeSecondary }}
+              >
+                {kDef.subtitle}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="fixed bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-3 text-[11px] text-white/85 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] pointer-events-none">
+          <span className="hidden sm:inline">
+            Mouse escolhe · Scroll ou Setas troca arma divina · Evolua na Mochila (I) · Solte TAB para fechar
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="sm:hidden px-3.5 py-1.5 bg-black/75 border border-amber-400/50 text-amber-200 font-semibold text-xs touch-manipulation pointer-events-auto"
+          >
+            Equipar e Fechar
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!activeWeapon) return null;
 
   const stats = computeWeaponStats(activeWeapon);
   const specialTags: string[] = [];
