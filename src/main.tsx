@@ -24,7 +24,7 @@ async function clearServiceWorkersAndCaches(): Promise<boolean> {
 }
 
 async function checkLiveSiteVersion(): Promise<void> {
-  if (CURRENT_BUILD_ID === 'dev') return;
+  if (import.meta.env.DEV || CURRENT_BUILD_ID === 'dev') return;
   try {
     const base = getServerBase();
     const res = await fetch(`${base}/api/version?t=${Date.now()}`, {

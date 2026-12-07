@@ -5,8 +5,8 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
-  const buildId = Date.now().toString(36);
+export default defineConfig(({ command }) => {
+  const buildId = command === 'build' ? Date.now().toString(36) : 'dev';
   const builtAt = new Date().toISOString();
 
   return {

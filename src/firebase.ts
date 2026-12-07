@@ -1,8 +1,10 @@
+import { registerPlugin } from '@capacitor/core';
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
+  signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -13,28 +15,14 @@ import {
   getDoc,
   getDocFromServer,
   getFirestore,
-  initializeFirestore,
   serverTimestamp,
   setDoc,
-  type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 
-function createFirestoreDb(): Firestore {
-  try {
-    return initializeFirestore(
-      app,
-      { experimentalForceLongPolling: true },
-      firebaseConfig.firestoreDatabaseId,
-    );
-  } catch {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
-  }
-}
-
-export const db = createFirestoreDb();
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -102,6 +90,52 @@ async function testConnection(): Promise<void> {
 }
 void testConnection();
 
+interface NativeGoogleAuthPlugin {
+  signIn(options: { serverClientId: string }): Promise<{
+    idToken: string;
+    email?: string;
+    displayName?: string;
+  }>;
+  signOut(): Promise<void>;
+}
+
+const NativeGoogleAuth = registerPlugin<NativeGoogleAuthPlugin>('NativeGoogleAuth');
+
+export function isNativeAndroidGoogleAuthAvailable(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (
+    window as unknown as {
+      Capacitor?: {
+        isNativePlatform?: () => boolean;
+        getPlatform?: () => string;
+        isPluginAvailable?: (name: string) => boolean;
+      };
+    }
+  ).Capacitor;
+  if (!cap?.isNativePlatform?.()) return false;
+  if (typeof cap.getPlatform === 'function' && cap.getPlatform() !== 'android') return false;
+  return Boolean(cap.isPluginAvailable?.('NativeGoogleAuth'));
+}
+
+export async function signInWithNativeAndroidGoogle(): Promise<{ user: User; idToken: string }> {
+  const serverClientId = (firebaseConfig as { oAuthClientId?: string }).oAuthClientId?.trim() || '';
+  if (!serverClientId) {
+    throw Object.assign(new Error('OAuth Web Client ID ausente no firebase-applet-config.json.'), {
+      code: 'MISSING_CLIENT_ID',
+    });
+  }
+  const nativeResult = await NativeGoogleAuth.signIn({ serverClientId });
+  if (!nativeResult?.idToken) {
+    throw Object.assign(new Error('Token do Google não retornado pelo Android.'), {
+      code: 'MISSING_ID_TOKEN',
+    });
+  }
+  const credential = GoogleAuthProvider.credential(nativeResult.idToken);
+  const cred = await signInWithCredential(auth, credential);
+  const idToken = await cred.user.getIdToken();
+  return { user: cred.user, idToken };
+}
+
 export async function signInWithGooglePopup(): Promise<{ user: User; idToken: string }> {
   const cred = await signInWithPopup(auth, googleProvider);
   const idToken = await cred.user.getIdToken();
@@ -125,6 +159,9 @@ export function isCurrentFirebaseUser(uid: string): boolean {
 
 export async function signOutFirebase(): Promise<void> {
   try {
+    if (isNativeAndroidGoogleAuthAvailable()) {
+      await NativeGoogleAuth.signOut().catch(() => {});
+    }
     await signOut(auth);
   } catch {
     // Ignore sign-out errors if no active Firebase session

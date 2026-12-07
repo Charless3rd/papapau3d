@@ -31,8 +31,10 @@ import {
   getFirestoreUserNick,
   getGoogleRedirectResult,
   isCurrentFirebaseUser,
+  isNativeAndroidGoogleAuthAvailable,
   signInWithGooglePopup,
   signInWithGoogleRedirect,
+  signInWithNativeAndroidGoogle,
   signOutFirebase,
   upsertUserAccountDoc,
 } from './firebase';
@@ -1005,6 +1007,28 @@ export default function App() {
     setGoogleBusy(true);
     setAuthError(null);
     try {
+      if (isNativeAndroidGoogleAuthAvailable()) {
+        try {
+          const { user: fbUser, idToken } = await signInWithNativeAndroidGoogle();
+          await completeGoogleServerAuth(fbUser, idToken);
+          return;
+        } catch (nativeErr) {
+          const nativeCode = (nativeErr as { code?: string })?.code || '';
+          const nativeMsg = nativeErr instanceof Error ? nativeErr.message : String(nativeErr || '');
+          if (nativeCode === 'CANCELLED' || /cancel/i.test(nativeMsg)) {
+            setAuthError('Login com Google cancelado.');
+            return;
+          }
+          if (
+            nativeCode === 'NO_CREDENTIAL' &&
+            !/whitelist|developer|sha|10:|16:|config/i.test(nativeMsg)
+          ) {
+            await startExternalBrowserGoogleHandoff();
+            return;
+          }
+          throw nativeErr;
+        }
+      }
       if (isEmbeddedAppShell()) {
         await startExternalBrowserGoogleHandoff();
         return;
@@ -1013,6 +1037,7 @@ export default function App() {
       await completeGoogleServerAuth(fbUser, idToken);
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
+      const message = err instanceof Error ? err.message : '';
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setAuthError('Login com Google cancelado.');
       } else if (code === 'auth/unauthorized-domain') {
@@ -1037,9 +1062,10 @@ export default function App() {
           }
         }
       } else {
+        const detail = code || message;
         setAuthError(
-          code
-            ? `Não foi possível conectar com a conta Google (${code}).`
+          detail
+            ? `Não foi possível conectar com a conta Google (${detail}).`
             : 'Não foi possível conectar com a conta Google.',
         );
       }

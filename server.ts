@@ -1154,6 +1154,10 @@ async function startServer(): Promise<void> {
 
   app.get('/api/version', (_req, res) => {
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    if (process.env.NODE_ENV !== 'production') {
+      res.json({ buildId: 'dev', builtAt: null });
+      return;
+    }
     const candidates = [
       process.env.DIST_DIR ? path.resolve(process.env.DIST_DIR) : '',
       path.resolve(__dirname, 'dist'),
