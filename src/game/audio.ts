@@ -1,5 +1,5 @@
 import { WEAPONS, type WeaponDef } from './weapons';
-import type { KratosRunicSlot, KratosWeaponId } from './kratos';
+import type { KratosRunicArchetype, KratosRunicSlot, KratosWeaponId } from './kratos';
 
 const THEME_BGM_PATH = '/assets/aistudio/musicafundo_cabc1a06.ogg';
 const WEAPON_BY_ID = new Map<string, WeaponDef>(WEAPONS.map((w) => [w.id, w]));
@@ -391,7 +391,11 @@ export class SoundEngine {
     }
   }
 
-  public playKratosRunic(weaponId: KratosWeaponId, slot: KratosRunicSlot): void {
+  public playKratosRunic(
+    weaponId: KratosWeaponId,
+    slot: KratosRunicSlot,
+    archetype?: KratosRunicArchetype,
+  ): void {
     const out = this.getOutputBus();
     if (!out || !this.ctx || !this.whiteNoiseBuf || !this.pinkNoiseBuf) return;
     const now = this.ctx.currentTime;
@@ -402,10 +406,66 @@ export class SoundEngine {
       this.playFilteredNoise(out, this.pinkNoiseBuf, now, 0.65, 'lowpass', 2400, 140, 0.9, 0.54, true);
       return;
     }
-    this.playKratosAttack(weaponId, slot === 'r2');
-    const chimeBase = slot === 'r2' ? 392 : 523.25;
-    this.playToneBurst(out, 'sine', now + 0.02, 0.32, chimeBase, chimeBase * 1.5, 0.2, 0.01);
-    this.playToneBurst(out, 'triangle', now + 0.06, 0.28, chimeBase * 1.5, chimeBase * 2, 0.12, 0.01);
+
+    const isHeavy = slot === 'r2';
+    this.playKratosAttack(weaponId, isHeavy);
+
+    if (archetype === 'beam') {
+      // Sustained elemental ray charge + crackling harmonic sweep
+      const root = weaponId === 'leviathan_axe' ? 680 : weaponId === 'blade_of_olympus' ? 860 : 540;
+      this.playToneBurst(out, 'sawtooth', now, 0.72, root, root * 1.45, 0.24, 0.02);
+      this.playToneBurst(out, 'sine', now + 0.04, 0.68, root * 0.5, root * 0.75, 0.34, 0.02);
+      this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.72, 'bandpass', 2400, 3200, 1.8, 0.36, true);
+    } else if (archetype === 'vortex') {
+      // Swirling cyclone wind whoosh + deep vortex drone
+      this.playToneBurst(out, 'triangle', now, 0.95, 140, 310, 0.36, 0.04);
+      this.playFilteredNoise(out, this.pinkNoiseBuf, now, 0.98, 'bandpass', 420, 1450, 2.2, 0.48, true);
+      this.playToneBurst(out, 'sine', now + 0.12, 0.65, 92, 48, 0.44, 0.02);
+    } else if (archetype === 'rain') {
+      // Skyward summon chime + descending whistling barrage
+      [523.25, 659.25, 783.99].forEach((f, i) => {
+        this.playToneBurst(out, 'sine', now + i * 0.05, 0.28, f, f * 1.18, 0.16, 0.005);
+      });
+      this.playFilteredNoise(out, this.whiteNoiseBuf, now + 0.12, 0.55, 'highpass', 1800, 550, 1.1, 0.36, true);
+    } else if (archetype === 'slam') {
+      // Leap wind + massive ground-shattering sub impact
+      this.playFilteredNoise(out, this.pinkNoiseBuf, now, 0.16, 'bandpass', 600, 1400, 1.0, 0.24);
+      this.playToneBurst(out, 'sine', now + 0.18, 0.45, 130, 26, 0.68, 0.002);
+      this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.18, 0.46, 'lowpass', 1800, 110, 0.8, 0.55, true);
+    } else if (archetype === 'spin') {
+      // Rhythmic triple whirlwind chopper swishes
+      for (let i = 0; i < 4; i++) {
+        const t = now + i * 0.18;
+        this.playFilteredNoise(out, this.whiteNoiseBuf, t, 0.16, 'bandpass', 950 + i * 160, 2100, 1.5, 0.32, true);
+        this.playToneBurst(out, 'triangle', t, 0.14, 340 + i * 55, 190, 0.18, 0.005);
+      }
+    } else if (archetype === 'dash') {
+      // High-speed blitz + crisp cross-slash finale
+      this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.26, 'bandpass', 1200, 3800, 1.4, 0.42, true);
+      this.playToneBurst(out, 'sawtooth', now + 0.22, 0.2, 620, 220, 0.28, 0.003);
+    } else if (archetype === 'throw') {
+      // Spinning boomerang axe whoosh + frost crystal chime
+      this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.36, 'bandpass', 1600, 820, 2.4, 0.34, true);
+      this.playToneBurst(out, 'sine', now + 0.03, 0.38, 1046.5, 1568, 0.2, 0.008);
+    } else if (archetype === 'siphon') {
+      // Radiant Olympus harmonic chord + sacred pulse
+      [440, 554.37, 659.25, 880].forEach((f, i) => {
+        this.playToneBurst(out, 'sine', now + i * 0.04, 0.65, f, f * 1.02, 0.18, 0.015);
+      });
+      this.playToneBurst(out, 'sine', now, 0.55, 140, 60, 0.45, 0.01);
+    } else if (archetype === 'barrage') {
+      // Rapid triple burst staccato
+      for (let i = 0; i < 3; i++) {
+        const t = now + i * 0.09;
+        this.playToneBurst(out, 'sawtooth', t, 0.13, 460 + i * 90, 180, 0.22, 0.002);
+        this.playFilteredNoise(out, this.whiteNoiseBuf, t, 0.11, 'bandpass', 2200, 750, 1.3, 0.28, true);
+      }
+    } else {
+      // Advancing wave / fissure surge
+      const chimeBase = isHeavy ? 392 : 523.25;
+      this.playToneBurst(out, 'sine', now + 0.02, 0.32, chimeBase, chimeBase * 1.5, 0.2, 0.01);
+      this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.04, 0.36, 'bandpass', 1400, 320, 1.2, 0.38, true);
+    }
   }
 
   public playKratosUpgrade(): void {

@@ -568,7 +568,7 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
                       y={iy + (isSelected ? 22 : 19)}
                       textAnchor="middle"
                       dominantBaseline="central"
-                      fontSize={isSelected ? '12.5' : '11.5'}
+                      fontSize={isSelected ? '10.8' : '9.6'}
                       fontWeight="700"
                       fontFamily="JetBrains Mono, monospace"
                       stroke="#09090b"
@@ -577,7 +577,7 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
                       style={{ pointerEvents: 'none' }}
                     >
                       <tspan fill={isSelected ? '#ffffff' : '#fde68a'}>{wDef.shortName}</tspan>
-                      <tspan fill={wDef.glowCss} fontSize="10.5">
+                      <tspan fill={wDef.glowCss} fontSize="9.2">
                         {` · Nv.${lvl}/${wDef.maxLevel}`}
                       </tspan>
                     </text>

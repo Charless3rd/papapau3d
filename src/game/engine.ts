@@ -133,6 +133,7 @@ import {
   KRATOS_WEAPON_ORDER,
   KRATOS_WEAPONS,
   KratosEquippedRunicsMap,
+  KratosRunicArchetype,
   KratosRunicCategory,
   KratosRunicSlot,
   KratosUpgradeItemId,
@@ -776,6 +777,45 @@ export class PapaPau3DEngine {
   private rubbleMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9 });
   private explosionRings: Array<{ mesh: THREE.Mesh; life: number; maxLife: number; endScale: number }> = [];
   private explosionFlashes: Array<{ light: THREE.PointLight; life: number; maxLife: number; maxIntensity: number }> = [];
+  private kratosRunicDashTimer = 0;
+  private kratosRunicDashAngle = 0;
+  private kratosRunicSpinTimer = 0;
+  private kratosActiveRunics: Array<{
+    kind: KratosRunicArchetype;
+    runicId: string;
+    weaponId: KratosWeaponId;
+    level: number;
+    colorHex: number;
+    colorCss: string;
+    life: number;
+    maxLife: number;
+    tickTimer: number;
+    tickInterval: number;
+    stepCount: number;
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vz: number;
+    angle: number;
+    reach: number;
+    damage: number;
+    stunDuration: number;
+    knockbackMult: number;
+    isHeavy: boolean;
+    hitTargets: Set<string>;
+    mesh: THREE.Object3D | null;
+    subTargets?: Array<{
+      x: number;
+      y: number;
+      z: number;
+      vy: number;
+      delay: number;
+      detonated: boolean;
+      mesh: THREE.Object3D;
+      ringMesh?: THREE.Mesh;
+    }>;
+  }> = [];
 
   // Input state
   private keys: Record<string, boolean> = {};
@@ -1457,8 +1497,11 @@ export class PapaPau3DEngine {
         this.createParticles(x, 2.2, z, colorHex, 18, 22);
         if (slot === 'r1' || slot === 'r2' || slot === 'r3' || slot === 'r4') {
           const fxColor = slot === 'r4' ? 0xef4444 : colorHex;
-          this.spawnShockwaveRing(tx, 0.5, tz, fxColor, slot === 'r2' ? 20 : 13, 0.35);
-          this.createParticles(tx, 2.6, tz, fxColor, slot === 'r2' ? 26 : 16, 24);
+          this.spawnShockwaveRing(tx, 0.5, tz, fxColor, slot === 'r2' ? 22 : 14, 0.4);
+          if (slot === 'r2') {
+            this.spawnShockwaveRing(tx, 1.3, tz, 0xffffff, 12, 0.32);
+          }
+          this.createParticles(tx, 2.8, tz, fxColor, slot === 'r2' ? 30 : 18, 26);
         } else if (slot === 's4') {
           this.createParticles(tx, 3.0, tz, 0xfacc15, 22, 26);
         }
@@ -3768,6 +3811,7 @@ export class PapaPau3DEngine {
     this.clearBullets(this.enemyBullets);
     this.clearBullets(this.playerBullets);
     this.clearBullets(this.remoteBullets);
+    this.clearKratosRunics();
     this.particles.forEach((p) => this.fxGroup.remove(p.mesh));
 
     this.sponges = [];
@@ -3810,6 +3854,7 @@ export class PapaPau3DEngine {
   private resetRunValues(): void {
     this.sound.init();
     this.clearBossTimers();
+    this.clearKratosRunics();
     this.phase = 1;
     this.unlockedNextPhase = null;
     this.phasePromptOpen = false;
@@ -9370,6 +9415,858 @@ export class PapaPau3DEngine {
     }
   }
 
+  private disposeObject3D(obj: THREE.Object3D): void {
+    obj.traverse((child) => {
+      const m = child as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+      if (m.material) {
+        if (Array.isArray(m.material)) {
+          m.material.forEach((mat) => mat.dispose());
+        } else {
+          m.material.dispose();
+        }
+      }
+    });
+  }
+
+  private clearKratosRunics(): void {
+    for (const r of this.kratosActiveRunics) {
+      if (r.mesh) {
+        this.fxGroup.remove(r.mesh);
+        this.disposeObject3D(r.mesh);
+      }
+      if (r.subTargets) {
+        for (const st of r.subTargets) {
+          this.fxGroup.remove(st.mesh);
+          this.disposeObject3D(st.mesh);
+          if (st.ringMesh) {
+            this.fxGroup.remove(st.ringMesh);
+            (st.ringMesh.material as THREE.Material).dispose();
+          }
+        }
+      }
+    }
+    this.kratosActiveRunics = [];
+    this.kratosRunicDashTimer = 0;
+    this.kratosRunicSpinTimer = 0;
+  }
+
+  private applyKratosAreaDamageAt(
+    ox: number,
+    oz: number,
+    radius: number,
+    dmg: number,
+    kId: KratosWeaponId,
+    knockbackMult = 1.0,
+    stunDuration = 0,
+    colorHex = 0x38bdf8,
+    pullInward = false,
+  ): number {
+    let hitCount = 0;
+    for (let k = this.hunters.length - 1; k >= 0; k--) {
+      const h = this.hunters[k];
+      const dx = h.x - ox;
+      const dz = h.z - oz;
+      const d = Math.hypot(dx, dz);
+      if (d > radius + h.radius) continue;
+      hitCount++;
+      h.hp -= dmg;
+      h.hitFlash = 0.14;
+      const safe = d || 1;
+      const kbSpeed = (kId === 'blade_of_olympus' ? 28 : kId === 'leviathan_axe' ? 22 : 16) * knockbackMult;
+      if (pullInward) {
+        h.vx = (-dx / safe) * 18;
+        h.vz = (-dz / safe) * 18;
+      } else {
+        h.vx = (dx / safe) * kbSpeed;
+        h.vz = (dz / safe) * kbSpeed;
+      }
+      if (stunDuration > 0 || kId === 'leviathan_axe') {
+        h.stunTimer = Math.max(h.stunTimer, stunDuration > 0 ? stunDuration : 1.5);
+      }
+      if ((this.gameMode === 'solo' && this.soloVampireMode) || this.player.kratosRunics.r4.active > 0) {
+        this.player.hp = Math.min(this.player.maxHp, this.player.hp + 10);
+      }
+      this.createParticles(h.x, 2.2, h.z, colorHex, 6, 15);
+      if (h.hp <= 0) this.registerPhase2Kill(h, k);
+    }
+
+    if (this.gameMode === 'solo' && this.phase >= 3) {
+      for (let vi = this.vehicles.length - 1; vi >= 0; vi--) {
+        const v = this.vehicles[vi];
+        const d = Math.hypot(v.x - ox, v.z - oz);
+        if (d > radius + v.radius + 1.5) continue;
+        hitCount++;
+        v.hp -= dmg * this.furyMultiplier;
+        v.hitFlash = 0.14;
+        this.createParticles(v.x, 2.8, v.z, colorHex, 8, 18);
+        if (v.hp <= 0) this.destroyVehicle(v, vi);
+      }
+      if (PHASE_META[this.phase].objectiveMode === 'devour_swarm') {
+        for (let si = this.sponges.length - 1; si >= 0; si--) {
+          const s = this.sponges[si];
+          if (Math.hypot(s.x - ox, s.z - oz) > radius + s.radius + 1) continue;
+          hitCount++;
+          this.createParticles(s.x, 3.0, s.z, colorHex, 10, 16);
+          this.actorsGroup.remove(s.mesh);
+          this.sponges.splice(si, 1);
+          this.player.kills++;
+          this.furyMultiplier = Number((this.furyMultiplier + 0.08).toFixed(2));
+          this.advancePhaseObjective(1);
+        }
+      }
+      for (const b of this.buildings) {
+        if (b.demolished) continue;
+        if (Math.hypot(b.x - ox, b.z - oz) <= radius + b.trunkRadius) {
+          this.demolishBuilding(b);
+        }
+      }
+    }
+
+    if (this.boss && Math.hypot(this.boss.x - ox, this.boss.z - oz) <= radius + this.boss.radius + 2.0) {
+      hitCount++;
+      this.createParticles(this.boss.x, 3.8, this.boss.z, colorHex, 10, 20);
+      this.damageBoss(dmg * 0.95);
+    }
+
+    if (this.gameMode === 'multiplayer') {
+      for (const rp of this.remotePlayers.values()) {
+        if (!rp.state.alive) continue;
+        const rRad = this.getPlayerRadiusFor(1, rp.state.meters);
+        if (Math.hypot(rp.x - ox, rp.z - oz) <= radius + rRad + 1.5) {
+          hitCount++;
+          this.createParticles(rp.x, (rp.y || 0) + 2.2, rp.z, colorHex, 9, 18);
+          this.net.sendHit(rp.id, Math.round(dmg), 'weapon');
+        }
+      }
+    }
+    return hitCount;
+  }
+
+  private applyKratosLineDamage(
+    ox: number,
+    oz: number,
+    dx: number,
+    dz: number,
+    length: number,
+    halfWidth: number,
+    dmg: number,
+    kId: KratosWeaponId,
+    stunDuration: number,
+    colorHex: number,
+  ): number {
+    let hitCount = 0;
+    const pointDistToRay = (tx: number, tz: number, r: number): boolean => {
+      const rx = tx - ox;
+      const rz = tz - oz;
+      const proj = rx * dx + rz * dz;
+      if (proj < -1 || proj > length + r) return false;
+      const cx = ox + dx * Math.max(0, Math.min(length, proj));
+      const cz = oz + dz * Math.max(0, Math.min(length, proj));
+      return Math.hypot(tx - cx, tz - cz) <= halfWidth + r;
+    };
+
+    for (let k = this.hunters.length - 1; k >= 0; k--) {
+      const h = this.hunters[k];
+      if (!pointDistToRay(h.x, h.z, h.radius)) continue;
+      hitCount++;
+      h.hp -= dmg;
+      h.hitFlash = 0.14;
+      h.vx = dx * 16;
+      h.vz = dz * 16;
+      if (stunDuration > 0 || kId === 'leviathan_axe') {
+        h.stunTimer = Math.max(h.stunTimer, stunDuration);
+      }
+      this.createParticles(h.x, 2.2, h.z, colorHex, 6, 15);
+      if (h.hp <= 0) this.registerPhase2Kill(h, k);
+    }
+
+    if (this.gameMode === 'solo' && this.phase >= 3) {
+      for (let vi = this.vehicles.length - 1; vi >= 0; vi--) {
+        const v = this.vehicles[vi];
+        if (!pointDistToRay(v.x, v.z, v.radius)) continue;
+        hitCount++;
+        v.hp -= dmg * this.furyMultiplier;
+        v.hitFlash = 0.14;
+        this.createParticles(v.x, 2.6, v.z, colorHex, 8, 18);
+        if (v.hp <= 0) this.destroyVehicle(v, vi);
+      }
+    }
+
+    if (this.boss && pointDistToRay(this.boss.x, this.boss.z, this.boss.radius + 1.2)) {
+      hitCount++;
+      this.createParticles(this.boss.x, 3.8, this.boss.z, colorHex, 10, 20);
+      this.damageBoss(dmg * 0.95);
+    }
+
+    if (this.gameMode === 'multiplayer') {
+      for (const rp of this.remotePlayers.values()) {
+        if (!rp.state.alive) continue;
+        const rRad = this.getPlayerRadiusFor(1, rp.state.meters);
+        if (pointDistToRay(rp.x, rp.z, rRad)) {
+          hitCount++;
+          this.createParticles(rp.x, (rp.y || 0) + 2.2, rp.z, colorHex, 9, 18);
+          this.net.sendHit(rp.id, Math.round(dmg), 'weapon');
+        }
+      }
+    }
+    return hitCount;
+  }
+
+  private spawnKratosRadialPillars(
+    cx: number,
+    cz: number,
+    radius: number,
+    colorHex: number,
+    weaponId: KratosWeaponId,
+    count = 8,
+  ): THREE.Group {
+    const grp = new THREE.Group();
+    const isAxe = weaponId === 'leviathan_axe';
+    const isChaos = weaponId === 'blades_of_chaos';
+    const isSpear = weaponId === 'draupnir_spear';
+    for (let i = 0; i < count; i++) {
+      const a = (Math.PI * 2 * i) / count;
+      const dist = radius * (0.48 + (i % 2) * 0.25);
+      const px = cx + Math.sin(a) * dist;
+      const pz = cz + Math.cos(a) * dist;
+      let pillar: THREE.Mesh;
+      if (isAxe) {
+        pillar = new THREE.Mesh(
+          new THREE.ConeGeometry(1.15, 7.2, 5),
+          new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xbae6fd : colorHex, transparent: true, opacity: 0.92 }),
+        );
+        pillar.rotation.z = Math.sin(a) * 0.25;
+        pillar.rotation.x = Math.cos(a) * 0.25;
+        pillar.position.set(px, 3.1, pz);
+      } else if (isChaos) {
+        pillar = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.65, 1.45, 7.8, 7),
+          new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xfde047 : 0xff5a1f, transparent: true, opacity: 0.9 }),
+        );
+        pillar.position.set(px, 3.4, pz);
+      } else if (isSpear) {
+        pillar = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.16, 0.22, 6.2, 6),
+          new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.95 }),
+        );
+        pillar.position.set(px, 2.8, pz);
+      } else {
+        pillar = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.45, 1.15, 11.5, 8),
+          new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xe0f2fe : colorHex, transparent: true, opacity: 0.92 }),
+        );
+        pillar.position.set(px, 5.2, pz);
+      }
+      grp.add(pillar);
+    }
+    this.fxGroup.add(grp);
+    return grp;
+  }
+
+  private stepKratosRunics(dt: number): void {
+    if (this.kratosRunicDashTimer > 0) {
+      this.kratosRunicDashTimer = Math.max(0, this.kratosRunicDashTimer - dt);
+    }
+    if (this.kratosRunicSpinTimer > 0) {
+      this.kratosRunicSpinTimer = Math.max(0, this.kratosRunicSpinTimer - dt);
+    }
+    if (this.kratosActiveRunics.length === 0) return;
+
+    for (let i = this.kratosActiveRunics.length - 1; i >= 0; i--) {
+      const r = this.kratosActiveRunics[i];
+      r.life -= dt;
+      r.tickTimer -= dt;
+      const progress = 1 - Math.max(0, r.life / r.maxLife);
+
+      if (r.kind === 'spin') {
+        if (r.mesh) {
+          r.mesh.position.set(this.player.x, this.player.y + 2.2, this.player.z);
+          r.mesh.rotation.y += dt * 20;
+          r.mesh.children.forEach((c, idx) => {
+            c.rotation.z = Math.sin(this.elapsed * 14 + idx) * 0.32;
+          });
+          if (r.life < 0.22) {
+            const fade = Math.max(0.05, r.life / 0.22);
+            r.mesh.scale.setScalar(fade);
+          }
+        }
+        if (r.tickTimer <= 0) {
+          r.tickTimer = r.tickInterval;
+          r.stepCount++;
+          const ang = this.elapsed * 12 + r.stepCount * 1.4;
+          this.spawnKratosSlashVfx(
+            r.weaponId,
+            r.level,
+            Math.sin(ang),
+            0,
+            Math.cos(ang),
+            r.reach,
+            r.stepCount % 2,
+            ang,
+            r.isHeavy,
+          );
+          this.applyKratosMeleeHit(
+            r.weaponId,
+            r.level,
+            r.reach,
+            -1,
+            r.damage * 0.28,
+            Math.sin(ang),
+            0,
+            Math.cos(ang),
+            true,
+            r.knockbackMult * 0.7,
+            r.stunDuration * 0.45,
+          );
+        }
+      } else if (r.kind === 'slam') {
+        if (r.stepCount === 0 && r.tickTimer <= 0) {
+          // Impact moment after leaping upward!
+          r.stepCount = 1;
+          this.player.y = 0;
+          this.player.vy = 0;
+          this.player.grounded = true;
+          this.screenShake = Math.max(this.screenShake, 1.75);
+          this.hitstopTimer = Math.max(this.hitstopTimer, 0.06);
+          this.sound.playExplosion(1.35);
+          this.spawnFlashLight(this.player.x, 3.5, this.player.z, r.colorHex, 14, r.reach * 2.5);
+          this.spawnShockwaveRing(this.player.x, 0.45, this.player.z, r.colorHex, r.reach * 1.15, 0.45);
+          this.spawnShockwaveRing(this.player.x, 1.2, this.player.z, 0xffffff, r.reach * 0.72, 0.34);
+          this.createParticles(this.player.x, 2.2, this.player.z, r.colorHex, 38, 30);
+          r.mesh = this.spawnKratosRadialPillars(
+            this.player.x,
+            this.player.z,
+            r.reach * 0.78,
+            r.colorHex,
+            r.weaponId,
+            r.isHeavy ? 10 : 8,
+          );
+          r.x = this.player.x;
+          r.z = this.player.z;
+          this.applyKratosAreaDamageAt(
+            this.player.x,
+            this.player.z,
+            r.reach,
+            r.damage,
+            r.weaponId,
+            r.knockbackMult,
+            r.stunDuration,
+            r.colorHex,
+          );
+        } else if (r.stepCount === 1 && r.mesh) {
+          // Animate pillars erupting then sinking
+          const postP = Math.max(0, (r.maxLife - 0.22 - r.life) / Math.max(0.1, r.maxLife - 0.22));
+          const yScale = postP < 0.25 ? postP / 0.25 : Math.max(0.05, 1 - (postP - 0.25) / 0.75);
+          r.mesh.scale.set(1, Math.max(0.05, yScale), 1);
+          // Draupnir's Honour of the Fallen detonates planted spears mid-way!
+          if (r.weaponId === 'draupnir_spear' && postP >= 0.48 && r.hitTargets.size === 0) {
+            r.hitTargets.add('detonated');
+            this.sound.playExplosion(1.1);
+            this.spawnShockwaveRing(r.x, 0.5, r.z, 0xfef08a, r.reach * 1.1, 0.38);
+            this.createParticles(r.x, 3.0, r.z, 0xfbbf24, 32, 28);
+            this.applyKratosAreaDamageAt(r.x, r.z, r.reach, r.damage * 0.45, r.weaponId, 1.5, 2.0, 0xfbbf24);
+          }
+        }
+      } else if (r.kind === 'beam') {
+        const aimAng = this.player.aimAngle;
+        const dx = Math.sin(aimAng);
+        const dz = Math.cos(aimAng);
+        const beamLen = Math.max(36, r.reach * 1.45);
+        if (r.mesh) {
+          r.mesh.position.set(
+            this.player.x + dx * (beamLen * 0.5 + 1.5),
+            this.player.y + 2.6,
+            this.player.z + dz * (beamLen * 0.5 + 1.5),
+          );
+          r.mesh.rotation.y = aimAng;
+          const pulse = 0.82 + Math.sin(this.elapsed * 32) * 0.24;
+          const fade = r.life < 0.2 ? Math.max(0.08, r.life / 0.2) : 1;
+          r.mesh.scale.set(pulse * fade, pulse * fade, 1);
+        }
+        if (r.tickTimer <= 0) {
+          r.tickTimer = r.tickInterval;
+          r.stepCount++;
+          if (r.weaponId === 'draupnir_spear') {
+            // Thousand Soldiers: rapid-fire phantom golden spear streaks!
+            for (let s = -1; s <= 1; s++) {
+              const ang = aimAng + s * 0.055;
+              const spd = 165;
+              this.spawnProjectile(
+                this.playerBullets,
+                this.player.x + Math.sin(ang) * 2.2,
+                2.7 + this.player.y,
+                this.player.z + Math.cos(ang) * 2.2,
+                Math.sin(ang) * spd,
+                0,
+                Math.cos(ang) * spd,
+                r.damage * 0.22,
+                0xfde047,
+                false,
+                0.42,
+                0.45,
+                false,
+                true,
+                { kratosWeapon: 'draupnir_spear', kratosLevel: r.level },
+              );
+            }
+          }
+          this.applyKratosLineDamage(
+            this.player.x,
+            this.player.z,
+            dx,
+            dz,
+            beamLen,
+            r.isHeavy ? 4.2 : 3.2,
+            r.damage * 0.24,
+            r.weaponId,
+            r.stunDuration * 0.45,
+            r.colorHex,
+          );
+          const tipX = this.player.x + dx * (beamLen * 0.72);
+          const tipZ = this.player.z + dz * (beamLen * 0.72);
+          this.createParticles(tipX, 2.5 + this.player.y, tipZ, r.colorHex, 6, 18);
+        }
+      } else if (r.kind === 'dash') {
+        if (r.tickTimer <= 0) {
+          r.tickTimer = r.tickInterval;
+          r.stepCount++;
+          const fx = Math.sin(this.kratosRunicDashAngle);
+          const fz = Math.cos(this.kratosRunicDashAngle);
+          this.spawnKratosSlashVfx(
+            r.weaponId,
+            r.level,
+            fx,
+            0,
+            fz,
+            r.reach * 0.75,
+            r.stepCount,
+            this.kratosRunicDashAngle,
+            true,
+          );
+          this.createParticles(this.player.x, 2.2 + this.player.y, this.player.z, r.colorHex, 14, 20);
+          this.applyKratosAreaDamageAt(
+            this.player.x + fx * 3,
+            this.player.z + fz * 3,
+            r.reach * 0.58,
+            r.damage * 0.34,
+            r.weaponId,
+            r.knockbackMult * 0.8,
+            r.stunDuration * 0.5,
+            r.colorHex,
+          );
+        }
+        if (r.life <= 0) {
+          // Finisher cross-slash burst at end of dash!
+          const fx = Math.sin(this.kratosRunicDashAngle);
+          const fz = Math.cos(this.kratosRunicDashAngle);
+          this.spawnShockwaveRing(this.player.x, 0.45 + this.player.y, this.player.z, r.colorHex, r.reach * 0.85, 0.35);
+          this.spawnKratosSlashVfx(r.weaponId, r.level, fx, 0, fz, r.reach, 0, this.kratosRunicDashAngle + 0.5, true);
+          this.spawnKratosSlashVfx(r.weaponId, r.level, fx, 0, fz, r.reach, 1, this.kratosRunicDashAngle - 0.5, true);
+          this.applyKratosAreaDamageAt(
+            this.player.x + fx * 4,
+            this.player.z + fz * 4,
+            r.reach * 0.78,
+            r.damage * 0.6,
+            r.weaponId,
+            r.knockbackMult,
+            r.stunDuration,
+            r.colorHex,
+          );
+        }
+      } else if (r.kind === 'vortex') {
+        const pullRad = r.reach * 1.35;
+        if (r.mesh) {
+          r.mesh.rotation.y += dt * 7.5;
+          r.mesh.children.forEach((c, idx) => {
+            c.rotation.z += dt * (4 + idx * 2.5);
+          });
+          const sc = r.life < 0.25 ? Math.max(0.1, r.life / 0.25) : 0.92 + Math.sin(this.elapsed * 8) * 0.1;
+          r.mesh.scale.setScalar(sc);
+        }
+        // Continuous inward pull
+        for (const h of this.hunters) {
+          const dx = r.x - h.x;
+          const dz = r.z - h.z;
+          const d = Math.hypot(dx, dz);
+          if (d > 1.5 && d <= pullRad) {
+            h.x += (dx / d) * 24 * dt;
+            h.z += (dz / d) * 24 * dt;
+          }
+        }
+        if (this.gameMode === 'solo' && this.phase >= 3) {
+          for (const v of this.vehicles) {
+            const dx = r.x - v.x;
+            const dz = r.z - v.z;
+            const d = Math.hypot(dx, dz);
+            if (d > 2.5 && d <= pullRad) {
+              v.x += (dx / d) * 14 * dt;
+              v.z += (dz / d) * 14 * dt;
+            }
+          }
+        }
+        if (r.tickTimer <= 0) {
+          r.tickTimer = r.tickInterval;
+          this.createParticles(r.x, 3.2, r.z, r.colorHex, 10, 22);
+          this.applyKratosAreaDamageAt(
+            r.x,
+            r.z,
+            r.reach * 0.9,
+            r.damage * 0.2,
+            r.weaponId,
+            0.3,
+            r.stunDuration * 0.45,
+            r.colorHex,
+            true,
+          );
+        }
+        if (r.life <= 0) {
+          // Final explosive cyclone burst!
+          this.sound.playExplosion(1.2);
+          this.spawnShockwaveRing(r.x, 0.5, r.z, r.colorHex, r.reach * 1.2, 0.45);
+          this.createParticles(r.x, 3.0, r.z, r.colorHex, 34, 30);
+          this.applyKratosAreaDamageAt(
+            r.x,
+            r.z,
+            r.reach * 1.05,
+            r.damage * 0.55,
+            r.weaponId,
+            r.knockbackMult * 1.35,
+            r.stunDuration,
+            r.colorHex,
+          );
+        }
+      } else if (r.kind === 'rain' && r.subTargets) {
+        for (const st of r.subTargets) {
+          if (st.detonated) continue;
+          if (st.delay > 0) {
+            st.delay -= dt;
+            if (st.ringMesh) {
+              st.ringMesh.scale.setScalar(1.2 + Math.sin(this.elapsed * 16) * 0.35);
+            }
+            continue;
+          }
+          st.mesh.visible = true;
+          st.y += st.vy * dt;
+          st.mesh.position.set(st.x, st.y, st.z);
+          if (r.weaponId === 'blades_of_chaos') {
+            st.mesh.rotation.x += dt * 8;
+            st.mesh.rotation.z += dt * 6;
+          }
+          if (st.y <= 0.6) {
+            st.detonated = true;
+            this.fxGroup.remove(st.mesh);
+            this.disposeObject3D(st.mesh);
+            if (st.ringMesh) {
+              this.fxGroup.remove(st.ringMesh);
+              (st.ringMesh.material as THREE.Material).dispose();
+              st.ringMesh = undefined;
+            }
+            this.sound.playExplosion(0.62);
+            this.screenShake = Math.max(this.screenShake, 0.72);
+            this.spawnShockwaveRing(st.x, 0.45, st.z, r.colorHex, r.reach * 0.46, 0.36);
+            this.createParticles(st.x, 1.8, st.z, r.colorHex, 16, 24);
+            this.applyKratosAreaDamageAt(
+              st.x,
+              st.z,
+              r.reach * 0.52,
+              r.damage * 0.28,
+              r.weaponId,
+              r.knockbackMult * 0.85,
+              r.stunDuration * 0.55,
+              r.colorHex,
+            );
+          }
+        }
+      } else if (r.kind === 'throw') {
+        // True Boomerang / Ricochet Spinning Leviathan Axe
+        if (r.mesh) {
+          r.mesh.rotation.y += dt * 24;
+          r.mesh.rotation.x += dt * 10;
+        }
+        const returning = r.stepCount >= 4 || progress > 0.52;
+        if (returning) {
+          const toPx = this.player.x - r.x;
+          const toPz = this.player.z - r.z;
+          const distP = Math.hypot(toPx, toPz) || 1;
+          const spd = 92;
+          r.vx = (toPx / distP) * spd;
+          r.vz = (toPz / distP) * spd;
+          if (distP < 3.5) {
+            r.life = 0;
+          }
+        }
+        r.x += r.vx * dt;
+        r.z += r.vz * dt;
+        if (r.mesh) r.mesh.position.set(r.x, 2.5 + this.player.y, r.z);
+        if (r.tickTimer <= 0) {
+          r.tickTimer = 0.05;
+          this.createParticles(r.x, 2.4 + this.player.y, r.z, r.colorHex, 3, 10);
+        }
+        // Check ricochet hit against hunters, vehicles, remotePlayers, or boss
+        let bounced = false;
+        for (let k = this.hunters.length - 1; k >= 0; k--) {
+          const h = this.hunters[k];
+          const key = `h:${h.mesh.uuid}`;
+          if (!returning && r.hitTargets.has(key)) continue;
+          if (Math.hypot(h.x - r.x, h.z - r.z) <= h.radius + 4.2) {
+            r.hitTargets.add(key);
+            bounced = true;
+            h.hp -= r.damage * 0.55;
+            h.hitFlash = 0.14;
+            h.stunTimer = Math.max(h.stunTimer, r.stunDuration);
+            this.spawnShockwaveRing(h.x, 0.5, h.z, r.colorHex, 8.5, 0.28);
+            this.createParticles(h.x, 2.4, h.z, r.colorHex, 14, 20);
+            if (h.hp <= 0) this.registerPhase2Kill(h, k);
+            break;
+          }
+        }
+        if (!bounced && this.gameMode === 'solo' && this.phase >= 3) {
+          for (let vi = this.vehicles.length - 1; vi >= 0; vi--) {
+            const v = this.vehicles[vi];
+            const key = `v:${v.mesh.uuid}`;
+            if (!returning && r.hitTargets.has(key)) continue;
+            if (Math.hypot(v.x - r.x, v.z - r.z) <= v.radius + 4.2) {
+              r.hitTargets.add(key);
+              bounced = true;
+              v.hp -= r.damage * 0.55 * this.furyMultiplier;
+              v.hitFlash = 0.14;
+              this.spawnShockwaveRing(v.x, 0.5, v.z, r.colorHex, 9.5, 0.28);
+              this.createParticles(v.x, 2.6, v.z, r.colorHex, 14, 20);
+              if (v.hp <= 0) this.destroyVehicle(v, vi);
+              break;
+            }
+          }
+        }
+        if (!bounced && this.gameMode === 'multiplayer') {
+          for (const rp of this.remotePlayers.values()) {
+            if (!rp.state.alive) continue;
+            const key = `p:${rp.id}`;
+            if (!returning && r.hitTargets.has(key)) continue;
+            const rRad = this.getPlayerRadiusFor(1, rp.state.meters);
+            if (Math.hypot(rp.x - r.x, rp.z - r.z) <= rRad + 4.2) {
+              r.hitTargets.add(key);
+              bounced = true;
+              this.spawnShockwaveRing(rp.x, 0.5 + (rp.y || 0), rp.z, r.colorHex, 8.5, 0.28);
+              this.createParticles(rp.x, (rp.y || 0) + 2.4, rp.z, r.colorHex, 14, 20);
+              this.net.sendHit(rp.id, Math.round(r.damage * 0.55), 'weapon');
+              break;
+            }
+          }
+        }
+        if (!bounced && this.boss && Math.hypot(this.boss.x - r.x, this.boss.z - r.z) <= this.boss.radius + 4.5) {
+          if (returning || !r.hitTargets.has('boss')) {
+            r.hitTargets.add('boss');
+            bounced = true;
+            this.damageBoss(r.damage * 0.55);
+            this.spawnShockwaveRing(this.boss.x, 1.0, this.boss.z, r.colorHex, 11, 0.3);
+            this.createParticles(this.boss.x, 3.5, this.boss.z, r.colorHex, 16, 22);
+          }
+        }
+        if (bounced && !returning) {
+          r.stepCount++;
+          // Find next nearest unhit enemy for ricochet!
+          let bestX: number | null = null;
+          let bestZ: number | null = null;
+          let bestD = 34;
+          for (let k = 0; k < this.hunters.length; k++) {
+            const h = this.hunters[k];
+            if (r.hitTargets.has(`h:${h.mesh.uuid}`)) continue;
+            const d = Math.hypot(h.x - r.x, h.z - r.z);
+            if (d < bestD) {
+              bestD = d;
+              bestX = h.x;
+              bestZ = h.z;
+            }
+          }
+          if (this.gameMode === 'solo' && this.phase >= 3) {
+            for (let vi = 0; vi < this.vehicles.length; vi++) {
+              const v = this.vehicles[vi];
+              if (r.hitTargets.has(`v:${v.mesh.uuid}`)) continue;
+              const d = Math.hypot(v.x - r.x, v.z - r.z);
+              if (d < bestD) {
+                bestD = d;
+                bestX = v.x;
+                bestZ = v.z;
+              }
+            }
+          }
+          if (this.gameMode === 'multiplayer') {
+            for (const rp of this.remotePlayers.values()) {
+              if (!rp.state.alive || r.hitTargets.has(`p:${rp.id}`)) continue;
+              const d = Math.hypot(rp.x - r.x, rp.z - r.z);
+              if (d < bestD) {
+                bestD = d;
+                bestX = rp.x;
+                bestZ = rp.z;
+              }
+            }
+          }
+          if (bestX !== null && bestZ !== null) {
+            const dx = bestX - r.x;
+            const dz = bestZ - r.z;
+            const d = Math.hypot(dx, dz) || 1;
+            r.vx = (dx / d) * 86;
+            r.vz = (dz / d) * 86;
+          }
+        }
+        if (r.life <= 0) {
+          this.spawnShockwaveRing(this.player.x, 0.5 + this.player.y, this.player.z, r.colorHex, r.isHeavy ? r.reach * 1.15 : 8, 0.36);
+          if (r.isHeavy) {
+            this.sound.playExplosion(1.1);
+            this.applyKratosAreaDamageAt(
+              this.player.x,
+              this.player.z,
+              r.reach,
+              r.damage * 0.65,
+              r.weaponId,
+              r.knockbackMult,
+              r.stunDuration,
+              r.colorHex,
+            );
+          }
+        }
+      } else if (r.kind === 'barrage') {
+        if (r.runicId === 'river_of_knives') {
+          // Sequential marching line of erupting ice spires!
+          if (r.tickTimer <= 0 && r.stepCount < 6) {
+            r.tickTimer = 0.08;
+            r.stepCount++;
+            const dist = r.stepCount * 5.8;
+            const sx = r.x + Math.sin(r.angle) * dist;
+            const sz = r.z + Math.cos(r.angle) * dist;
+            this.spawnShockwaveRing(sx, 0.45, sz, r.colorHex, 7.5, 0.34);
+            this.createParticles(sx, 2.2, sz, 0xbae6fd, 16, 22);
+            const spire = new THREE.Mesh(
+              new THREE.ConeGeometry(1.4, 7.5, 5),
+              new THREE.MeshBasicMaterial({ color: r.stepCount % 2 === 0 ? 0xbae6fd : r.colorHex, transparent: true, opacity: 0.9 }),
+            );
+            spire.position.set(sx, 3.3, sz);
+            this.fxGroup.add(spire);
+            this.explosionRings.push({ mesh: spire, life: 0.45, maxLife: 0.45, endScale: 0.3 });
+            this.applyKratosAreaDamageAt(sx, sz, 7.8, r.damage * 0.36, r.weaponId, r.knockbackMult, r.stunDuration, r.colorHex);
+          }
+        } else if (r.subTargets) {
+          // Sticky Chaos bombs / Draupnir golden spears that land and chain-detonate!
+          for (const st of r.subTargets) {
+            if (st.detonated) continue;
+            if (st.delay > 0) {
+              st.delay -= dt;
+              const pulse = 1.0 + Math.sin(this.elapsed * 26) * 0.25;
+              st.mesh.scale.setScalar(pulse);
+              continue;
+            }
+            st.detonated = true;
+            this.fxGroup.remove(st.mesh);
+            this.disposeObject3D(st.mesh);
+            this.sound.playExplosion(0.58);
+            this.spawnShockwaveRing(st.x, 0.45, st.z, r.colorHex, 8.2, 0.34);
+            this.createParticles(st.x, 2.0, st.z, r.colorHex, 16, 24);
+            this.applyKratosAreaDamageAt(st.x, st.z, 8.8, r.damage * 0.32, r.weaponId, r.knockbackMult, r.stunDuration * 0.6, r.colorHex);
+          }
+        } else if (r.tickTimer <= 0 && r.stepCount < 3) {
+          // Gale Force / Sovereign Thrust: 3 rapid advancing shockwaves
+          r.tickTimer = 0.13;
+          r.stepCount++;
+          const dist = r.stepCount * 7.5;
+          const sx = r.x + Math.sin(r.angle) * dist;
+          const sz = r.z + Math.cos(r.angle) * dist;
+          this.spawnKratosSlashVfx(r.weaponId, r.level, Math.sin(r.angle), 0, Math.cos(r.angle), r.reach * 0.72, r.stepCount, r.angle, true);
+          this.spawnShockwaveRing(sx, 0.45, sz, r.colorHex, 9.5, 0.3);
+          this.applyKratosAreaDamageAt(sx, sz, 9.5, r.damage * 0.42, r.weaponId, r.knockbackMult, r.stunDuration * 0.7, r.colorHex);
+        }
+      } else if (r.kind === 'wave') {
+        // Advancing elemental wave / volcanic fissure / golden wind tornado
+        r.x += r.vx * dt;
+        r.z += r.vz * dt;
+        if (r.mesh) {
+          r.mesh.position.set(r.x, 1.8 + this.player.y, r.z);
+          if (r.runicId === 'finger_of_ruin') {
+            r.mesh.rotation.y += dt * 14;
+          }
+        }
+        if (r.tickTimer <= 0) {
+          r.tickTimer = 0.11;
+          r.stepCount++;
+          this.spawnShockwaveRing(r.x, 0.45, r.z, r.colorHex, r.isHeavy ? 10.5 : 7.5, 0.34);
+          this.createParticles(r.x, 2.0, r.z, r.colorHex, 14, 22);
+          this.applyKratosAreaDamageAt(
+            r.x,
+            r.z,
+            r.isHeavy ? 11.5 : 9.2,
+            r.damage * (r.isHeavy ? 0.36 : 0.34),
+            r.weaponId,
+            r.knockbackMult,
+            r.stunDuration,
+            r.colorHex,
+          );
+        }
+      } else if (r.kind === 'siphon') {
+        // Sacred Sphere of Olympus: blocks bullets, drains HP from enemies, heals Kratos!
+        const sphereRad = r.reach * 0.9;
+        if (r.mesh) {
+          r.mesh.position.set(this.player.x, this.player.y + 2.4, this.player.z);
+          r.mesh.rotation.y += dt * 1.6;
+          r.mesh.rotation.x += dt * 0.9;
+          const pulse = 1.0 + Math.sin(this.elapsed * 9) * 0.08;
+          r.mesh.scale.setScalar(pulse * (r.life < 0.25 ? Math.max(0.15, r.life / 0.25) : 1));
+        }
+        for (let bi = this.enemyBullets.length - 1; bi >= 0; bi--) {
+          const b = this.enemyBullets[bi];
+          if (Math.hypot(b.x - this.player.x, b.z - this.player.z) <= sphereRad) {
+            this.createParticles(b.x, b.y, b.z, 0x93c5fd, 4, 10);
+            this.fxGroup.remove(b.mesh);
+            (b.mesh.material as THREE.Material).dispose();
+            this.enemyBullets.splice(bi, 1);
+          }
+        }
+        if (r.tickTimer <= 0) {
+          r.tickTimer = r.tickInterval;
+          const drained = this.applyKratosAreaDamageAt(
+            this.player.x,
+            this.player.z,
+            sphereRad,
+            r.damage * 0.24,
+            r.weaponId,
+            0.5,
+            r.stunDuration * 0.35,
+            r.colorHex,
+          );
+          if (drained > 0) {
+            const heal = Math.min(35, drained * 8);
+            this.player.hp = Math.min(this.player.maxHp, this.player.hp + heal);
+            this.addFloatingText(this.player.x, 6.2 + this.player.y, this.player.z, `+${heal} HP`, '#93c5fd');
+          }
+        }
+        if (r.life <= 0) {
+          this.sound.playExplosion(1.15);
+          this.spawnShockwaveRing(this.player.x, 0.5 + this.player.y, this.player.z, 0xe0f2fe, sphereRad * 1.25, 0.44);
+          this.applyKratosAreaDamageAt(this.player.x, this.player.z, sphereRad * 1.15, r.damage * 0.5, r.weaponId, r.knockbackMult, r.stunDuration, r.colorHex);
+        }
+      }
+
+      if (r.life <= 0) {
+        if (r.mesh) {
+          this.fxGroup.remove(r.mesh);
+          this.disposeObject3D(r.mesh);
+        }
+        if (r.subTargets) {
+          for (const st of r.subTargets) {
+            if (!st.detonated) {
+              this.fxGroup.remove(st.mesh);
+              this.disposeObject3D(st.mesh);
+            }
+            if (st.ringMesh) {
+              this.fxGroup.remove(st.ringMesh);
+              (st.ringMesh.material as THREE.Material).dispose();
+            }
+          }
+        }
+        this.kratosActiveRunics.splice(i, 1);
+      }
+    }
+  }
+
   public triggerKratosLightAttack(): void {
     if (this.status !== 'PLAYING' || this.isSoloPaused()) return;
     if (this.gameMode === 'multiplayer' && (!this.netAlive || this.netFrozenTimer > 0)) return;
@@ -9424,7 +10321,8 @@ export class PapaPau3DEngine {
       return;
     }
 
-    this.sound.playKratosRunic(kId, slot);
+    const archetype: KratosRunicArchetype = meta.archetype ?? (slot === 'r2' ? 'slam' : 'wave');
+    this.sound.playKratosRunic(kId, slot, archetype);
     this.triggerHaptic(slot === 'r2' || slot === 'r4' ? 32 : 22);
 
     if (slot === 'r4') {
@@ -9447,144 +10345,567 @@ export class PapaPau3DEngine {
 
     // slot === 'r1' (Rúnico Leve equipado) or slot === 'r2' (Rúnico Pesado equipado)
     const isHeavy = slot === 'r2';
-    const swingDur = isHeavy ? 0.42 : 0.34;
+    const swingDur = isHeavy ? 0.44 : 0.32;
     this.player.kratosSwingTimer = swingDur;
     this.player.kratosSwingDuration = swingDur;
     this.player.kratosSwingCombo = (this.player.kratosSwingCombo + 1) % 3;
-    this.fpRecoil = isHeavy ? 1.5 : 1.15;
-    this.screenShake = Math.max(this.screenShake, isHeavy ? 1.55 : 0.95);
-    this.hitstopTimer = Math.max(this.hitstopTimer, isHeavy ? 0.06 : 0.04);
+    this.fpRecoil = isHeavy ? 1.45 : 1.05;
+    this.screenShake = Math.max(this.screenShake, isHeavy ? 1.25 : 0.78);
+    this.hitstopTimer = Math.max(this.hitstopTimer, isHeavy ? 0.045 : 0.025);
 
-    const archetype = meta.archetype ?? (isHeavy ? 'slam' : 'wave');
     const dmgMult = meta.damageMult ?? (isHeavy ? 3.05 : 2.15);
     const stunDur = meta.stunDuration ?? (isHeavy ? 3.2 : 2.3);
     const kbMult = meta.knockbackMult ?? (isHeavy ? 1.85 : 1.4);
     const scaleFactor = Math.max(1, visualScale * 0.76);
     const reach = stats.meleeReach * scaleFactor * (isHeavy ? 1.68 : 1.38);
-    const targetX = this.player.x + fx * Math.min(12, reach * 0.38);
-    const targetZ = this.player.z + fz * Math.min(12, reach * 0.38);
+    const totalDmg = baseDmg * dmgMult;
+    const runicId = meta.id ?? '';
+    const targetX = this.player.x + fx * Math.min(18, reach * 0.55);
+    const targetZ = this.player.z + fz * Math.min(18, reach * 0.55);
 
     this.addFloatingText(this.player.x, (isHeavy ? 9.0 : 7.6) + this.player.y, this.player.z, `${meta.name.toUpperCase()}!`, meta.colorCss);
-    this.spawnKratosSlashVfx(kId, lvl, fx, 0, fz, reach, 0, baseAng, true);
 
-    if (archetype === 'spin' || archetype === 'slam' || archetype === 'siphon') {
-      this.spawnKratosSlashVfx(kId, lvl, -fx, 0, -fz, reach, 1, baseAng + Math.PI, true);
-    }
-
-    if (archetype === 'dash') {
-      this.player.dashTimer = 0.25;
-      this.spawnShockwaveRing(this.player.x, 0.42 + this.player.y, this.player.z, meta.colorHex, reach * 0.85, 0.3);
-      this.createParticles(targetX, 2.4 + this.player.y, targetZ, meta.colorHex, 26, 26);
-    } else if (archetype === 'vortex') {
-      // Pull nearby non-boss enemies inward cleanly before blasting
-      for (const h of this.hunters) {
-        const d = Math.hypot(targetX - h.x, targetZ - h.z);
-        if (d > 1.5 && d <= reach * 1.15) {
-          h.x += ((targetX - h.x) / d) * Math.min(6, d * 0.45);
-          h.z += ((targetZ - h.z) / d) * Math.min(6, d * 0.45);
-        }
+    if (archetype === 'spin') {
+      this.kratosRunicSpinTimer = 0.92;
+      const spinGrp = new THREE.Group();
+      const ringA = new THREE.Mesh(
+        new THREE.TorusGeometry(Math.max(4.5, reach * 0.55), 0.28, 8, 32),
+        new THREE.MeshBasicMaterial({ color: meta.colorHex, transparent: true, opacity: 0.85 }),
+      );
+      ringA.rotation.x = Math.PI / 2 + 0.28;
+      const ringB = new THREE.Mesh(
+        new THREE.TorusGeometry(Math.max(3.2, reach * 0.38), 0.22, 8, 28),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.72 }),
+      );
+      ringB.rotation.x = Math.PI / 2 - 0.32;
+      spinGrp.add(ringA, ringB);
+      spinGrp.position.set(this.player.x, this.player.y + 2.2, this.player.z);
+      this.fxGroup.add(spinGrp);
+      this.kratosActiveRunics.push({
+        kind: 'spin',
+        runicId,
+        weaponId: kId,
+        level: lvl,
+        colorHex: meta.colorHex,
+        colorCss: meta.colorCss,
+        life: 0.92,
+        maxLife: 0.92,
+        tickTimer: 0,
+        tickInterval: 0.17,
+        stepCount: 0,
+        x: this.player.x,
+        y: this.player.y,
+        z: this.player.z,
+        vx: 0,
+        vz: 0,
+        angle: baseAng,
+        reach,
+        damage: totalDmg,
+        stunDuration: stunDur,
+        knockbackMult: kbMult,
+        isHeavy,
+        hitTargets: new Set(),
+        mesh: spinGrp,
+      });
+    } else if (archetype === 'slam') {
+      // Leap upward and crash down with radial elemental pillars!
+      this.player.vy = 22;
+      this.player.grounded = false;
+      this.spawnShockwaveRing(this.player.x, 0.35 + this.player.y, this.player.z, meta.colorHex, 6.5, 0.24);
+      this.kratosActiveRunics.push({
+        kind: 'slam',
+        runicId,
+        weaponId: kId,
+        level: lvl,
+        colorHex: meta.colorHex,
+        colorCss: meta.colorCss,
+        life: 1.05,
+        maxLife: 1.05,
+        tickTimer: 0.22,
+        tickInterval: 0.22,
+        stepCount: 0,
+        x: this.player.x,
+        y: this.player.y,
+        z: this.player.z,
+        vx: 0,
+        vz: 0,
+        angle: baseAng,
+        reach,
+        damage: totalDmg,
+        stunDuration: stunDur,
+        knockbackMult: kbMult,
+        isHeavy,
+        hitTargets: new Set(),
+        mesh: null,
+      });
+    } else if (archetype === 'beam') {
+      const beamLen = Math.max(36, reach * 1.45);
+      let beamGrp: THREE.Group | null = null;
+      if (kId !== 'draupnir_spear') {
+        beamGrp = new THREE.Group();
+        const outerMat = new THREE.MeshBasicMaterial({
+          color: meta.colorHex,
+          transparent: true,
+          opacity: 0.56,
+          depthWrite: false,
+        });
+        const coreMat = new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.92,
+          depthWrite: false,
+        });
+        const outer = new THREE.Mesh(
+          new THREE.CylinderGeometry(isHeavy ? 1.5 : 1.15, isHeavy ? 2.1 : 1.5, beamLen, 12, 1, true),
+          outerMat,
+        );
+        outer.rotation.x = Math.PI / 2;
+        const core = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.45, 0.65, beamLen, 8),
+          coreMat,
+        );
+        core.rotation.x = Math.PI / 2;
+        beamGrp.add(outer, core);
+        beamGrp.position.set(
+          this.player.x + fx * (beamLen * 0.5 + 1.5),
+          this.player.y + 2.6,
+          this.player.z + fz * (beamLen * 0.5 + 1.5),
+        );
+        beamGrp.rotation.y = baseAng;
+        this.fxGroup.add(beamGrp);
       }
-      this.spawnShockwaveRing(targetX, 0.45 + this.player.y, targetZ, meta.colorHex, reach, 0.45);
-      this.spawnShockwaveRing(targetX, 1.4 + this.player.y, targetZ, meta.colorHex, reach * 0.6, 0.35);
-      this.createParticles(targetX, 2.6 + this.player.y, targetZ, meta.colorHex, 34, 24);
+      this.kratosActiveRunics.push({
+        kind: 'beam',
+        runicId,
+        weaponId: kId,
+        level: lvl,
+        colorHex: meta.colorHex,
+        colorCss: meta.colorCss,
+        life: 0.85,
+        maxLife: 0.85,
+        tickTimer: 0,
+        tickInterval: kId === 'draupnir_spear' ? 0.11 : 0.14,
+        stepCount: 0,
+        x: this.player.x,
+        y: this.player.y,
+        z: this.player.z,
+        vx: 0,
+        vz: 0,
+        angle: baseAng,
+        reach,
+        damage: totalDmg,
+        stunDuration: stunDur,
+        knockbackMult: kbMult,
+        isHeavy,
+        hitTargets: new Set(),
+        mesh: beamGrp,
+      });
+    } else if (archetype === 'dash') {
+      this.kratosRunicDashTimer = 0.34;
+      this.kratosRunicDashAngle = baseAng;
+      this.player.invulnTimer = Math.max(this.player.invulnTimer, 0.4);
+      this.spawnShockwaveRing(this.player.x, 0.4 + this.player.y, this.player.z, meta.colorHex, 8.5, 0.28);
+      this.kratosActiveRunics.push({
+        kind: 'dash',
+        runicId,
+        weaponId: kId,
+        level: lvl,
+        colorHex: meta.colorHex,
+        colorCss: meta.colorCss,
+        life: 0.34,
+        maxLife: 0.34,
+        tickTimer: 0,
+        tickInterval: 0.085,
+        stepCount: 0,
+        x: this.player.x,
+        y: this.player.y,
+        z: this.player.z,
+        vx: 0,
+        vz: 0,
+        angle: baseAng,
+        reach,
+        damage: totalDmg,
+        stunDuration: stunDur,
+        knockbackMult: kbMult,
+        isHeavy,
+        hitTargets: new Set(),
+        mesh: null,
+      });
+    } else if (archetype === 'vortex') {
+      const vortexGrp = new THREE.Group();
+      for (let rIdx = 0; rIdx < 3; rIdx++) {
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(Math.max(3.5, reach * (0.35 + rIdx * 0.24)), 0.22, 8, 28),
+          new THREE.MeshBasicMaterial({
+            color: rIdx === 1 ? 0xffffff : meta.colorHex,
+            transparent: true,
+            opacity: 0.82 - rIdx * 0.14,
+          }),
+        );
+        ring.rotation.x = Math.PI / 2 + (rIdx - 1) * 0.16;
+        ring.position.y = 0.8 + rIdx * 2.1;
+        vortexGrp.add(ring);
+      }
+      const funnel = new THREE.Mesh(
+        new THREE.ConeGeometry(Math.max(4.0, reach * 0.65), 11, 16, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: meta.colorHex,
+          transparent: true,
+          opacity: 0.28,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      funnel.rotation.x = Math.PI;
+      funnel.position.y = 5.5;
+      vortexGrp.add(funnel);
+      vortexGrp.position.set(targetX, 0.3, targetZ);
+      this.fxGroup.add(vortexGrp);
+      this.kratosActiveRunics.push({
+        kind: 'vortex',
+        runicId,
+        weaponId: kId,
+        level: lvl,
+        colorHex: meta.colorHex,
+        colorCss: meta.colorCss,
+        life: 2.15,
+        maxLife: 2.15,
+        tickTimer: 0,
+        tickInterval: 0.24,
+        stepCount: 0,
+        x: targetX,
+        y: 0,
+        z: targetZ,
+        vx: 0,
+        vz: 0,
+        angle: baseAng,
+        reach,
+        damage: totalDmg,
+        stunDuration: stunDur,
+        knockbackMult: kbMult,
+        isHeavy,
+        hitTargets: new Set(),
+        mesh: vortexGrp,
+      });
     } else if (archetype === 'rain') {
-      for (let r = 0; r < 5; r++) {
-        const a = (Math.PI * 2 * r) / 5 + baseAng;
-        const dist = 4 + r * 2.2;
+      const subTargets: NonNullable<(typeof this.kratosActiveRunics)[number]['subTargets']> = [];
+      const count = 12;
+      for (let i = 0; i < count; i++) {
+        const a = (Math.PI * 2 * i) / count + Math.random() * 0.35;
+        const dist = (0.2 + (i % 3) * 0.32) * reach;
         const rx = targetX + Math.sin(a) * dist;
         const rz = targetZ + Math.cos(a) * dist;
-        this.spawnShockwaveRing(rx, 0.45 + this.player.y, rz, meta.colorHex, reach * 0.55, 0.42);
-        this.createParticles(rx, 3.2 + this.player.y, rz, meta.colorHex, 14, 26);
-      }
-    } else if (archetype === 'siphon') {
-      this.clearBullets(this.enemyBullets);
-      this.spawnShockwaveRing(this.player.x, 0.5 + this.player.y, this.player.z, meta.colorHex, reach, 0.45);
-      this.createParticles(this.player.x, 2.5 + this.player.y, this.player.z, meta.colorHex, 36, 26);
-      const healAmt = 40;
-      this.player.hp = Math.min(this.player.maxHp, this.player.hp + healAmt);
-      this.addFloatingText(this.player.x, 6.2 + this.player.y, this.player.z, `+${healAmt} HP SAGRADO`, '#93c5fd');
-    } else {
-      this.spawnShockwaveRing(
-        archetype === 'slam' ? targetX : this.player.x,
-        0.45 + this.player.y,
-        archetype === 'slam' ? targetZ : this.player.z,
-        meta.colorHex,
-        reach * (isHeavy ? 1.0 : 0.9),
-        isHeavy ? 0.42 : 0.32,
-      );
-      this.createParticles(targetX, 2.4 + this.player.y, targetZ, meta.colorHex, isHeavy ? 34 : 24, isHeavy ? 28 : 24);
-    }
+        let projMesh: THREE.Object3D;
+        if (kId === 'draupnir_spear') {
+          projMesh = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.18, 0.26, 6.5, 6),
+            new THREE.MeshBasicMaterial({ color: 0xfef08a }),
+          );
+        } else if (kId === 'blade_of_olympus') {
+          projMesh = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.55, 0.95, 14, 8),
+            new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xe0f2fe : meta.colorHex, transparent: true, opacity: 0.92 }),
+          );
+        } else if (kId === 'leviathan_axe') {
+          projMesh = new THREE.Mesh(
+            new THREE.ConeGeometry(1.15, 4.5, 5),
+            new THREE.MeshBasicMaterial({ color: 0xbae6fd }),
+          );
+          projMesh.rotation.x = Math.PI;
+        } else {
+          projMesh = new THREE.Mesh(
+            new THREE.DodecahedronGeometry(1.35, 0),
+            new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xfde047 : meta.colorHex }),
+          );
+        }
+        projMesh.position.set(rx, 46, rz);
+        projMesh.visible = false;
+        this.fxGroup.add(projMesh);
 
-    if (archetype === 'barrage' || archetype === 'throw' || archetype === 'beam') {
-      const count = archetype === 'beam' ? 3 : archetype === 'throw' ? 3 : 5;
-      const spreadStep = archetype === 'beam' ? 0.045 : archetype === 'throw' ? 0.14 : 0.16;
-      const half = Math.floor(count / 2);
-      for (let i = -half; i <= half; i++) {
-        const ang = baseAng + i * spreadStep;
-        const speed = stats.projectileSpeed * (archetype === 'beam' ? 1.25 : 1.0);
-        const vx = Math.sin(ang) * speed;
-        const vz = Math.cos(ang) * speed;
-        const bx = this.player.x + Math.sin(ang) * (this.getPlayerRadius() + 1.1);
-        const bz = this.player.z + Math.cos(ang) * (this.getPlayerRadius() + 1.1);
-        this.spawnProjectile(
-          this.playerBullets,
-          bx,
-          2.6 + this.player.y,
-          bz,
-          vx,
-          archetype === 'throw' ? 1.4 : 0.4,
-          vz,
-          baseDmg * (isHeavy ? 1.35 : 0.95),
-          meta.colorHex,
-          true,
-          stats.def.projectileRadius * (isHeavy ? 1.25 : 1.05),
-          1.15,
-          false,
-          true,
-          { gravity: archetype === 'throw' ? 4 : 0, kratosWeapon: kId, kratosLevel: lvl },
+        const warnRing = new THREE.Mesh(
+          this.shockwaveRingGeo,
+          new THREE.MeshBasicMaterial({
+            color: meta.colorHex,
+            transparent: true,
+            opacity: 0.65,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          }),
         );
-        if (this.gameMode === 'multiplayer') {
-          this.net.sendShoot({
+        warnRing.rotation.x = -Math.PI / 2;
+        warnRing.position.set(rx, 0.35, rz);
+        this.fxGroup.add(warnRing);
+
+        subTargets.push({
+          x: rx,
+          y: 46,
+          z: rz,
+          vy: -108,
+          delay: i * 0.11,
+          detonated: false,
+          mesh: projMesh,
+          ringMesh: warnRing,
+        });
+      }
+      this.kratosActiveRunics.push({
+        kind: 'rain',
+        runicId,
+        weaponId: kId,
+        level: lvl,
+        colorHex: meta.colorHex,
+        colorCss: meta.colorCss,
+        life: 1.95,
+        maxLife: 1.95,
+        tickTimer: 0,
+        tickInterval: 0.1,
+        stepCount: 0,
+        x: targetX,
+        y: 0,
+        z: targetZ,
+        vx: 0,
+        vz: 0,
+        angle: baseAng,
+        reach,
+        damage: totalDmg,
+        stunDuration: stunDur,
+        knockbackMult: kbMult,
+        isHeavy,
+        hitTargets: new Set(),
+        mesh: null,
+        subTargets,
+      });
+    } else if (archetype === 'throw') {
+      const axeGrp = new THREE.Group();
+      const head = new THREE.Mesh(
+        new THREE.BoxGeometry(2.6, 0.45, 1.8),
+        new THREE.MeshBasicMaterial({ color: 0xbae6fd }),
+      );
+      const aura = new THREE.Mesh(
+        new THREE.TorusGeometry(1.75, 0.18, 6, 18),
+        new THREE.MeshBasicMaterial({ color: meta.colorHex, transparent: true, opacity: 0.85 }),
+      );
+      aura.rotation.x = Math.PI / 2;
+      axeGrp.add(head, aura);
+      axeGrp.position.set(this.player.x + fx * 2.5, 2.5 + this.player.y, this.player.z + fz * 2.5);
+      this.fxGroup.add(axeGrp);
+      this.kratosActiveRunics.push({
+        kind: 'throw',
+        runicId,
+        weaponId: kId,
+        level: lvl,
+        colorHex: meta.colorHex,
+        colorCss: meta.colorCss,
+        life: 1.65,
+        maxLife: 1.65,
+        tickTimer: 0,
+        tickInterval: 0.05,
+        stepCount: 0,
+        x: this.player.x + fx * 2.5,
+        y: 2.5 + this.player.y,
+        z: this.player.z + fz * 2.5,
+        vx: fx * 86,
+        vz: fz * 86,
+        angle: baseAng,
+        reach,
+        damage: totalDmg,
+        stunDuration: stunDur,
+        knockbackMult: kbMult,
+        isHeavy,
+        hitTargets: new Set(),
+        mesh: axeGrp,
+      });
+    } else if (archetype === 'barrage') {
+      if (runicId === 'hades_retribution' || runicId === 'violent_maelstrom') {
+        const subTargets: NonNullable<(typeof this.kratosActiveRunics)[number]['subTargets']> = [];
+        const bombCount = 8;
+        for (let b = 0; b < bombCount; b++) {
+          const ang =
+            runicId === 'violent_maelstrom'
+              ? (Math.PI * 2 * b) / bombCount
+              : baseAng + ((b / (bombCount - 1)) - 0.5) * 1.45;
+          const dist = runicId === 'violent_maelstrom' ? reach * 0.72 : 10 + (b % 3) * 6;
+          const bx = this.player.x + Math.sin(ang) * dist;
+          const bz = this.player.z + Math.cos(ang) * dist;
+          const bombMesh =
+            kId === 'draupnir_spear'
+              ? new THREE.Mesh(
+                  new THREE.CylinderGeometry(0.16, 0.24, 5.2, 6),
+                  new THREE.MeshBasicMaterial({ color: 0xfef08a }),
+                )
+              : new THREE.Mesh(
+                  new THREE.OctahedronGeometry(0.95, 0),
+                  new THREE.MeshBasicMaterial({ color: meta.colorHex }),
+                );
+          bombMesh.position.set(bx, kId === 'draupnir_spear' ? 2.4 : 1.1, bz);
+          this.fxGroup.add(bombMesh);
+          subTargets.push({
             x: bx,
-            y: 2.6 + this.player.y,
+            y: 1.1,
             z: bz,
-            vx,
-            vy: archetype === 'throw' ? 1.4 : 0.4,
-            vz,
-            damage: Math.round(baseDmg * (isHeavy ? 1.35 : 0.95)),
-            colorHex: meta.colorHex,
-            explosive: true,
-            pierce: true,
-            gravity: archetype === 'throw' ? 4 : 0,
-            kratosWeapon: kId,
-            kratosLevel: lvl,
-            radius: stats.def.projectileRadius * (isHeavy ? 1.25 : 1.05),
-            life: 1.15,
+            vy: 0,
+            delay: 0.36 + b * 0.06,
+            detonated: false,
+            mesh: bombMesh,
           });
         }
+        this.kratosActiveRunics.push({
+          kind: 'barrage',
+          runicId,
+          weaponId: kId,
+          level: lvl,
+          colorHex: meta.colorHex,
+          colorCss: meta.colorCss,
+          life: 1.1,
+          maxLife: 1.1,
+          tickTimer: 0,
+          tickInterval: 0.08,
+          stepCount: 0,
+          x: this.player.x,
+          y: 0,
+          z: this.player.z,
+          vx: 0,
+          vz: 0,
+          angle: baseAng,
+          reach,
+          damage: totalDmg,
+          stunDuration: stunDur,
+          knockbackMult: kbMult,
+          isHeavy,
+          hitTargets: new Set(),
+          mesh: null,
+          subTargets,
+        });
+      } else {
+        this.kratosActiveRunics.push({
+          kind: 'barrage',
+          runicId,
+          weaponId: kId,
+          level: lvl,
+          colorHex: meta.colorHex,
+          colorCss: meta.colorCss,
+          life: 0.75,
+          maxLife: 0.75,
+          tickTimer: 0,
+          tickInterval: 0.08,
+          stepCount: 0,
+          x: this.player.x,
+          y: 0,
+          z: this.player.z,
+          vx: 0,
+          vz: 0,
+          angle: baseAng,
+          reach,
+          damage: totalDmg,
+          stunDuration: stunDur,
+          knockbackMult: kbMult,
+          isHeavy,
+          hitTargets: new Set(),
+          mesh: null,
+        });
       }
+    } else if (archetype === 'siphon') {
+      const sphereGrp = new THREE.Group();
+      const sphereRad = Math.max(8, reach * 0.85);
+      const shell = new THREE.Mesh(
+        new THREE.SphereGeometry(sphereRad, 18, 14),
+        new THREE.MeshBasicMaterial({
+          color: meta.colorHex,
+          transparent: true,
+          opacity: 0.22,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      const wire = new THREE.Mesh(
+        new THREE.SphereGeometry(sphereRad * 1.01, 14, 10),
+        new THREE.MeshBasicMaterial({
+          color: 0xe0f2fe,
+          wireframe: true,
+          transparent: true,
+          opacity: 0.45,
+        }),
+      );
+      sphereGrp.add(shell, wire);
+      sphereGrp.position.set(this.player.x, this.player.y + 2.4, this.player.z);
+      this.fxGroup.add(sphereGrp);
+      this.clearBullets(this.enemyBullets);
+      this.kratosActiveRunics.push({
+        kind: 'siphon',
+        runicId,
+        weaponId: kId,
+        level: lvl,
+        colorHex: meta.colorHex,
+        colorCss: meta.colorCss,
+        life: 2.15,
+        maxLife: 2.15,
+        tickTimer: 0,
+        tickInterval: 0.25,
+        stepCount: 0,
+        x: this.player.x,
+        y: this.player.y,
+        z: this.player.z,
+        vx: 0,
+        vz: 0,
+        angle: baseAng,
+        reach,
+        damage: totalDmg,
+        stunDuration: stunDur,
+        knockbackMult: kbMult,
+        isHeavy,
+        hitTargets: new Set(),
+        mesh: sphereGrp,
+      });
+    } else {
+      // 'wave': Advancing ground wave / tornado / fissure
+      const waveGrp = new THREE.Group();
+      if (runicId === 'finger_of_ruin') {
+        const cone = new THREE.Mesh(
+          new THREE.ConeGeometry(4.5, 11, 12, 1, true),
+          new THREE.MeshBasicMaterial({ color: meta.colorHex, transparent: true, opacity: 0.55, side: THREE.DoubleSide }),
+        );
+        cone.rotation.x = Math.PI;
+        cone.position.y = 4.5;
+        waveGrp.add(cone);
+      } else {
+        const crescent = new THREE.Mesh(
+          new THREE.RingGeometry(2.2, isHeavy ? 5.8 : 4.2, 18, 1, -Math.PI * 0.42, Math.PI * 0.84),
+          new THREE.MeshBasicMaterial({ color: meta.colorHex, transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
+        );
+        crescent.rotation.order = 'YXZ';
+        crescent.rotation.y = baseAng + Math.PI / 2;
+        crescent.rotation.x = -Math.PI / 2;
+        waveGrp.add(crescent);
+      }
+      waveGrp.position.set(this.player.x + fx * 3, 1.8 + this.player.y, this.player.z + fz * 3);
+      this.fxGroup.add(waveGrp);
+      this.kratosActiveRunics.push({
+        kind: 'wave',
+        runicId,
+        weaponId: kId,
+        level: lvl,
+        colorHex: meta.colorHex,
+        colorCss: meta.colorCss,
+        life: 0.62,
+        maxLife: 0.62,
+        tickTimer: 0,
+        tickInterval: 0.11,
+        stepCount: 0,
+        x: this.player.x + fx * 3,
+        y: 0,
+        z: this.player.z + fz * 3,
+        vx: fx * 58,
+        vz: fz * 58,
+        angle: baseAng,
+        reach,
+        damage: totalDmg,
+        stunDuration: stunDur,
+        knockbackMult: kbMult,
+        isHeavy,
+        hitTargets: new Set(),
+        mesh: waveGrp,
+      });
     }
 
-    const fullCircle =
-      archetype === 'spin' ||
-      archetype === 'slam' ||
-      archetype === 'vortex' ||
-      archetype === 'siphon' ||
-      archetype === 'rain' ||
-      isHeavy;
-    this.applyKratosMeleeHit(
-      kId,
-      lvl,
-      reach,
-      fullCircle ? -1 : 0.2,
-      baseDmg * dmgMult,
-      fx,
-      0,
-      fz,
-      fullCircle,
-      kbMult,
-      stunDur,
-    );
     if (this.gameMode === 'multiplayer') {
       this.net.sendSkill(slot, targetX, targetZ);
     }
@@ -11340,7 +12661,13 @@ export class PapaPau3DEngine {
         );
       }
 
-      if (isSurging) {
+      if (this.kratosRunicDashTimer > 0) {
+        const dashSpd = moveSpeed * 2.4 + 48;
+        this.player.vx = Math.sin(this.kratosRunicDashAngle) * dashSpd;
+        this.player.vz = Math.cos(this.kratosRunicDashAngle) * dashSpd;
+        this.player.facingAngle = this.kratosRunicDashAngle;
+        this.player.walkCycle += dt * 26;
+      } else if (isSurging) {
         const surgeSpd = moveSpeed * 2.8 + 42;
         this.player.vx = Math.sin(sk.surge.angle) * surgeSpd;
         this.player.vz = Math.cos(sk.surge.angle) * surgeSpd;
@@ -11424,7 +12751,9 @@ export class PapaPau3DEngine {
       this.playerRig.group.position.set(this.player.x, hoverY, this.player.z);
       const armedNow = this.isWeaponsUnlocked();
       const displayRot = armedNow ? this.player.aimAngle : this.player.facingAngle;
-      this.playerRig.group.rotation.y = displayRot;
+      this.playerRig.group.rotation.y =
+        displayRot + (this.kratosRunicSpinTimer > 0 ? this.kratosRunicSpinTimer * 28 : 0);
+      this.stepKratosRunics(dt);
 
       const movingMag = Math.min(1, Math.hypot(this.player.vx, this.player.vz) / 14);
       const swing = this.player.grounded ? Math.sin(this.player.walkCycle) * 0.65 * movingMag : 0.25;
@@ -14077,6 +15406,7 @@ export class PapaPau3DEngine {
     this.clearBullets(this.enemyBullets);
     this.clearBullets(this.playerBullets);
     this.clearBullets(this.remoteBullets);
+    this.clearKratosRunics();
     this.envRT?.dispose();
     this.shadowTex.dispose();
     this.surfaceBumpTex.dispose();
