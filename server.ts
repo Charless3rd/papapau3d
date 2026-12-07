@@ -249,7 +249,12 @@ const socketMeta = new WeakMap<WebSocket, SocketMeta>();
 const GLOBAL_THEME_MAP = new Map(GLOBAL_THEME_EVENTS.map((t) => [t.id, t]));
 
 const MONGODB_URI = process.env.MONGODB_URI || '';
-const mongoClient = MONGODB_URI ? new MongoClient(MONGODB_URI) : null;
+const mongoClient = MONGODB_URI
+  ? new MongoClient(MONGODB_URI, {
+      serverSelectionTimeoutMS: 3000,
+      connectTimeoutMS: 3000,
+    })
+  : null;
 let mongoCol: any = null;
 
 function createEmptyStore(): AccountStore {
@@ -270,32 +275,37 @@ async function initMongoStore(): Promise<void> {
     console.warn('MONGODB_URI nao configurada! Usando memoria temporaria.');
     return;
   }
-  await mongoClient.connect();
-  mongoCol = mongoClient.db('papapau').collection('store');
-  const doc = await mongoCol.findOne({ _id: 'main_store' as any });
-  if (doc && doc.data) {
-    const parsed = doc.data as Partial<AccountStore>;
-    const savedTheme = parsed.activeGlobalTheme;
-    const validTheme =
-      savedTheme && typeof savedTheme === 'object' && GLOBAL_THEME_MAP.has(savedTheme.id)
-        ? savedTheme
-        : null;
-    accountStore = {
-      users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
-      adminNicks: Array.isArray(parsed.adminNicks) ? parsed.adminNicks : [],
-      ownerNicks: Array.isArray(parsed.ownerNicks) ? parsed.ownerNicks : [],
-      sessions: parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
-      ranking: parsed.ranking && typeof parsed.ranking === 'object' ? parsed.ranking : {},
-      activeGlobalTheme: validTheme,
-    };
-    console.log('Contas carregadas do MongoDB com sucesso!');
-  } else {
-    await mongoCol.updateOne(
-      { _id: 'main_store' as any },
-      { $set: { data: accountStore } },
-      { upsert: true }
-    );
-    console.log('Novo banco criado no MongoDB!');
+  try {
+    await mongoClient.connect();
+    mongoCol = mongoClient.db('papapau').collection('store');
+    const doc = await mongoCol.findOne({ _id: 'main_store' as any });
+    if (doc && doc.data) {
+      const parsed = doc.data as Partial<AccountStore>;
+      const savedTheme = parsed.activeGlobalTheme;
+      const validTheme =
+        savedTheme && typeof savedTheme === 'object' && GLOBAL_THEME_MAP.has(savedTheme.id)
+          ? savedTheme
+          : null;
+      accountStore = {
+        users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
+        adminNicks: Array.isArray(parsed.adminNicks) ? parsed.adminNicks : [],
+        ownerNicks: Array.isArray(parsed.ownerNicks) ? parsed.ownerNicks : [],
+        sessions: parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
+        ranking: parsed.ranking && typeof parsed.ranking === 'object' ? parsed.ranking : {},
+        activeGlobalTheme: validTheme,
+      };
+      console.log('Contas carregadas do MongoDB com sucesso!');
+    } else {
+      await mongoCol.updateOne(
+        { _id: 'main_store' as any },
+        { $set: { data: accountStore } },
+        { upsert: true }
+      );
+      console.log('Novo banco criado no MongoDB!');
+    }
+  } catch (err) {
+    console.warn('[AI Studio] MongoDB unavailable — falling back to in-memory store:', (err as Error)?.message || err);
+    mongoCol = null;
   }
 }
 
