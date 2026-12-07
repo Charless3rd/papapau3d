@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import express from 'express';
 import type { Request, Response } from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
+import { MongoClient } from 'mongodb';
 import {
   ADMIN_ABUSE_EVENTS,
   GLOBAL_THEME_EVENTS,
@@ -247,31 +248,39 @@ const socketMeta = new WeakMap<WebSocket, SocketMeta>();
 
 const GLOBAL_THEME_MAP = new Map(GLOBAL_THEME_EVENTS.map((t) => [t.id, t]));
 
-function ensureStore(): AccountStore {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+const MONGODB_URI = process.env.MONGODB_URI || '';
+const mongoClient = MONGODB_URI ? new MongoClient(MONGODB_URI) : null;
+let mongoCol: any = null;
+
+function createEmptyStore(): AccountStore {
+  return {
+    users: {},
+    adminNicks: [],
+    ownerNicks: [],
+    sessions: {},
+    ranking: {},
+    activeGlobalTheme: null,
+  };
+}
+
+let accountStore: AccountStore = createEmptyStore();
+
+async function initMongoStore(): Promise<void> {
+  if (!mongoClient) {
+    console.warn('MONGODB_URI nao configurada! Usando memoria temporaria.');
+    return;
   }
-  if (!fs.existsSync(STORE_PATH)) {
-    const initial: AccountStore = {
-      users: {},
-      adminNicks: [],
-      ownerNicks: [],
-      sessions: {},
-      ranking: {},
-      activeGlobalTheme: null,
-    };
-    fs.writeFileSync(STORE_PATH, JSON.stringify(initial, null, 2), 'utf8');
-    return initial;
-  }
-  try {
-    const raw = fs.readFileSync(STORE_PATH, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<AccountStore>;
+  await mongoClient.connect();
+  mongoCol = mongoClient.db('papapau').collection('store');
+  const doc = await mongoCol.findOne({ _id: 'main_store' as any });
+  if (doc && doc.data) {
+    const parsed = doc.data as Partial<AccountStore>;
     const savedTheme = parsed.activeGlobalTheme;
     const validTheme =
       savedTheme && typeof savedTheme === 'object' && GLOBAL_THEME_MAP.has(savedTheme.id)
         ? savedTheme
         : null;
-    return {
+    accountStore = {
       users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
       adminNicks: Array.isArray(parsed.adminNicks) ? parsed.adminNicks : [],
       ownerNicks: Array.isArray(parsed.ownerNicks) ? parsed.ownerNicks : [],
@@ -279,32 +288,34 @@ function ensureStore(): AccountStore {
       ranking: parsed.ranking && typeof parsed.ranking === 'object' ? parsed.ranking : {},
       activeGlobalTheme: validTheme,
     };
-  } catch {
-    return {
-      users: {},
-      adminNicks: [],
-      ownerNicks: [],
-      sessions: {},
-      ranking: {},
-      activeGlobalTheme: null,
-    };
+    console.log('Contas carregadas do MongoDB com sucesso!');
+  } else {
+    await mongoCol.updateOne(
+      { _id: 'main_store' as any },
+      { $set: { data: accountStore } },
+      { upsert: true }
+    );
+    console.log('Novo banco criado no MongoDB!');
   }
 }
 
-const accountStore: AccountStore = ensureStore();
-
+let saveTimeout: NodeJS.Timeout | null = null;
 function saveStore(): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
   const now = Date.now();
   for (const [k, s] of Object.entries(accountStore.sessions)) {
     if (!s || s.expiresAt <= now) delete accountStore.sessions[k];
   }
-  const tmpPath = path.resolve(DATA_DIR, `accounts.${crypto.randomUUID()}.tmp`);
-  if (!tmpPath.startsWith(DATA_DIR + path.sep)) return;
-  fs.writeFileSync(tmpPath, JSON.stringify(accountStore, null, 2), 'utf8');
-  fs.renameSync(tmpPath, STORE_PATH);
+  if (!mongoCol) return;
+  if (saveTimeout) clearTimeout(saveTimeout);
+  saveTimeout = setTimeout(() => {
+    mongoCol
+      .updateOne(
+        { _id: 'main_store' as any },
+        { $set: { data: accountStore } },
+        { upsert: true }
+      )
+      .catch((err: any) => console.error('Erro ao salvar no MongoDB:', err));
+  }, 300);
 }
 
 function normalizeNickKey(raw: string): string {
@@ -929,6 +940,7 @@ function removeSocketFromRoom(ws: WebSocket): void {
 }
 
 async function startServer(): Promise<void> {
+  await initMongoStore();
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '16kb' }));
