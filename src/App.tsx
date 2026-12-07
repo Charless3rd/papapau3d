@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Crown,
+  ExternalLink,
   Flame,
   Globe,
   History,
+  Loader2,
   Lock,
   LogOut,
   Megaphone,
@@ -18,16 +20,23 @@ import {
 } from 'lucide-react';
 import { PapaPau3DEngine } from './game/engine';
 import {
+  getGoogleHandoffLaunchUrl,
   getServerBase,
   hasRemoteServerConfigured,
+  isDesktopElectronApp,
+  isEmbeddedAppShell,
 } from './game/serverConfig';
 import { getAuthHeaders, getStoredSessionToken, setStoredSessionToken } from './game/sessionToken';
 import {
   getFirestoreUserNick,
+  getGoogleRedirectResult,
+  isCurrentFirebaseUser,
   signInWithGooglePopup,
+  signInWithGoogleRedirect,
   signOutFirebase,
   upsertUserAccountDoc,
 } from './firebase';
+import { GoogleHandoffScreen } from './components/GoogleHandoffScreen';
 import {
   GraphicsSettings,
   loadGraphicsSettings,
@@ -253,6 +262,12 @@ export default function App() {
   const selectedSkinRef = useRef(selectedSkin);
   selectedSkinRef.current = selectedSkin;
 
+  const [googleHandoffParam] = useState<string | null>(() => {
+    if (typeof window === 'undefined' || isEmbeddedAppShell()) return null;
+    const raw = new URLSearchParams(window.location.search).get('google_handoff');
+    const clean = raw?.trim() || '';
+    return clean.length >= 16 ? clean : null;
+  });
   const [authChecked, setAuthChecked] = useState(false);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [serverBase] = useState(() => getServerBase());
@@ -262,6 +277,11 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
+  const [googleHandoffSession, setGoogleHandoffSession] = useState<{
+    handoffId: string;
+    launchUrl: string;
+    isDesktop: boolean;
+  } | null>(null);
   const [pendingGoogleAuth, setPendingGoogleAuth] = useState<{
     uid: string;
     idToken: string;
@@ -486,6 +506,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (googleHandoffParam) return;
     const container = mountRef.current;
     if (!container) return;
 
@@ -771,12 +792,30 @@ export default function App() {
     }
   };
 
-  const handleGoogleSignIn = async () => {
-    if (!hasRemoteServerConfigured()) return;
-    setGoogleBusy(true);
-    setAuthError(null);
-    try {
-      const { user: fbUser, idToken } = await signInWithGooglePopup();
+  const applyAuthenticatedUser = useCallback(
+    (user: AuthUser, sessionToken?: string) => {
+      if (typeof sessionToken === 'string' && sessionToken) {
+        setStoredSessionToken(sessionToken);
+        engineRef.current?.setAuthToken(sessionToken);
+      }
+      setPendingGoogleAuth(null);
+      setGoogleHandoffSession(null);
+      setAuthUser(user);
+      setAdminUnlocked(Boolean(user.isAdmin));
+      setOwnerUnlocked(Boolean(user.isOwner));
+      engineRef.current?.setAdminUnlocked(Boolean(user.isAdmin));
+      engineRef.current?.setOwnerUnlocked(Boolean(user.isOwner));
+      setAuthPassword('');
+      void fetchRanking();
+    },
+    [fetchRanking],
+  );
+
+  const completeGoogleServerAuth = useCallback(
+    async (
+      fbUser: { uid: string; email: string | null; displayName: string | null },
+      idToken: string,
+    ) => {
       const res = await fetch(`${getServerBase()}/api/auth/google`, {
         method: 'POST',
         credentials: 'include',
@@ -794,26 +833,17 @@ export default function App() {
 
       if (data.status === 'authenticated' && data.user) {
         const user = data.user as AuthUser;
-        if (typeof data.sessionToken === 'string' && data.sessionToken) {
-          setStoredSessionToken(data.sessionToken);
-          engineRef.current?.setAuthToken(data.sessionToken);
-        }
-        if (fbUser.uid && fbUser.email) {
+        if (fbUser.uid && fbUser.email && isCurrentFirebaseUser(fbUser.uid)) {
           void upsertUserAccountDoc(fbUser.uid, user.nick, fbUser.email).catch(() => {});
         }
-        setPendingGoogleAuth(null);
-        setAuthUser(user);
-        setAdminUnlocked(Boolean(user.isAdmin));
-        setOwnerUnlocked(Boolean(user.isOwner));
-        engineRef.current?.setAdminUnlocked(Boolean(user.isAdmin));
-        engineRef.current?.setOwnerUnlocked(Boolean(user.isOwner));
-        setAuthPassword('');
-        void fetchRanking();
+        applyAuthenticatedUser(user, data.sessionToken);
         return;
       }
 
       if (data.status === 'needs_profile') {
-        const savedFirestoreNick = await getFirestoreUserNick(fbUser.uid).catch(() => null);
+        const savedFirestoreNick = isCurrentFirebaseUser(fbUser.uid)
+          ? await getFirestoreUserNick(fbUser.uid).catch(() => null)
+          : null;
         const rawDisplay = (data.google?.displayName || fbUser.displayName || '')
           .replace(/[\r\n\t<>]/g, '')
           .trim()
@@ -827,12 +857,180 @@ export default function App() {
           displayName: rawDisplay,
         });
       }
+    },
+    [applyAuthenticatedUser],
+  );
+
+  useEffect(() => {
+    if (googleHandoffParam || isEmbeddedAppShell() || !hasRemoteServerConfigured()) return;
+    let cancelled = false;
+    void getGoogleRedirectResult()
+      .then(async (res) => {
+        if (!res || cancelled) return;
+        setGoogleBusy(true);
+        setAuthError(null);
+        try {
+          await completeGoogleServerAuth(res.user, res.idToken);
+        } finally {
+          if (!cancelled) setGoogleBusy(false);
+        }
+      })
+      .catch(() => {
+        // Ignore stale redirect errors on initial load
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [googleHandoffParam, completeGoogleServerAuth]);
+
+  const openExternalHandoffBrowser = useCallback((launchUrl: string, isDesktop: boolean) => {
+    if (isDesktop) {
+      window.open(launchUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    window.location.href = launchUrl;
+  }, []);
+
+  const startExternalBrowserGoogleHandoff = useCallback(async () => {
+    const res = await fetch(`${getServerBase()}/api/auth/google/handoff/start`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: JSON.stringify({}),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || typeof data.handoffId !== 'string' || !data.handoffId) {
+      setAuthError(data.error || 'Não foi possível iniciar o login no navegador.');
+      return;
+    }
+    const launchUrl = getGoogleHandoffLaunchUrl(data.handoffId);
+    const isDesktop = isDesktopElectronApp();
+    setGoogleHandoffSession({
+      handoffId: data.handoffId,
+      launchUrl,
+      isDesktop,
+    });
+    openExternalHandoffBrowser(launchUrl, isDesktop);
+  }, [openExternalHandoffBrowser]);
+
+  useEffect(() => {
+    if (!googleHandoffSession) return;
+    let cancelled = false;
+    let inFlight = false;
+
+    const pollStatus = async () => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      try {
+        const res = await fetch(
+          `${getServerBase()}/api/auth/google/handoff/status?handoffId=${encodeURIComponent(
+            googleHandoffSession.handoffId,
+          )}`,
+          {
+            credentials: 'include',
+            cache: 'no-store',
+          },
+        );
+        const data = await res.json().catch(() => ({}));
+        if (cancelled) return;
+
+        if (res.status === 404 || data.status === 'expired') {
+          setGoogleHandoffSession(null);
+          setAuthError(data.error || 'Tempo esgotado no navegador. Tente entrar com Google novamente.');
+          return;
+        }
+
+        if (data.status === 'authenticated' && data.user) {
+          applyAuthenticatedUser(data.user as AuthUser, data.sessionToken);
+          return;
+        }
+
+        if (data.status === 'needs_profile' && data.idToken && data.google) {
+          const g = data.google as {
+            uid?: string;
+            email?: string;
+            displayName?: string;
+            firestoreNick?: string | null;
+          };
+          const rawDisplay = (g.displayName || '')
+            .replace(/[\r\n\t<>]/g, '')
+            .trim()
+            .slice(0, 18);
+          const fsNick = (g.firestoreNick || '')
+            .replace(/[\r\n\t<>]/g, '')
+            .trim()
+            .slice(0, 18);
+          setGoogleHandoffSession(null);
+          setAuthNick((prev) => fsNick || prev.trim() || rawDisplay);
+          setAuthPassword('');
+          setPendingGoogleAuth({
+            uid: g.uid || '',
+            idToken: data.idToken,
+            email: g.email || '',
+            displayName: rawDisplay,
+          });
+        }
+      } catch {
+        // Keep polling on brief network hiccups while switching apps
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      void pollStatus();
+    }, 1200);
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void pollStatus();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    void pollStatus();
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [googleHandoffSession, applyAuthenticatedUser]);
+
+  const handleGoogleSignIn = async () => {
+    if (!hasRemoteServerConfigured()) return;
+    setGoogleBusy(true);
+    setAuthError(null);
+    try {
+      if (isEmbeddedAppShell()) {
+        await startExternalBrowserGoogleHandoff();
+        return;
+      }
+      const { user: fbUser, idToken } = await signInWithGooglePopup();
+      await completeGoogleServerAuth(fbUser, idToken);
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setAuthError('Login com Google cancelado.');
       } else if (code === 'auth/popup-blocked') {
-        setAuthError('O navegador bloqueou o pop-up do Google. Permita pop-ups para continuar.');
+        if (isEmbeddedAppShell()) {
+          try {
+            await startExternalBrowserGoogleHandoff();
+            return;
+          } catch {
+            setAuthError('Não foi possível abrir o navegador para o login com Google.');
+          }
+        } else {
+          try {
+            await signInWithGoogleRedirect();
+            return;
+          } catch {
+            setAuthError('O navegador bloqueou o pop-up do Google. Permita pop-ups para continuar.');
+          }
+        }
       } else {
         setAuthError('Não foi possível conectar com a conta Google.');
       }
@@ -876,23 +1074,16 @@ export default function App() {
         return;
       }
       const user = data.user as AuthUser;
-      if (typeof data.sessionToken === 'string' && data.sessionToken) {
-        setStoredSessionToken(data.sessionToken);
-        engineRef.current?.setAuthToken(data.sessionToken);
-      }
-      if (pendingGoogleAuth.uid && pendingGoogleAuth.email) {
+      if (
+        pendingGoogleAuth.uid &&
+        pendingGoogleAuth.email &&
+        isCurrentFirebaseUser(pendingGoogleAuth.uid)
+      ) {
         void upsertUserAccountDoc(pendingGoogleAuth.uid, user.nick, pendingGoogleAuth.email).catch(
           () => {},
         );
       }
-      setPendingGoogleAuth(null);
-      setAuthUser(user);
-      setAdminUnlocked(Boolean(user.isAdmin));
-      setOwnerUnlocked(Boolean(user.isOwner));
-      engineRef.current?.setAdminUnlocked(Boolean(user.isAdmin));
-      engineRef.current?.setOwnerUnlocked(Boolean(user.isOwner));
-      setAuthPassword('');
-      void fetchRanking();
+      applyAuthenticatedUser(user, data.sessionToken);
     } catch {
       setAuthError('Erro de conexão com o servidor.');
     } finally {
@@ -1100,6 +1291,10 @@ export default function App() {
     showSettings,
     handleStart,
   ]);
+
+  if (googleHandoffParam) {
+    return <GoogleHandoffScreen handoffId={googleHandoffParam} />;
+  }
 
   return (
     <div className="relative w-screen h-[100dvh] overflow-hidden bg-zinc-950">
@@ -1587,34 +1782,69 @@ export default function App() {
                 </form>
               ) : (
                 <div className="theme-card border rounded-2xl p-3 sm:p-4 text-left space-y-2.5">
-                  <button
-                    type="button"
-                    onClick={handleGoogleSignIn}
-                    disabled={googleBusy || authBusy || !hasRemoteServerConfigured()}
-                    className="w-full bg-white hover:bg-zinc-100 text-zinc-900 font-semibold text-xs sm:text-sm py-2 sm:py-2.5 px-3 rounded-xl shadow transition active:scale-[0.99] cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2.5"
-                  >
-                    <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
-                      <path
-                        fill="#4285F4"
-                        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                      />
-                      <path
-                        fill="#34A853"
-                        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-                      />
-                      <path
-                        fill="#EA4335"
-                        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-                      />
-                    </svg>
-                    <span>
-                      {googleBusy ? 'Conectando com Google...' : 'Entrar / Registrar com Google'}
-                    </span>
-                  </button>
+                  {googleHandoffSession ? (
+                    <div className="bg-zinc-950/90 border border-amber-400/45 rounded-xl p-3 space-y-2.5 text-center">
+                      <div className="flex items-center justify-center gap-2 text-amber-300 font-game text-sm">
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        <span>Aguardando login no navegador...</span>
+                      </div>
+                      <p className="text-[11px] text-zinc-300 leading-snug">
+                        Conclua o login com Google na aba do navegador que abriu e volte para esta
+                        tela — a conta entra automaticamente.
+                      </p>
+                      <div className="flex items-center justify-center gap-2">
+                        <a
+                          href={googleHandoffSession.launchUrl}
+                          onClick={(e) => {
+                            if (googleHandoffSession.isDesktop) {
+                              e.preventDefault();
+                              openExternalHandoffBrowser(googleHandoffSession.launchUrl, true);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 bg-white hover:bg-zinc-100 text-zinc-900 font-semibold text-xs py-1.5 px-3 rounded-lg shadow transition cursor-pointer"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>Abrir navegador</span>
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => setGoogleHandoffSession(null)}
+                          className="bg-zinc-800 hover:bg-zinc-700 border border-white/10 text-zinc-300 text-xs font-semibold py-1.5 px-3 rounded-lg cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleGoogleSignIn}
+                      disabled={googleBusy || authBusy || !hasRemoteServerConfigured()}
+                      className="w-full bg-white hover:bg-zinc-100 text-zinc-900 font-semibold text-xs sm:text-sm py-2 sm:py-2.5 px-3 rounded-xl shadow transition active:scale-[0.99] cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2.5"
+                    >
+                      <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+                        <path
+                          fill="#4285F4"
+                          d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                        />
+                        <path
+                          fill="#EA4335"
+                          d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                        />
+                      </svg>
+                      <span>
+                        {googleBusy ? 'Conectando com Google...' : 'Entrar / Registrar com Google'}
+                      </span>
+                    </button>
+                  )}
 
                   <div className="flex items-center gap-2 text-[10px] text-zinc-400">
                     <div className="flex-1 h-px bg-white/10" />

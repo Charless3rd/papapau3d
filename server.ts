@@ -1519,6 +1519,202 @@ async function startServer(): Promise<void> {
     });
   });
 
+  // External-browser Google login handoff (used by Android APK & Windows EXE shells
+  // where embedded WebView/BrowserWindow popups are blocked).
+  interface GoogleHandoffRecord {
+    id: string;
+    createdAt: number;
+    expiresAt: number;
+    status: 'pending' | 'authenticated' | 'needs_profile';
+    idToken?: string;
+    sessionToken?: string;
+    user?: {
+      nick: string;
+      isAdmin: boolean;
+      isOwner: boolean;
+      isSuperOwner: boolean;
+      googleEmail: string | null;
+      hasGoogle: boolean;
+    };
+    google?: {
+      uid: string;
+      email: string;
+      displayName: string;
+      firestoreNick: string | null;
+    };
+  }
+  const HANDOFF_TTL_MS = 5 * 60 * 1000;
+  const MAX_HANDOFFS = 500;
+  const googleHandoffs = new Map<string, GoogleHandoffRecord>();
+
+  function pruneExpiredHandoffs(now = Date.now()): void {
+    for (const [id, rec] of googleHandoffs.entries()) {
+      if (rec.expiresAt <= now) {
+        googleHandoffs.delete(id);
+      }
+    }
+    while (googleHandoffs.size >= MAX_HANDOFFS) {
+      const oldestKey = googleHandoffs.keys().next().value;
+      if (!oldestKey) break;
+      googleHandoffs.delete(oldestKey);
+    }
+  }
+
+  function sanitizeHandoffId(raw: unknown): string {
+    if (typeof raw !== 'string') return '';
+    const cleaned = raw.trim();
+    return /^[A-Za-z0-9_-]{16,64}$/.test(cleaned) ? cleaned : '';
+  }
+
+  app.post('/api/auth/google/handoff/start', (req, res) => {
+    if (!verifyMutationRequest(req)) {
+      res.status(403).json({ error: 'Requisição bloqueada.' });
+      return;
+    }
+    const now = Date.now();
+    pruneExpiredHandoffs(now);
+    const handoffId = crypto.randomBytes(24).toString('base64url');
+    const expiresAt = now + HANDOFF_TTL_MS;
+    googleHandoffs.set(handoffId, {
+      id: handoffId,
+      createdAt: now,
+      expiresAt,
+      status: 'pending',
+    });
+    res.status(201).json({ handoffId, expiresAt });
+  });
+
+  app.get('/api/auth/google/handoff/info', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    pruneExpiredHandoffs();
+    const handoffId = sanitizeHandoffId(req.query?.handoffId);
+    const rec = handoffId ? googleHandoffs.get(handoffId) : undefined;
+    if (!rec) {
+      res.status(404).json({ valid: false, error: 'Solicitação de login expirada ou inválida.' });
+      return;
+    }
+    res.json({
+      valid: true,
+      status: rec.status,
+      expiresAt: rec.expiresAt,
+    });
+  });
+
+  app.post('/api/auth/google/handoff/complete', async (req, res) => {
+    if (!verifyMutationRequest(req)) {
+      res.status(403).json({ error: 'Requisição bloqueada.' });
+      return;
+    }
+    pruneExpiredHandoffs();
+    const handoffId = sanitizeHandoffId(req.body?.handoffId);
+    const rec = handoffId ? googleHandoffs.get(handoffId) : undefined;
+    if (!rec) {
+      res.status(404).json({ error: 'Sessão de login expirada. Gere um novo login no aplicativo.' });
+      return;
+    }
+    if (rec.status !== 'pending') {
+      res.status(409).json({ error: 'Este login já foi concluído. Volte para o aplicativo.' });
+      return;
+    }
+
+    const rawIdToken = typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '';
+    const decoded = await verifyGoogleIdToken(rawIdToken);
+    if (!decoded) {
+      res.status(401).json({ error: 'Token Google inválido ou expirado. Tente novamente.' });
+      return;
+    }
+
+    const linkedNickKey = accountStore.googleLinks[decoded.uid];
+    const existingUser = linkedNickKey ? accountStore.users[linkedNickKey] : undefined;
+    if (existingUser) {
+      if (decoded.email && existingUser.googleEmail !== decoded.email) {
+        existingUser.googleEmail = decoded.email;
+      }
+      if (isNickStaff(existingUser.nickKey)) {
+        purgeAdminFromRanking(existingUser.nickKey);
+      }
+      const rawToken = crypto.randomBytes(32).toString('hex');
+      accountStore.sessions[sha256Hex(rawToken)] = {
+        tokenHash: sha256Hex(rawToken),
+        nickKey: existingUser.nickKey,
+        expiresAt: Date.now() + SESSION_TTL_MS,
+      };
+      saveStore();
+
+      rec.status = 'authenticated';
+      rec.sessionToken = rawToken;
+      rec.user = {
+        nick: existingUser.nick,
+        isAdmin: isNickAdmin(existingUser.nickKey),
+        isOwner: isNickOwner(existingUser.nickKey),
+        isSuperOwner: isSuperOwner(existingUser.nickKey),
+        googleEmail: existingUser.googleEmail ?? decoded.email ?? null,
+        hasGoogle: true,
+      };
+
+      res.json({
+        status: 'authenticated',
+        nick: existingUser.nick,
+      });
+      return;
+    }
+
+    const rawFsNick = sanitizeNickInput(req.body?.firestoreNick);
+    rec.status = 'needs_profile';
+    rec.idToken = rawIdToken;
+    rec.google = {
+      uid: decoded.uid,
+      email: decoded.email || '',
+      displayName: typeof decoded.name === 'string' ? decoded.name : '',
+      firestoreNick: rawFsNick.length >= 2 ? rawFsNick : null,
+    };
+
+    res.json({
+      status: 'needs_profile',
+      email: decoded.email || '',
+    });
+  });
+
+  app.get('/api/auth/google/handoff/status', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    pruneExpiredHandoffs();
+    const handoffId = sanitizeHandoffId(req.query?.handoffId);
+    const rec = handoffId ? googleHandoffs.get(handoffId) : undefined;
+    if (!rec) {
+      res.status(404).json({
+        status: 'expired',
+        error: 'Tempo esgotado para o login no navegador. Tente novamente.',
+      });
+      return;
+    }
+    if (rec.status === 'pending') {
+      res.json({ status: 'pending' });
+      return;
+    }
+    if (rec.status === 'authenticated' && rec.user && rec.sessionToken) {
+      const { user, sessionToken } = rec;
+      googleHandoffs.delete(handoffId);
+      setSessionCookie(req, res, sessionToken);
+      res.json({
+        status: 'authenticated',
+        user,
+        sessionToken,
+      });
+      return;
+    }
+    if (rec.status === 'needs_profile' && rec.idToken && rec.google) {
+      const { idToken, google } = rec;
+      googleHandoffs.delete(handoffId);
+      res.json({
+        status: 'needs_profile',
+        idToken,
+        google,
+      });
+      return;
+    }
+    res.json({ status: 'pending' });
+  });
+
   app.post('/api/auth/logout', (req, res) => {
     if (!verifyMutationRequest(req)) {
       res.status(403).json({ error: 'Requisição bloqueada.' });
