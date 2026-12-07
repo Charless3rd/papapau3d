@@ -637,6 +637,7 @@ export class PapaPau3DEngine {
   private fpFreeMoveInitialized = false;
   private orbitFreeMoveInitialized = false;
   private uiOverlayOpen = false;
+  private weaponWheelUiOpen = false;
   private cursorReleased = false;
   private orbitDragActive = false;
   private orbitPointerLockActive = false;
@@ -1400,6 +1401,7 @@ export class PapaPau3DEngine {
         );
 
         this.cursorReleased = false;
+        this.weaponWheelUiOpen = false;
         this.status = 'PLAYING';
         this.showBanner(
           `ARENA ABERTA: SALA ${data.roomCode}`,
@@ -4135,6 +4137,7 @@ export class PapaPau3DEngine {
     this.adsBlend = 0;
     this.endRobloxOrbitDrag();
     this.cursorReleased = false;
+    this.weaponWheelUiOpen = false;
     this.sniperLaserLine.visible = false;
     this.sniperLaserDot.visible = false;
     this.status = 'PLAYING';
@@ -4291,6 +4294,7 @@ export class PapaPau3DEngine {
     this.setCameraMode('gta_medium', true);
     this.endRobloxOrbitDrag();
     this.cursorReleased = false;
+    this.weaponWheelUiOpen = false;
     this.exitPointerLock(true);
     this.activeCanvasTouches.clear();
     this.soloMenuPaused = false;
@@ -8927,6 +8931,17 @@ export class PapaPau3DEngine {
     }
   }
 
+  public setWeaponWheelUiOpen(open: boolean): void {
+    const next = Boolean(open);
+    if (this.weaponWheelUiOpen === next) return;
+    this.weaponWheelUiOpen = next;
+    this.orbitFreeMoveInitialized = false;
+    this.fpFreeMoveInitialized = false;
+    if (next) {
+      this.clearInputHeldState();
+    }
+  }
+
   public setSoloMenuPaused(paused: boolean): void {
     const next = Boolean(paused) && this.gameMode === 'solo' && this.status === 'PLAYING';
     if (this.soloMenuPaused === next) return;
@@ -13485,6 +13500,7 @@ export class PapaPau3DEngine {
     this.status = 'GAMEOVER';
     this.pointerDown = false;
     this.cursorReleased = false;
+    this.weaponWheelUiOpen = false;
     this.exitPointerLock(true);
     this.emitHudSnapshot();
   }
@@ -16774,9 +16790,6 @@ export class PapaPau3DEngine {
           this.tabWheelOpened = true;
           this.orbitFreeMoveInitialized = false;
           this.clearInputHeldState();
-          if (this.cameraMode !== 'first_person') {
-            this.exitPointerLock(true);
-          }
           this.callbacks.onSetWeaponWheelOpen?.(true);
         }, 160);
       }
@@ -16872,6 +16885,7 @@ export class PapaPau3DEngine {
       this.tabHoldTimer = null;
     }
     this.tabHeld = false;
+    this.weaponWheelUiOpen = false;
     if (this.tabWheelOpened) {
       this.tabWheelOpened = false;
       this.callbacks.onSetWeaponWheelOpen?.(false);
@@ -16957,6 +16971,7 @@ export class PapaPau3DEngine {
       this.isSoloPaused() ||
       this.uiOverlayOpen ||
       this.tabWheelOpened ||
+      this.weaponWheelUiOpen ||
       this.cursorReleased
     ) {
       this.orbitFreeMoveInitialized = false;
@@ -17044,7 +17059,15 @@ export class PapaPau3DEngine {
   };
 
   private onMouseDown = (e: MouseEvent): void => {
-    if (this.isSyntheticMouseAfterTouch(e) || this.status !== 'PLAYING' || this.isSoloPaused()) return;
+    if (
+      this.isSyntheticMouseAfterTouch(e) ||
+      this.status !== 'PLAYING' ||
+      this.isSoloPaused() ||
+      this.tabWheelOpened ||
+      this.weaponWheelUiOpen
+    ) {
+      return;
+    }
     const kb = this.getKeybinds();
     const mouseCode = `Mouse${e.button}`;
     if (this.isKratosActive() && kb.kratosHeavy === mouseCode) {

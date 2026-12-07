@@ -23,6 +23,12 @@ import {
 } from './game/serverConfig';
 import { getAuthHeaders, getStoredSessionToken, setStoredSessionToken } from './game/sessionToken';
 import {
+  getFirestoreUserNick,
+  signInWithGooglePopup,
+  signOutFirebase,
+  upsertUserAccountDoc,
+} from './firebase';
+import {
   GraphicsSettings,
   loadGraphicsSettings,
   saveGraphicsSettings,
@@ -255,6 +261,13 @@ export default function App() {
   const [authPassword, setAuthPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [pendingGoogleAuth, setPendingGoogleAuth] = useState<{
+    uid: string;
+    idToken: string;
+    email: string;
+    displayName: string;
+  } | null>(null);
 
   const [roomCode, setRoomCode] = useState<string>('ARENA1');
   const [roomVisibility, setRoomVisibility] = useState<RoomVisibility>('public');
@@ -300,8 +313,11 @@ export default function App() {
   }, [soloMenuPaused]);
 
   useEffect(() => {
+    engineRef.current?.setWeaponWheelUiOpen(weaponWheelOpen);
+  }, [weaponWheelOpen]);
+
+  useEffect(() => {
     document.body.dataset.gameStatus = hud.status;
-    const releaseForWheel = weaponWheelOpen && hud.cameraMode !== 'first_person';
     const overlayOpen = Boolean(
       showInventory ||
         showSkins ||
@@ -313,7 +329,6 @@ export default function App() {
         showRanking ||
         showPublicRooms ||
         mobileMenuOpen ||
-        releaseForWheel ||
         hud.phasePromptOpen ||
         hud.status !== 'PLAYING',
     );
@@ -332,8 +347,6 @@ export default function App() {
     showRanking,
     showPublicRooms,
     mobileMenuOpen,
-    weaponWheelOpen,
-    hud.cameraMode,
     hud.phasePromptOpen,
     hud.status,
   ]);
@@ -744,6 +757,7 @@ export default function App() {
         engineRef.current?.setAuthToken(data.sessionToken);
       }
       setAuthUser(user);
+      setPendingGoogleAuth(null);
       setAdminUnlocked(Boolean(user.isAdmin));
       setOwnerUnlocked(Boolean(user.isOwner));
       engineRef.current?.setAdminUnlocked(Boolean(user.isAdmin));
@@ -757,7 +771,145 @@ export default function App() {
     }
   };
 
+  const handleGoogleSignIn = async () => {
+    if (!hasRemoteServerConfigured()) return;
+    setGoogleBusy(true);
+    setAuthError(null);
+    try {
+      const { user: fbUser, idToken } = await signInWithGooglePopup();
+      const res = await fetch(`${getServerBase()}/api/auth/google`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({ idToken }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAuthError(data.error || 'Não foi possível autenticar com o Google.');
+        return;
+      }
+
+      if (data.status === 'authenticated' && data.user) {
+        const user = data.user as AuthUser;
+        if (typeof data.sessionToken === 'string' && data.sessionToken) {
+          setStoredSessionToken(data.sessionToken);
+          engineRef.current?.setAuthToken(data.sessionToken);
+        }
+        if (fbUser.uid && fbUser.email) {
+          void upsertUserAccountDoc(fbUser.uid, user.nick, fbUser.email).catch(() => {});
+        }
+        setPendingGoogleAuth(null);
+        setAuthUser(user);
+        setAdminUnlocked(Boolean(user.isAdmin));
+        setOwnerUnlocked(Boolean(user.isOwner));
+        engineRef.current?.setAdminUnlocked(Boolean(user.isAdmin));
+        engineRef.current?.setOwnerUnlocked(Boolean(user.isOwner));
+        setAuthPassword('');
+        void fetchRanking();
+        return;
+      }
+
+      if (data.status === 'needs_profile') {
+        const savedFirestoreNick = await getFirestoreUserNick(fbUser.uid).catch(() => null);
+        const rawDisplay = (data.google?.displayName || fbUser.displayName || '')
+          .replace(/[\r\n\t<>]/g, '')
+          .trim()
+          .slice(0, 18);
+        setAuthNick((prev) => savedFirestoreNick || prev.trim() || rawDisplay);
+        setAuthPassword('');
+        setPendingGoogleAuth({
+          uid: fbUser.uid,
+          idToken,
+          email: data.google?.email || fbUser.email || '',
+          displayName: rawDisplay,
+        });
+      }
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setAuthError('Login com Google cancelado.');
+      } else if (code === 'auth/popup-blocked') {
+        setAuthError('O navegador bloqueou o pop-up do Google. Permita pop-ups para continuar.');
+      } else {
+        setAuthError('Não foi possível conectar com a conta Google.');
+      }
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
+
+  const handleGoogleCompleteSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingGoogleAuth) return;
+    const nick = authNick.trim();
+    if (nick.length < 2) {
+      setAuthError('O nick precisa ter pelo menos 2 caracteres.');
+      return;
+    }
+    if (authPassword.length < 4) {
+      setAuthError('A senha precisa ter pelo menos 4 caracteres.');
+      return;
+    }
+
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      const res = await fetch(`${getServerBase()}/api/auth/google/complete`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({
+          idToken: pendingGoogleAuth.idToken,
+          nick,
+          password: authPassword,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.user) {
+        setAuthError(data.error || 'Não foi possível finalizar o cadastro.');
+        return;
+      }
+      const user = data.user as AuthUser;
+      if (typeof data.sessionToken === 'string' && data.sessionToken) {
+        setStoredSessionToken(data.sessionToken);
+        engineRef.current?.setAuthToken(data.sessionToken);
+      }
+      if (pendingGoogleAuth.uid && pendingGoogleAuth.email) {
+        void upsertUserAccountDoc(pendingGoogleAuth.uid, user.nick, pendingGoogleAuth.email).catch(
+          () => {},
+        );
+      }
+      setPendingGoogleAuth(null);
+      setAuthUser(user);
+      setAdminUnlocked(Boolean(user.isAdmin));
+      setOwnerUnlocked(Boolean(user.isOwner));
+      engineRef.current?.setAdminUnlocked(Boolean(user.isAdmin));
+      engineRef.current?.setOwnerUnlocked(Boolean(user.isOwner));
+      setAuthPassword('');
+      void fetchRanking();
+    } catch {
+      setAuthError('Erro de conexão com o servidor.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleCancelGoogleSetup = () => {
+    void signOutFirebase();
+    setPendingGoogleAuth(null);
+    setAuthError(null);
+    setAuthPassword('');
+  };
+
   const handleLogout = async () => {
+    void signOutFirebase();
+    setPendingGoogleAuth(null);
     if (hasRemoteServerConfigured()) {
       try {
         await fetch(`${getServerBase()}/api/auth/logout`, {
@@ -1336,113 +1488,261 @@ export default function App() {
                 Verificando sessão salva...
               </div>
             ) : !authUser ? (
-              <form
-                onSubmit={handleAuthSubmit}
-                className="theme-card border rounded-2xl p-3 sm:p-4 text-left space-y-2.5"
-              >
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode('login');
-                      setAuthError(null);
-                    }}
-                    className={`py-1.5 sm:py-2 rounded-xl font-game text-xs sm:text-sm transition cursor-pointer ${
-                      authMode === 'login'
-                        ? 'bg-amber-400 text-zinc-950 font-bold'
-                        : 'bg-zinc-800/80 text-zinc-300 hover:bg-zinc-700'
-                    }`}
-                    style={
-                      authMode === 'login' && activeThemeDef
-                        ? { backgroundColor: activeThemeDef.ui.accentHex, color: '#09090b' }
-                        : undefined
-                    }
-                  >
-                    Entrar na Conta
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode('register');
-                      setAuthError(null);
-                    }}
-                    className={`py-1.5 sm:py-2 rounded-xl font-game text-xs sm:text-sm transition cursor-pointer ${
-                      authMode === 'register'
-                        ? 'bg-emerald-500 text-zinc-950 font-bold'
-                        : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
-                    }`}
-                  >
-                    Criar Conta
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 [@media(max-height:520px)]:grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-zinc-400 mb-0.5">
-                      Nick da Conta
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={18}
-                      value={authNick}
-                      onChange={(e) => setAuthNick(e.target.value)}
-                      placeholder="Ex: CayoRei"
-                      autoComplete="username"
-                      className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-1.5 sm:py-2 text-sm text-white outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-semibold text-zinc-400 mb-0.5">
-                      Senha
-                    </label>
-                    <input
-                      type="password"
-                      maxLength={64}
-                      value={authPassword}
-                      onChange={(e) => setAuthPassword(e.target.value)}
-                      placeholder="Mínimo 4 caracteres"
-                      autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
-                      className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-1.5 sm:py-2 text-sm text-white outline-none"
-                    />
-                  </div>
-                </div>
-
-                {authError && (
-                  <div className="text-xs text-red-400 font-semibold text-center">{authError}</div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={authBusy || !hasRemoteServerConfigured()}
-                  className="btn-arcade w-full py-2.5 sm:py-3 rounded-xl font-game text-sm sm:text-base font-bold tracking-wide cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
+              pendingGoogleAuth ? (
+                <form
+                  onSubmit={handleGoogleCompleteSubmit}
+                  className="theme-card border rounded-2xl p-3 sm:p-4 text-left space-y-2.5"
                 >
-                  <Lock className="w-4 h-4" />
-                  <span>
-                    {authBusy
-                      ? 'Conectando...'
-                      : authMode === 'register'
-                        ? 'Criar Conta e Entrar'
-                        : 'Entrar'}
-                  </span>
-                </button>
+                  <div className="flex items-center justify-between gap-2 bg-zinc-950/90 border border-white/15 rounded-xl px-2.5 py-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+                        <path
+                          fill="#4285F4"
+                          d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                        />
+                        <path
+                          fill="#EA4335"
+                          d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                        />
+                      </svg>
+                      <div className="min-w-0">
+                        <div className="text-[10px] text-emerald-300 font-semibold uppercase tracking-wide">
+                          Google conectado
+                        </div>
+                        <div className="text-xs text-white font-semibold truncate">
+                          {pendingGoogleAuth.email}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCancelGoogleSetup}
+                      className="text-[11px] font-semibold text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-white/10 rounded-lg px-2 py-1 shrink-0 cursor-pointer"
+                    >
+                      Trocar
+                    </button>
+                  </div>
 
-                <p className="text-[10px] sm:text-[11px] text-zinc-400 text-center leading-tight">
-                  Sessão salva neste dispositivo. Admins liberam o painel automaticamente.
-                </p>
-              </form>
+                  <div>
+                    <div className="font-game text-sm text-amber-300">
+                      Escolha seu Nick e Senha
+                    </div>
+                    <p className="text-[11px] text-zinc-400 leading-snug mt-0.5">
+                      Defina seu nick na arena e uma senha para também poder entrar sem Google se quiser.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 [@media(max-height:520px)]:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-zinc-400 mb-0.5">
+                        Nick da Conta
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={18}
+                        value={authNick}
+                        onChange={(e) => setAuthNick(e.target.value)}
+                        placeholder="Ex: CayoRei"
+                        autoComplete="username"
+                        className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-1.5 sm:py-2 text-sm text-white outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-zinc-400 mb-0.5">
+                        Senha
+                      </label>
+                      <input
+                        type="password"
+                        maxLength={64}
+                        value={authPassword}
+                        onChange={(e) => setAuthPassword(e.target.value)}
+                        placeholder="Mínimo 4 caracteres"
+                        autoComplete="new-password"
+                        className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-1.5 sm:py-2 text-sm text-white outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {authError && (
+                    <div className="text-xs text-red-400 font-semibold text-center">{authError}</div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={authBusy || !hasRemoteServerConfigured()}
+                    className="btn-arcade w-full py-2.5 sm:py-3 rounded-xl font-game text-sm sm:text-base font-bold tracking-wide cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
+                  >
+                    <UserCheck className="w-4 h-4" />
+                    <span>{authBusy ? 'Salvando...' : 'Concluir Cadastro e Entrar'}</span>
+                  </button>
+                </form>
+              ) : (
+                <div className="theme-card border rounded-2xl p-3 sm:p-4 text-left space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={handleGoogleSignIn}
+                    disabled={googleBusy || authBusy || !hasRemoteServerConfigured()}
+                    className="w-full bg-white hover:bg-zinc-100 text-zinc-900 font-semibold text-xs sm:text-sm py-2 sm:py-2.5 px-3 rounded-xl shadow transition active:scale-[0.99] cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2.5"
+                  >
+                    <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                      />
+                    </svg>
+                    <span>
+                      {googleBusy ? 'Conectando com Google...' : 'Entrar / Registrar com Google'}
+                    </span>
+                  </button>
+
+                  <div className="flex items-center gap-2 text-[10px] text-zinc-400">
+                    <div className="flex-1 h-px bg-white/10" />
+                    <span>ou entre sem Google (nick e senha)</span>
+                    <div className="flex-1 h-px bg-white/10" />
+                  </div>
+
+                  <form onSubmit={handleAuthSubmit} className="space-y-2.5">
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAuthMode('login');
+                          setAuthError(null);
+                        }}
+                        className={`py-1.5 sm:py-2 rounded-xl font-game text-xs sm:text-sm transition cursor-pointer ${
+                          authMode === 'login'
+                            ? 'bg-amber-400 text-zinc-950 font-bold'
+                            : 'bg-zinc-800/80 text-zinc-300 hover:bg-zinc-700'
+                        }`}
+                        style={
+                          authMode === 'login' && activeThemeDef
+                            ? { backgroundColor: activeThemeDef.ui.accentHex, color: '#09090b' }
+                            : undefined
+                        }
+                      >
+                        Entrar na Conta
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAuthMode('register');
+                          setAuthError(null);
+                        }}
+                        className={`py-1.5 sm:py-2 rounded-xl font-game text-xs sm:text-sm transition cursor-pointer ${
+                          authMode === 'register'
+                            ? 'bg-emerald-500 text-zinc-950 font-bold'
+                            : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                        }`}
+                      >
+                        Criar Conta
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 [@media(max-height:520px)]:grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-400 mb-0.5">
+                          Nick da Conta
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={18}
+                          value={authNick}
+                          onChange={(e) => setAuthNick(e.target.value)}
+                          placeholder="Ex: CayoRei"
+                          autoComplete="username"
+                          className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-1.5 sm:py-2 text-sm text-white outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-400 mb-0.5">
+                          Senha
+                        </label>
+                        <input
+                          type="password"
+                          maxLength={64}
+                          value={authPassword}
+                          onChange={(e) => setAuthPassword(e.target.value)}
+                          placeholder="Mínimo 4 caracteres"
+                          autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
+                          className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-1.5 sm:py-2 text-sm text-white outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {authError && (
+                      <div className="text-xs text-red-400 font-semibold text-center">{authError}</div>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={authBusy || googleBusy || !hasRemoteServerConfigured()}
+                      className="btn-arcade w-full py-2.5 sm:py-3 rounded-xl font-game text-sm sm:text-base font-bold tracking-wide cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
+                    >
+                      <Lock className="w-4 h-4" />
+                      <span>
+                        {authBusy
+                          ? 'Conectando...'
+                          : authMode === 'register'
+                            ? 'Criar Conta e Entrar'
+                            : 'Entrar'}
+                      </span>
+                    </button>
+
+                    <p className="text-[10px] sm:text-[11px] text-zinc-400 text-center leading-tight">
+                      Sessão salva neste dispositivo. Admins liberam o painel automaticamente.
+                    </p>
+                  </form>
+                </div>
+              )
             ) : (
               <div className="space-y-1.5">
                 {/* Compact Logged Account + Skin + Room Controls (Zero-Scroll Layout) */}
                 <div className="theme-card border rounded-2xl p-2 sm:p-2.5 text-left grid grid-cols-1 [@media(max-height:520px)]:grid-cols-2 gap-1.5">
                   <div className="space-y-1.5">
                     <div className="grid grid-cols-2 gap-1.5">
-                      <div className="flex items-center justify-between gap-1 theme-surface border rounded-xl px-2 py-1 min-w-0">
+                      <div
+                        className="flex items-center justify-between gap-1 theme-surface border rounded-xl px-2 py-1 min-w-0"
+                        title={
+                          authUser.googleEmail
+                            ? `Conta vinculada ao Google (${authUser.googleEmail})`
+                            : undefined
+                        }
+                      >
                         <div className="flex items-center gap-1 min-w-0">
                           <UserCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                           <span className="text-xs font-bold text-white truncate">
                             {authUser.nick}
                           </span>
+                          {authUser.hasGoogle && (
+                            <span
+                              className="text-[9px] font-bold px-1 py-0.2 rounded bg-white/10 text-sky-300 border border-sky-400/35 shrink-0"
+                              title={authUser.googleEmail || 'Conta Google vinculada'}
+                            >
+                              G
+                            </span>
+                          )}
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
                           {authUser.isOwner && (

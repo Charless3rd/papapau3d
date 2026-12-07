@@ -109,6 +109,8 @@ export interface AuthUser {
   isAdmin: boolean;
   isOwner: boolean;
   isSuperOwner?: boolean;
+  googleEmail?: string | null;
+  hasGoogle?: boolean;
 }
 
 export interface FloatingLabel {

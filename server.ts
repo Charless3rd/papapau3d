@@ -7,6 +7,8 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
 import { MongoClient } from 'mongodb';
+import { getApp, getApps, initializeApp as initFirebaseAdminApp } from 'firebase-admin/app';
+import { getAuth as getFirebaseAdminAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import {
   ADMIN_ABUSE_EVENTS,
   GLOBAL_THEME_EVENTS,
@@ -45,6 +47,51 @@ const DATA_DIR = process.env.DATA_DIR
 const STORE_PATH = path.resolve(DATA_DIR, 'accounts.json');
 const SESSION_COOKIE = 'papapau_sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+function resolveFirebaseProjectId(): string {
+  const candidates = [
+    path.resolve(__dirname, 'firebase-applet-config.json'),
+    path.resolve(__dirname, '..', 'firebase-applet-config.json'),
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+  ];
+  for (const filePath of candidates) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as { projectId?: string };
+        if (parsed.projectId && parsed.projectId !== 'remixed-project-id') {
+          return parsed.projectId;
+        }
+      }
+    } catch {
+      // Ignore malformed config file
+    }
+  }
+  const envPid = (process.env.FIREBASE_PROJECT_ID || '').trim();
+  return envPid && envPid !== 'remixed-project-id' ? envPid : '';
+}
+
+const FIREBASE_PROJECT_ID = resolveFirebaseProjectId();
+const firebaseAdminApp = FIREBASE_PROJECT_ID
+  ? getApps().length
+    ? getApp()
+    : initFirebaseAdminApp({ projectId: FIREBASE_PROJECT_ID })
+  : null;
+const firebaseAdminAuth = firebaseAdminApp ? getFirebaseAdminAuth(firebaseAdminApp) : null;
+
+async function verifyGoogleIdToken(idToken: unknown): Promise<DecodedIdToken | null> {
+  if (!firebaseAdminAuth || typeof idToken !== 'string' || idToken.trim().length < 20) {
+    return null;
+  }
+  try {
+    const decoded = await firebaseAdminAuth.verifyIdToken(idToken.trim());
+    if (!decoded.uid || !decoded.email || decoded.email_verified !== true) {
+      return null;
+    }
+    return decoded;
+  } catch {
+    return null;
+  }
+}
 
 const PHASE_THRESHOLDS: Array<{ phase: GamePhase; meters: number }> = [
   { phase: 20, meters: 500000 },
@@ -93,6 +140,8 @@ interface StoredUser {
   nickKey: string;
   salt: string;
   hash: string;
+  googleUid?: string;
+  googleEmail?: string;
   createdAt: number;
 }
 
@@ -114,6 +163,7 @@ interface StoredRankEntry {
 
 interface AccountStore {
   users: Record<string, StoredUser>;
+  googleLinks: Record<string, string>;
   adminNicks: string[];
   ownerNicks: string[];
   sessions: Record<string, StoredSession>;
@@ -261,6 +311,7 @@ let mongoCol: any = null;
 function createEmptyStore(): AccountStore {
   return {
     users: {},
+    googleLinks: {},
     adminNicks: [],
     ownerNicks: [],
     sessions: {},
@@ -271,14 +322,27 @@ function createEmptyStore(): AccountStore {
 
 let accountStore: AccountStore = createEmptyStore();
 
+function backfillGoogleLinks(users: Record<string, StoredUser>, links: Record<string, string>): Record<string, string> {
+  const out = { ...links };
+  for (const [nickKey, u] of Object.entries(users)) {
+    if (u && typeof u.googleUid === 'string' && u.googleUid && !out[u.googleUid]) {
+      out[u.googleUid] = nickKey;
+    }
+  }
+  return out;
+}
+
 function parseStoredData(parsed: Partial<AccountStore>): AccountStore {
   const savedTheme = parsed.activeGlobalTheme;
   const validTheme =
     savedTheme && typeof savedTheme === 'object' && GLOBAL_THEME_MAP.has(savedTheme.id)
       ? savedTheme
       : null;
+  const users = parsed.users && typeof parsed.users === 'object' ? parsed.users : {};
+  const rawLinks = parsed.googleLinks && typeof parsed.googleLinks === 'object' ? parsed.googleLinks : {};
   return {
-    users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
+    users,
+    googleLinks: backfillGoogleLinks(users, rawLinks),
     adminNicks: Array.isArray(parsed.adminNicks) ? parsed.adminNicks : [],
     ownerNicks: Array.isArray(parsed.ownerNicks) ? parsed.ownerNicks : [],
     sessions: parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
@@ -301,8 +365,10 @@ async function connectAndLoadMongo(): Promise<void> {
       const seen = new Set(a.map((n) => normalizeNickKey(n)));
       return [...a, ...b.filter((n) => !seen.has(normalizeNickKey(n)))];
     };
+    const mergedUsers = { ...mem.users, ...fromDb.users };
     accountStore = {
-      users: { ...mem.users, ...fromDb.users },
+      users: mergedUsers,
+      googleLinks: backfillGoogleLinks(mergedUsers, { ...mem.googleLinks, ...fromDb.googleLinks }),
       adminNicks: union(fromDb.adminNicks, mem.adminNicks),
       ownerNicks: union(fromDb.ownerNicks, mem.ownerNicks),
       sessions: { ...mem.sessions, ...fromDb.sessions },
@@ -566,6 +632,8 @@ function getSessionUserFromToken(token: unknown): {
   isAdmin: boolean;
   isOwner: boolean;
   isSuperOwner: boolean;
+  googleEmail: string | null;
+  hasGoogle: boolean;
 } | null {
   if (typeof token !== 'string' || token.length < 16) return null;
   const tokenHash = sha256Hex(token);
@@ -586,6 +654,8 @@ function getSessionUserFromToken(token: unknown): {
     isAdmin: isOwner || isNickAdmin(user.nickKey),
     isOwner,
     isSuperOwner: isSuperOwner(user.nickKey),
+    googleEmail: user.googleEmail ?? null,
+    hasGoogle: Boolean(user.googleUid),
   };
 }
 
@@ -601,6 +671,8 @@ function getSessionUserFromCookieHeader(cookieHeader: string | undefined): {
   isAdmin: boolean;
   isOwner: boolean;
   isSuperOwner: boolean;
+  googleEmail: string | null;
+  hasGoogle: boolean;
 } | null {
   const cookies = parseCookies(cookieHeader);
   return getSessionUserFromToken(cookies[SESSION_COOKIE]);
@@ -612,6 +684,8 @@ function getSessionUserFromRequest(req: Request): {
   isAdmin: boolean;
   isOwner: boolean;
   isSuperOwner: boolean;
+  googleEmail: string | null;
+  hasGoogle: boolean;
 } | null {
   const bearer = getBearerTokenFromHeader(req.headers.authorization);
   if (bearer) {
@@ -1181,6 +1255,8 @@ async function startServer(): Promise<void> {
         isAdmin: user.isAdmin,
         isOwner: user.isOwner,
         isSuperOwner: user.isSuperOwner,
+        googleEmail: user.googleEmail,
+        hasGoogle: user.hasGoogle,
       },
       hasAnyAdmin,
       hasAnyOwner,
@@ -1238,6 +1314,8 @@ async function startServer(): Promise<void> {
         isAdmin: isNickAdmin(nickKey),
         isOwner: isNickOwner(nickKey),
         isSuperOwner: isSuperOwner(nickKey),
+        googleEmail: null,
+        hasGoogle: false,
       },
       sessionToken: rawToken,
     });
@@ -1276,6 +1354,166 @@ async function startServer(): Promise<void> {
         isAdmin: isNickAdmin(user.nickKey),
         isOwner: isNickOwner(user.nickKey),
         isSuperOwner: isSuperOwner(user.nickKey),
+        googleEmail: user.googleEmail ?? null,
+        hasGoogle: Boolean(user.googleUid),
+      },
+      sessionToken: rawToken,
+    });
+  });
+
+  app.post('/api/auth/google', async (req, res) => {
+    if (!verifyMutationRequest(req)) {
+      res.status(403).json({ error: 'Requisição bloqueada.' });
+      return;
+    }
+    const decoded = await verifyGoogleIdToken(req.body?.idToken);
+    if (!decoded) {
+      res.status(401).json({ error: 'Token Google inválido ou expirado. Tente novamente.' });
+      return;
+    }
+
+    const linkedNickKey = accountStore.googleLinks[decoded.uid];
+    const existingUser = linkedNickKey ? accountStore.users[linkedNickKey] : undefined;
+    if (existingUser) {
+      if (decoded.email && existingUser.googleEmail !== decoded.email) {
+        existingUser.googleEmail = decoded.email;
+      }
+      if (isNickStaff(existingUser.nickKey)) {
+        purgeAdminFromRanking(existingUser.nickKey);
+      }
+      const rawToken = crypto.randomBytes(32).toString('hex');
+      accountStore.sessions[sha256Hex(rawToken)] = {
+        tokenHash: sha256Hex(rawToken),
+        nickKey: existingUser.nickKey,
+        expiresAt: Date.now() + SESSION_TTL_MS,
+      };
+      saveStore();
+      setSessionCookie(req, res, rawToken);
+
+      res.json({
+        status: 'authenticated',
+        user: {
+          nick: existingUser.nick,
+          isAdmin: isNickAdmin(existingUser.nickKey),
+          isOwner: isNickOwner(existingUser.nickKey),
+          isSuperOwner: isSuperOwner(existingUser.nickKey),
+          googleEmail: existingUser.googleEmail ?? decoded.email ?? null,
+          hasGoogle: true,
+        },
+        sessionToken: rawToken,
+      });
+      return;
+    }
+
+    res.json({
+      status: 'needs_profile',
+      google: {
+        email: decoded.email || '',
+        displayName: typeof decoded.name === 'string' ? decoded.name : '',
+      },
+    });
+  });
+
+  app.post('/api/auth/google/complete', async (req, res) => {
+    if (!verifyMutationRequest(req)) {
+      res.status(403).json({ error: 'Requisição bloqueada.' });
+      return;
+    }
+    const decoded = await verifyGoogleIdToken(req.body?.idToken);
+    if (!decoded) {
+      res.status(401).json({ error: 'Sessão Google inválida ou expirada. Faça login novamente.' });
+      return;
+    }
+
+    const existingLinkedKey = accountStore.googleLinks[decoded.uid];
+    if (existingLinkedKey && accountStore.users[existingLinkedKey]) {
+      const existingLinkedUser = accountStore.users[existingLinkedKey];
+      const rawToken = crypto.randomBytes(32).toString('hex');
+      accountStore.sessions[sha256Hex(rawToken)] = {
+        tokenHash: sha256Hex(rawToken),
+        nickKey: existingLinkedUser.nickKey,
+        expiresAt: Date.now() + SESSION_TTL_MS,
+      };
+      saveStore();
+      setSessionCookie(req, res, rawToken);
+      res.json({
+        user: {
+          nick: existingLinkedUser.nick,
+          isAdmin: isNickAdmin(existingLinkedUser.nickKey),
+          isOwner: isNickOwner(existingLinkedUser.nickKey),
+          isSuperOwner: isSuperOwner(existingLinkedUser.nickKey),
+          googleEmail: existingLinkedUser.googleEmail ?? decoded.email ?? null,
+          hasGoogle: true,
+        },
+        sessionToken: rawToken,
+      });
+      return;
+    }
+
+    const nick = sanitizeNickInput(req.body?.nick);
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (nick.length < 2) {
+      res.status(400).json({ error: 'O nick precisa ter pelo menos 2 caracteres.' });
+      return;
+    }
+    if (password.length < 4 || password.length > 64) {
+      res.status(400).json({ error: 'A senha precisa ter entre 4 e 64 caracteres.' });
+      return;
+    }
+
+    const nickKey = normalizeNickKey(nick);
+    const existingNickUser = accountStore.users[nickKey];
+    if (existingNickUser) {
+      if (existingNickUser.googleUid && existingNickUser.googleUid !== decoded.uid) {
+        res.status(409).json({ error: 'Este nick já está vinculado a outra conta Google.' });
+        return;
+      }
+      if (!verifyPassword(password, existingNickUser.salt, existingNickUser.hash)) {
+        res.status(409).json({
+          error: 'Este nick já está em uso. Escolha outro ou digite a senha atual da conta para vinculá-la.',
+        });
+        return;
+      }
+      existingNickUser.googleUid = decoded.uid;
+      existingNickUser.googleEmail = decoded.email || undefined;
+      accountStore.googleLinks[decoded.uid] = nickKey;
+    } else {
+      const salt = crypto.randomBytes(16).toString('hex');
+      const hash = hashPassword(password, salt);
+      accountStore.users[nickKey] = {
+        nick,
+        nickKey,
+        salt,
+        hash,
+        googleUid: decoded.uid,
+        googleEmail: decoded.email || undefined,
+        createdAt: Date.now(),
+      };
+      accountStore.googleLinks[decoded.uid] = nickKey;
+    }
+
+    const savedUser = accountStore.users[nickKey];
+    if (isNickStaff(nickKey)) {
+      purgeAdminFromRanking(nickKey);
+    }
+
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    accountStore.sessions[sha256Hex(rawToken)] = {
+      tokenHash: sha256Hex(rawToken),
+      nickKey,
+      expiresAt: Date.now() + SESSION_TTL_MS,
+    };
+    saveStore();
+    setSessionCookie(req, res, rawToken);
+
+    res.status(201).json({
+      user: {
+        nick: savedUser.nick,
+        isAdmin: isNickAdmin(nickKey),
+        isOwner: isNickOwner(nickKey),
+        isSuperOwner: isSuperOwner(nickKey),
+        googleEmail: savedUser.googleEmail ?? decoded.email ?? null,
+        hasGoogle: true,
       },
       sessionToken: rawToken,
     });
