@@ -1,0 +1,26 @@
+name: Gerar ZIP do Projeto
+
+on:
+  # Permite rodar o workflow manualmente pela aba Actions no GitHub
+  workflow_dispatch:
+  # Opcional: descomente abaixo para rodar automaticamente a cada push na main
+  # push:
+  #   branches: [ main ]
+
+jobs:
+  zip-project:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Baixar código do repositório
+        uses: actions/checkout@v4
+
+      - name: Compactar projeto em ZIP
+        run: zip -r projeto.zip . -x "*.git*"
+
+      - name: Fazer upload do ZIP como Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: projeto-completo
+          path: projeto.zip
+          retention-days: 7 # Tempo em dias que o arquivo ficará disponível
