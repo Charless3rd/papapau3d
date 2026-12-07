@@ -37,7 +37,7 @@ import type {
   KratosWeaponId,
 } from './kratos';
 import type { AnnouncementAudience, PanelRole, RoomTier } from './panelActions';
-import type { WeaponCategory } from './weapons';
+import type { ThrowableKind, WeaponCategory } from './weapons';
 
 export type ItemId =
   | 'medkit'
@@ -196,6 +196,10 @@ export interface NetProjectileEvent {
   homing?: boolean;
   kratosWeapon?: KratosWeaponId;
   kratosLevel?: number;
+  throwableKind?: ThrowableKind;
+  explosiveRadius?: number;
+  burnDuration?: number;
+  smokeDuration?: number;
   radius: number;
   life: number;
 }
@@ -524,7 +528,11 @@ export interface HudSnapshot {
   hitmarker: { active: boolean; kill: boolean };
   crosshairBloom: number;
   frozenCursor: { active: boolean; x: number; y: number } | null;
+  cursorReleased?: boolean;
   fps: number;
+  activeStickyCount: number;
+  activeMineCount: number;
+  smokeObscured?: boolean;
   globalTheme: ActiveGlobalThemeState | null;
   multiplayer: MultiplayerHudState;
 }

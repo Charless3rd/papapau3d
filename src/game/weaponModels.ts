@@ -573,7 +573,16 @@ export function buildWeapon3DModel(w: WeaponDef, mats: WeaponMaterialKit): Built
       break;
     }
 
-    // ==================== SUBMETRALHADORAS (7) ====================
+    case 'pistola_plasma': {
+      pistolGrip(gunPolymer, 0.28, 0.27, 0.19);
+      machinedBox(0.14, 0.14, 0.68, gunDark, 0, 0.05, 0.46, gunMetal);
+      box(0.15, 0.07, 0.44, glow, 0, 0.06, 0.56);
+      barrel(0.045, 0.24, gunChrome, 0, 0.05, 0.88);
+      holoOptic(0, 0.16, 0.42, gunDark);
+      break;
+    }
+
+    // ==================== SUBMETRALHADORAS (8) ====================
     case 'micro_smg': {
       // Mini Uzi: stamped boxy receiver, grip-fed stick mag, side-folded wire stock, barrel nut
       pistolGrip(gunPolymer, 0.28, 0.32, 0.08);
@@ -663,7 +672,19 @@ export function buildWeapon3DModel(w: WeaponDef, mats: WeaponMaterialKit): Built
       break;
     }
 
-    // ==================== ESCOPETAS (9) ====================
+    case 'smg_vetora': {
+      // KRISS Vector inspired low-recoil angular SMG with forward angled magwell
+      rifleGrip(gunPolymer, 0.28);
+      box(0.16, 0.16, 0.38, gunDark, 0, 0.01, -0.06);
+      machinedBox(0.19, 0.25, 0.78, gunWhite, 0, 0.02, 0.48, gunDark);
+      box(0.1, 0.46, 0.14, gunDark, 0, -0.26, 0.62, 0.24);
+      box(0.07, 0.06, 0.42, glow, 0, 0.08, 0.58);
+      barrel(0.04, 0.34, gunMetal, 0, 0.05, 1.02);
+      holoOptic(0, 0.19, 0.48, gunDark);
+      break;
+    }
+
+    // ==================== ESCOPETAS (10) ====================
     case 'escopeta_cano_serrado': {
       // Sawed-Off Shotgun: curved walnut pistol grip, twin side-by-side steel barrels with double bores
       box(0.16, 0.22, 0.34, gunWood, 0, -0.14, 0.16, 0.48);
@@ -770,6 +791,16 @@ export function buildWeapon3DModel(w: WeaponDef, mats: WeaponMaterialKit): Built
       [0.85, 1.25, 1.65].forEach((bz) => {
         box(0.19, 0.15, 0.06, gunBrass, 0, 0.02, bz);
       });
+      break;
+    }
+
+    case 'escopeta_termica': {
+      rifleGrip(gunPolymer, 0.26);
+      box(0.16, 0.2, 0.46, gunDark, 0, -0.02, -0.08);
+      machinedBox(0.22, 0.25, 0.96, gunRed, 0, 0.02, 0.56, gunDark);
+      barrel(0.065, 0.92, gunDark, 0, 0.07, 1.24);
+      box(0.24, 0.14, 0.48, glow, 0, -0.04, 1.04);
+      holoOptic(0, 0.19, 0.54, gunDark);
       break;
     }
 
@@ -1007,6 +1038,16 @@ export function buildWeapon3DModel(w: WeaponDef, mats: WeaponMaterialKit): Built
       break;
     }
 
+    case 'rifle_magnetico': {
+      rifleGrip(gunPolymer, 0.26);
+      box(0.16, 0.22, 0.48, gunDark, 0, -0.02, -0.06);
+      machinedBox(0.22, 0.26, 1.28, gunMetal, 0, 0.02, 0.56, gunDark);
+      box(0.12, 0.06, 1.48, glow, 0, 0.11, 1.44);
+      box(0.12, 0.06, 1.48, glow, 0, -0.05, 1.44);
+      scopeOptic(0.074, 0.62, 0, 0.23, 0.62, gunDark);
+      break;
+    }
+
     // ==================== ARMAS PESADAS & EXPLOSIVOS (10) ====================
     case 'lanca_foguetes': {
       // RPG-7: olive tube, flared rear venturi exhaust, wooden middle heatguard, bulbous RPG warhead
@@ -1197,6 +1238,90 @@ export function buildWeapon3DModel(w: WeaponDef, mats: WeaponMaterialKit): Built
       sg.add(c1, c2);
       g.add(sg);
       spinGroup = sg;
+      break;
+    }
+
+    case 'lanca_chamas': {
+      rifleGrip(gunPolymer, 0.28);
+      machinedBox(0.22, 0.22, 0.94, gunOrange, 0, 0.04, 0.48, gunDark);
+      cyl(0.16, 0.16, 0.54, gunRed, 0, -0.18, 0.62, Math.PI / 2, 0, 0, 14);
+      barrel(0.08, 0.72, gunMetal, 0, 0.05, 1.18);
+      const pilot = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 10), glow);
+      pilot.position.set(0, 0.05, 1.56);
+      g.add(pilot);
+      break;
+    }
+
+    // ==================== ARREMESSÁVEIS (7) ====================
+    case 'bomba_adesiva': {
+      // C4 brick with keypad, antenna & blinking crimson LED
+      box(0.34, 0.16, 0.44, gunOlive, 0, 0.04, 0.52);
+      box(0.36, 0.05, 0.1, gunDark, 0, 0.04, 0.42);
+      box(0.36, 0.05, 0.1, gunDark, 0, 0.04, 0.64);
+      box(0.16, 0.05, 0.18, gunDark, -0.04, 0.14, 0.52);
+      box(0.06, 0.05, 0.06, glow, 0.09, 0.15, 0.46);
+      cyl(0.014, 0.014, 0.24, gunChrome, 0.1, 0.22, 0.68, 0, 0, 0);
+      break;
+    }
+
+    case 'granada_fragmentacao': {
+      // M67 pineapple frag grenade
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 12), gunOlive);
+      body.scale.set(0.92, 1.12, 0.92);
+      body.position.set(0, 0.05, 0.54);
+      g.add(body);
+      cyl(0.07, 0.07, 0.12, gunDark, 0, 0.28, 0.54, 0, 0, 0, 10);
+      box(0.06, 0.18, 0.06, gunYellow, 0.12, 0.2, 0.54, 0, 0, -0.35);
+      torus(0.055, 0.012, gunChrome, -0.09, 0.29, 0.54, 0, Math.PI / 2);
+      break;
+    }
+
+    case 'granada_fumaca': {
+      // M18 Smoke canister
+      cyl(0.13, 0.13, 0.42, gunMetal, 0, 0.06, 0.54, 0, 0, 0, 14);
+      cyl(0.136, 0.136, 0.12, glow, 0, 0.06, 0.54, 0, 0, 0, 14);
+      cyl(0.06, 0.06, 0.08, gunDark, 0, 0.3, 0.54, 0, 0, 0, 10);
+      break;
+    }
+
+    case 'mina_proximidade': {
+      // Flat octagonal proximity mine with glowing pulsing beacon center
+      cyl(0.28, 0.32, 0.11, gunDark, 0, 0.0, 0.54, 0, 0, 0, 12);
+      cyl(0.2, 0.24, 0.05, gunMetal, 0, 0.07, 0.54, 0, 0, 0, 12);
+      cyl(0.065, 0.065, 0.05, glow, 0, 0.1, 0.54, 0, 0, 0, 10);
+      break;
+    }
+
+    case 'coquetel_molotov': {
+      // Glass bottle filled with amber fuel + glowing flaming cloth wick
+      cyl(0.12, 0.13, 0.34, gunGlass, 0, 0.02, 0.54, 0, 0, 0, 12);
+      cyl(0.105, 0.115, 0.22, gunOrange, 0, -0.02, 0.54, 0, 0, 0, 12);
+      cyl(0.048, 0.08, 0.16, gunGlass, 0, 0.25, 0.54, 0, 0, 0, 10);
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.18, 10), glow);
+      flame.position.set(0, 0.4, 0.54);
+      g.add(flame);
+      break;
+    }
+
+    case 'granada_pem': {
+      // Cylindrical EMP pulse charge with cyan rings
+      cyl(0.15, 0.15, 0.4, gunDark, 0, 0.06, 0.54, 0, 0, 0, 14);
+      torus(0.16, 0.03, glow, 0, 0.14, 0.54, Math.PI / 2, 0);
+      torus(0.16, 0.03, glow, 0, -0.02, 0.54, Math.PI / 2, 0);
+      break;
+    }
+
+    case 'granada_cacho': {
+      // Multi-bomblet cluster sphere
+      const core = new THREE.Mesh(new THREE.SphereGeometry(0.21, 12, 12), gunDark);
+      core.position.set(0, 0.05, 0.54);
+      g.add(core);
+      for (let i = 0; i < 4; i++) {
+        const a = (Math.PI * 2 * i) / 4;
+        const sub = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), glow);
+        sub.position.set(Math.cos(a) * 0.16, 0.05 + Math.sin(a) * 0.05, 0.54 + Math.sin(a) * 0.16);
+        g.add(sub);
+      }
       break;
     }
 

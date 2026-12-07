@@ -19,7 +19,12 @@ export type EnemyPropKind =
   | 'dino_spikes'
   | 'zombie_bio'
   | 'ice_crown'
-  | 'demon_horns';
+  | 'demon_horns'
+  | 'viking_helm'
+  | 'spartan_plume'
+  | 'brass_goggles'
+  | 'trident_crest'
+  | 'knight_visor';
 
 export interface EnemyEventStyle {
   primaryHex: number;
@@ -268,6 +273,90 @@ export const ENEMY_EVENT_STYLES: Record<string, EnemyEventStyle> = {
     emissiveHex: 0xfb923c,
     emissiveIntensity: 0.44,
     propKind: 'demon_horns',
+  },
+  grecia_olimpo: {
+    primaryHex: 0xfef9c3,
+    secondaryHex: 0xfacc15,
+    emissiveHex: 0xfde047,
+    emissiveIntensity: 0.5,
+    propKind: 'laurel_crown',
+  },
+  grecia: {
+    primaryHex: 0xfef9c3,
+    secondaryHex: 0xfacc15,
+    emissiveHex: 0xfde047,
+    emissiveIntensity: 0.5,
+    propKind: 'laurel_crown',
+  },
+  mitologia_nordica: {
+    primaryHex: 0x334155,
+    secondaryHex: 0x38bdf8,
+    emissiveHex: 0x7dd3fc,
+    emissiveIntensity: 0.54,
+    propKind: 'viking_helm',
+  },
+  nordico: {
+    primaryHex: 0x334155,
+    secondaryHex: 0x38bdf8,
+    emissiveHex: 0x7dd3fc,
+    emissiveIntensity: 0.54,
+    propKind: 'viking_helm',
+  },
+  roma_imperio: {
+    primaryHex: 0xdc2626,
+    secondaryHex: 0xfacc15,
+    emissiveHex: 0xf97316,
+    emissiveIntensity: 0.45,
+    propKind: 'spartan_plume',
+  },
+  roma: {
+    primaryHex: 0xdc2626,
+    secondaryHex: 0xfacc15,
+    emissiveHex: 0xf97316,
+    emissiveIntensity: 0.45,
+    propKind: 'spartan_plume',
+  },
+  steampunk_vapor: {
+    primaryHex: 0xb45309,
+    secondaryHex: 0x78350f,
+    emissiveHex: 0x22d3ee,
+    emissiveIntensity: 0.55,
+    propKind: 'brass_goggles',
+  },
+  steampunk: {
+    primaryHex: 0xb45309,
+    secondaryHex: 0x78350f,
+    emissiveHex: 0x22d3ee,
+    emissiveIntensity: 0.55,
+    propKind: 'brass_goggles',
+  },
+  atlantida_abismo: {
+    primaryHex: 0x0f766e,
+    secondaryHex: 0xfacc15,
+    emissiveHex: 0x2dd4bf,
+    emissiveIntensity: 0.58,
+    propKind: 'trident_crest',
+  },
+  atlantida: {
+    primaryHex: 0x0f766e,
+    secondaryHex: 0xfacc15,
+    emissiveHex: 0x2dd4bf,
+    emissiveIntensity: 0.58,
+    propKind: 'trident_crest',
+  },
+  era_medieval: {
+    primaryHex: 0x64748b,
+    secondaryHex: 0xf97316,
+    emissiveHex: 0xfbbf24,
+    emissiveIntensity: 0.48,
+    propKind: 'knight_visor',
+  },
+  medieval: {
+    primaryHex: 0x64748b,
+    secondaryHex: 0xf97316,
+    emissiveHex: 0xfbbf24,
+    emissiveIntensity: 0.48,
+    propKind: 'knight_visor',
   },
 };
 
@@ -581,6 +670,74 @@ export function createEnemyEventCosmeticGroup(style: EnemyEventStyle): THREE.Gro
       halo.rotation.x = Math.PI / 2;
       halo.position.y = 0.18;
       g.add(halo);
+      break;
+    }
+    case 'viking_helm': {
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(0.46, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
+        primaryMat,
+      );
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.06, 8, 18), secondaryMat);
+      band.rotation.x = Math.PI / 2;
+      band.position.y = 0.04;
+      [-0.36, 0.36].forEach((hx, idx) => {
+        const horn = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.62, 8), glassMat);
+        horn.position.set(hx * 1.18, 0.34, 0);
+        horn.rotation.z = idx === 0 ? 0.72 : -0.72;
+        g.add(horn);
+      });
+      g.add(dome, band);
+      break;
+    }
+    case 'spartan_plume': {
+      const bowl = new THREE.Mesh(
+        new THREE.SphereGeometry(0.46, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.62),
+        secondaryMat,
+      );
+      const crest = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.36, 0.78), primaryMat);
+      crest.position.set(0, 0.52, -0.04);
+      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0), glowMat);
+      gem.position.set(0, 0.24, 0.46);
+      g.add(bowl, crest, gem);
+      break;
+    }
+    case 'brass_goggles': {
+      const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.38, 0.54, 14), secondaryMat);
+      hat.position.y = 0.3;
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 0.06, 16), primaryMat);
+      brim.position.y = 0.06;
+      [-0.18, 0.18].forEach((lx) => {
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.04, 8, 14), primaryMat);
+        rim.position.set(lx, 0.16, 0.42);
+        const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.05, 12), glassMat);
+        lens.rotation.x = Math.PI / 2;
+        lens.position.set(lx, 0.16, 0.42);
+        g.add(rim, lens);
+      });
+      g.add(hat, brim);
+      break;
+    }
+    case 'trident_crest': {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.07, 8, 18), secondaryMat);
+      band.rotation.x = Math.PI / 2;
+      band.position.y = 0.08;
+      [-0.18, 0, 0.18].forEach((px, idx) => {
+        const prong = new THREE.Mesh(new THREE.ConeGeometry(0.065, idx === 1 ? 0.66 : 0.48, 6), glowMat);
+        prong.position.set(px, idx === 1 ? 0.48 : 0.38, 0.34);
+        g.add(prong);
+      });
+      g.add(band);
+      break;
+    }
+    case 'knight_visor': {
+      const helm = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.62, 10), primaryMat);
+      helm.position.y = 0.22;
+      const slit = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.1, 0.18), glowMat);
+      slit.position.set(0, 0.16, 0.38);
+      const plume = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.46, 8), secondaryMat);
+      plume.position.set(0, 0.62, -0.05);
+      plume.rotation.x = -0.35;
+      g.add(helm, slit, plume);
       break;
     }
   }

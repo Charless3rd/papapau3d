@@ -217,7 +217,16 @@ export const WeaponSilhouette: React.FC<WeaponSilhouetteProps> = ({ weapon, acti
           </g>
         );
 
-      // ==================== SUBMETRALHADORAS (7) ====================
+      case 'pistola_plasma':
+        return (
+          <g>
+            <path d="M-24,-3 L-10,-9 L24,-8 L28,-4 L28,2 L8,3 L-5,3 L-10,16 L-20,16 L-14,3 L-24,2 Z" fill={body} />
+            <rect x="0" y="-5" width="20" height="4" rx="1.5" fill={mid} />
+            <rect x="-12" y="-12" width="12" height="3.5" rx="1" fill={dark} />
+          </g>
+        );
+
+      // ==================== SUBMETRALHADORAS (8) ====================
       case 'micro_smg':
         // Mini Uzi: boxy receiver, stick mag coming out of pistol grip, folded stock
         return (
@@ -306,7 +315,16 @@ export const WeaponSilhouette: React.FC<WeaponSilhouetteProps> = ({ weapon, acti
           </g>
         );
 
-      // ==================== ESCOPETAS (9) ====================
+      case 'smg_vetora':
+        return (
+          <g>
+            <path d="M-34,-3 L-16,-9 L22,-9 L34,-6 L34,-1 L22,-1 L16,5 L-6,5 L-11,16 L-19,16 L-15,5 L-34,6 Z" fill={body} />
+            <path d="M2,5 L9,5 L12,20 L5,21 Z" fill={dark} />
+            <rect x="-8" y="-14" width="13" height="5" rx="1" fill={dark} />
+          </g>
+        );
+
+      // ==================== ESCOPETAS (10) ====================
       case 'escopeta_cano_serrado':
         // Sawed-Off Shotgun: curved pistol-grip stubby wood stock + short twin barrel
         return (
@@ -400,6 +418,15 @@ export const WeaponSilhouette: React.FC<WeaponSilhouetteProps> = ({ weapon, acti
             <rect x="-20" y="-2" width="11" height="5" fill={dark} />
             <line x1="6" y1="-3" x2="6" y2="2" stroke={dark} strokeWidth="2.2" />
             <line x1="24" y1="-3" x2="24" y2="1" stroke={dark} strokeWidth="2.2" />
+          </g>
+        );
+
+      case 'escopeta_termica':
+        return (
+          <g>
+            <path d="M-38,1 L-18,-6 L36,-6 L36,2 L16,2 L12,6 L-10,6 L-15,14 L-23,14 L-19,5 L-38,8 Z" fill={body} />
+            <rect x="4" y="-3" width="22" height="5" rx="1" fill={mid} />
+            <rect x="-10" y="-11" width="14" height="5" rx="1" fill={dark} />
           </g>
         );
 
@@ -620,6 +647,15 @@ export const WeaponSilhouette: React.FC<WeaponSilhouetteProps> = ({ weapon, acti
           </g>
         );
 
+      case 'rifle_magnetico':
+        return (
+          <g>
+            <path d="M-42,0 L-22,-6 L14,-6 L46,-6 L46,-2 L16,-2 L16,1 L46,1 L46,4 L14,4 L-12,4 L-16,13 L-23,13 L-20,3 L-42,7 Z" fill={body} />
+            <rect x="18" y="-2" width="22" height="3" fill={mid} />
+            <rect x="-10" y="-13" width="22" height="5" rx="1" fill={dark} />
+          </g>
+        );
+
       // ==================== ARMAS PESADAS & EXPLOSIVOS (10) ====================
       case 'lanca_foguetes':
         // RPG-7: narrow tube with rear flare cone, wooden middle heatguard, huge conical warhead front!
@@ -751,6 +787,85 @@ export const WeaponSilhouette: React.FC<WeaponSilhouetteProps> = ({ weapon, acti
             <rect x="14" y="6.5" width="34" height="2.6" fill={mid} />
             <rect x="26" y="-9" width="4" height="19" fill={dark} />
             <rect x="40" y="-9" width="4" height="19" fill={dark} />
+          </g>
+        );
+
+      case 'lanca_chamas':
+        return (
+          <g>
+            <path d="M-40,-4 L-18,-8 L20,-8 L36,-4 L36,2 L20,4 L-14,4 L-18,14 L-25,14 L-21,4 L-40,7 Z" fill={body} />
+            <rect x="-6" y="4" width="18" height="11" rx="3" fill={dark} />
+            <circle cx="40" cy="-1" r="4.5" fill={mid} />
+          </g>
+        );
+
+      // ==================== ARREMESSÁVEIS (7) ====================
+      case 'bomba_adesiva':
+        return (
+          <g>
+            <rect x="-16" y="-11" width="32" height="22" rx="3" fill={body} />
+            <rect x="-11" y="-6" width="12" height="12" rx="1.5" fill={dark} />
+            <circle cx="8" cy="-3" r="3" fill={mid} />
+            <line x1="12" y1="-11" x2="14" y2="-20" stroke={mid} strokeWidth="2.4" />
+          </g>
+        );
+
+      case 'granada_fragmentacao':
+        return (
+          <g>
+            <ellipse cx="0" cy="3" rx="13" ry="15" fill={body} />
+            <rect x="-5" y="-16" width="10" height="6" rx="1" fill={dark} />
+            <path d="M5,-14 L13,-8 L11,2" fill="none" stroke={mid} strokeWidth="2.4" />
+            <line x1="-11" y1="3" x2="11" y2="3" stroke={dark} strokeWidth="2" />
+            <line x1="0" y1="-10" x2="0" y2="16" stroke={dark} strokeWidth="2" />
+          </g>
+        );
+
+      case 'granada_fumaca':
+        return (
+          <g>
+            <rect x="-9" y="-14" width="18" height="28" rx="3" fill={body} />
+            <rect x="-9" y="-4" width="18" height="8" fill={mid} />
+            <rect x="-5" y="-19" width="10" height="5" fill={dark} />
+            <circle cx="8" cy="-16" r="3.5" fill="none" stroke={mid} strokeWidth="2" />
+          </g>
+        );
+
+      case 'mina_proximidade':
+        return (
+          <g>
+            <ellipse cx="0" cy="6" rx="20" ry="7" fill={body} />
+            <ellipse cx="0" cy="1" rx="14" ry="5" fill={dark} />
+            <circle cx="0" cy="-2" r="4" fill={mid} />
+          </g>
+        );
+
+      case 'coquetel_molotov':
+        return (
+          <g>
+            <path d="M-9,-2 L-5,-12 L5,-12 L9,-2 L9,15 L-9,15 Z" fill={body} />
+            <rect x="-8" y="3" width="16" height="10" fill={mid} />
+            <path d="M0,-12 Q6,-18 2,-23 Q-4,-19 0,-12 Z" fill={mid} />
+          </g>
+        );
+
+      case 'granada_pem':
+        return (
+          <g>
+            <rect x="-10" y="-14" width="20" height="28" rx="5" fill={body} />
+            <rect x="-12" y="-6" width="24" height="12" rx="2" fill={dark} />
+            <circle cx="0" cy="0" r="4" fill={mid} />
+          </g>
+        );
+
+      case 'granada_cacho':
+        return (
+          <g>
+            <circle cx="0" cy="3" r="14" fill={body} />
+            <circle cx="-7" cy="2" r="4" fill={dark} />
+            <circle cx="7" cy="2" r="4" fill={dark} />
+            <circle cx="0" cy="9" r="4" fill={dark} />
+            <rect x="-5" y="-15" width="10" height="5" fill={dark} />
           </g>
         );
 

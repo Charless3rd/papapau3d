@@ -47,6 +47,7 @@ import {
   PhaseBannerInfo,
   PublicRoomInfo,
   RankEntry,
+  REGULAR_WEAPON_MAX_INDEX,
   RemoteTagLabel,
   RoomTier,
   RoomVisibility,
@@ -158,6 +159,9 @@ const INITIAL_HUD: HudSnapshot = {
     hitmarker: { active: false, kill: false },
     crosshairBloom: 0,
     frozenCursor: null,
+    cursorReleased: false,
+    activeStickyCount: 0,
+    activeMineCount: 0,
     fps: 60,
     globalTheme: null,
   multiplayer: {
@@ -1166,6 +1170,8 @@ export default function App() {
           onDismissPhasePrompt={() => engineRef.current?.dismissPhasePrompt()}
           onOpenPhasePrompt={() => engineRef.current?.openPhasePrompt()}
           onDashOrFire={() => engineRef.current?.triggerDash()}
+          onDetonateSticky={() => engineRef.current?.detonateStickyBombs()}
+          onToggleCursorRelease={() => engineRef.current?.toggleCursorRelease()}
           onSendChat={(text) => engineRef.current?.sendChatMessage(text)}
           onClearNetError={() => engineRef.current?.clearNetError()}
           onTouchMove={(dx, dy, active, firing, aimDx, aimDy, aimActive) =>
@@ -1290,12 +1296,12 @@ export default function App() {
           </div>
 
           <div className="w-full max-w-md sm:max-w-lg [@media(max-height:520px)]:max-w-2xl lg:max-w-5xl flex flex-col lg:flex-row lg:items-stretch justify-center gap-3.5 my-auto pointer-events-auto">
-            <div className="w-full lg:w-[465px] shrink-0 theme-surface backdrop-blur-md border-2 rounded-2xl sm:rounded-3xl p-2.5 sm:p-4 [@media(max-height:520px)]:p-2 text-center flex flex-col justify-center">
+            <div className="w-full lg:w-[468px] shrink-0 theme-surface backdrop-blur-xl border rounded-2xl p-3.5 sm:p-5 [@media(max-height:520px)]:p-2.5 text-center flex flex-col justify-center">
             {/* Bespoke SVG Title Lockup */}
-            <div className="[@media(max-height:520px)]:flex [@media(max-height:520px)]:items-center [@media(max-height:520px)]:justify-between [@media(max-height:520px)]:gap-3 [@media(max-height:520px)]:mb-1">
+            <div className="[@media(max-height:520px)]:flex [@media(max-height:520px)]:items-center [@media(max-height:520px)]:justify-between [@media(max-height:520px)]:gap-3 [@media(max-height:520px)]:mb-1.5">
               <svg
                 viewBox="0 0 360 72"
-                className="w-full max-w-[165px] sm:max-w-[215px] [@media(max-height:520px)]:max-w-[138px] mx-auto [@media(max-height:520px)]:mx-0 mb-0.5 [@media(max-height:520px)]:mb-0 shrink-0"
+                className="w-full max-w-[180px] sm:max-w-[225px] [@media(max-height:520px)]:max-w-[140px] mx-auto [@media(max-height:520px)]:mx-0 mb-1 [@media(max-height:520px)]:mb-0 shrink-0"
                 aria-label="Papa-Pau 3D"
               >
                 <defs>
@@ -1318,15 +1324,15 @@ export default function App() {
                 </text>
               </svg>
               <p
-                className="h-[16px] w-[429px] border-[#332d87] text-[#60b1ff] font-semibold text-[11px] sm:text-xs mb-1.5 sm:mb-2 [@media(max-height:520px)]:mb-0 [@media(max-height:520px)]:text-right"
+                className="w-full text-zinc-300 font-medium text-[11px] sm:text-xs mb-2.5 [@media(max-height:520px)]:mb-0 [@media(max-height:520px)]:text-right leading-snug"
                 style={activeThemeDef ? { color: activeThemeDef.ui.secondaryHex } : undefined}
               >
-                {activeThemeDef?.ui.tagline ?? `Solo 20 Fases · Arena Aberta · 59 Armas & ${SKIN_CATALOG.length} Skins`}
+                {activeThemeDef?.ui.tagline ?? `Solo 20 Fases · Arena Aberta · ${REGULAR_WEAPON_MAX_INDEX + 1} Armas & ${SKIN_CATALOG.length} Skins`}
               </p>
             </div>
 
             {!authChecked ? (
-              <div className="theme-card border rounded-2xl p-5 text-sm text-zinc-300">
+              <div className="theme-card border rounded-xl p-5 text-sm text-zinc-300">
                 Verificando sessão salva...
               </div>
             ) : !authUser ? (
@@ -1663,17 +1669,13 @@ export default function App() {
               />
             </div>
           </div>
-
-          <div className="hidden sm:block [@media(max-height:520px)]:hidden theme-surface backdrop-blur-md border rounded-xl px-4 py-1.5 text-xs text-zinc-200 text-center shrink-0">
-            WASD Mover · Espaço Pular · Clique Esquerdo Atirar / Ataque Leve (Kratos) · Shift Pesado (Kratos) / Bote · Q-U Habilidades (Solo) · Q/E/R/F Rúnicos (Kratos) · Teclas Configuráveis
-          </div>
         </div>
       )}
 
       {/* Game Over Modal */}
       {hud.status === 'GAMEOVER' && (
-        <div className="fixed inset-0 bg-zinc-950/85 backdrop-blur-sm flex items-center justify-center p-4 z-30">
-          <div className="max-w-md w-full theme-surface border-2 border-red-500/80 rounded-3xl p-6 sm:p-8 text-center shadow-2xl">
+        <div className="fixed inset-0 bg-zinc-950/78 backdrop-blur-md flex items-center justify-center p-4 z-30">
+          <div className="max-w-md w-full theme-surface border border-red-500/45 rounded-2xl p-6 sm:p-7 text-center shadow-2xl">
             <h2 className="font-game text-3xl sm:text-4xl text-red-400 mb-1">
               Papa-Pau Parado!
             </h2>
@@ -1682,7 +1684,7 @@ export default function App() {
             </p>
 
             <div className="grid grid-cols-3 gap-2.5 mb-6">
-              <div className="theme-card border rounded-2xl p-3">
+              <div className="theme-card border rounded-xl p-3">
                 <div className="text-[11px] text-zinc-400 font-semibold">Tamanho Máx.</div>
                 <div
                   className="font-num text-xl font-bold text-amber-400 mt-1"
@@ -1691,7 +1693,7 @@ export default function App() {
                   {hud.meters >= 1000 ? `${Math.round(hud.meters)}m` : `${hud.meters.toFixed(1)}m`}
                 </div>
               </div>
-              <div className="theme-card border rounded-2xl p-3">
+              <div className="theme-card border rounded-xl p-3">
                 <div className="text-[11px] text-zinc-400 font-semibold">Devorados</div>
                 <div
                   className="font-num text-xl font-bold text-emerald-400 mt-1"
@@ -1700,7 +1702,7 @@ export default function App() {
                   {hud.eaten}
                 </div>
               </div>
-              <div className="theme-card border rounded-2xl p-3">
+              <div className="theme-card border rounded-xl p-3">
                 <div className="text-[11px] text-zinc-400 font-semibold">Eliminados</div>
                 <div className="font-num text-xl font-bold text-red-400 mt-1">
                   {hud.kills}
@@ -1711,13 +1713,13 @@ export default function App() {
             <div className="flex gap-2.5">
               <button
                 onClick={handleStart}
-                className="btn-arcade flex-1 py-3.5 rounded-2xl font-game text-xl font-bold cursor-pointer"
+                className="btn-arcade flex-1 py-3 rounded-xl font-game text-lg font-bold cursor-pointer whitespace-nowrap"
               >
                 Jogar de Novo
               </button>
               <button
                 onClick={() => setShowRanking(true)}
-                className="theme-btn-secondary border-2 hover:brightness-110 px-4 rounded-2xl font-game text-sm flex items-center gap-1.5 cursor-pointer"
+                className="theme-btn-secondary border hover:brightness-110 px-4 rounded-xl font-game text-sm flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Trophy className="w-4 h-4" />
                 <span>Ranking</span>

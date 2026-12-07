@@ -5,7 +5,17 @@ export type WeaponCategory =
   | 'assault_rifles'
   | 'lmgs'
   | 'snipers'
-  | 'heavy';
+  | 'heavy'
+  | 'throwables';
+
+export type ThrowableKind =
+  | 'sticky'
+  | 'frag'
+  | 'smoke'
+  | 'mine'
+  | 'molotov'
+  | 'emp'
+  | 'cluster';
 
 export interface WeaponCategoryMeta {
   id: WeaponCategory;
@@ -22,6 +32,7 @@ export const WEAPON_CATEGORIES: WeaponCategoryMeta[] = [
   { id: 'lmgs', label: 'Metralhadoras Leves', shortLabel: 'M. Leves', accent: '#f472b6' },
   { id: 'snipers', label: 'Rifles de Precisão', shortLabel: 'Precisão', accent: '#a7f3d0' },
   { id: 'heavy', label: 'Armas Pesadas', shortLabel: 'Pesadas', accent: '#f43f5e' },
+  { id: 'throwables', label: 'Arremessáveis', shortLabel: 'Arremess.', accent: '#fb923c' },
 ];
 
 export type WeaponId =
@@ -42,7 +53,8 @@ export type WeaponId =
   | 'pistola_perico'
   | 'pistola_precisao'
   | 'up_n_atomizer'
-  // Submetralhadoras (7)
+  | 'pistola_plasma'
+  // Submetralhadoras (8)
   | 'micro_smg'
   | 'smg_mk2'
   | 'smg_assalto'
@@ -50,7 +62,8 @@ export type WeaponId =
   | 'mini_smg'
   | 'sufocante'
   | 'smg_tatica'
-  // Escopetas (9)
+  | 'smg_vetora'
+  // Escopetas (10)
   | 'escopeta_cano_serrado'
   | 'escopeta_pump_mk2'
   | 'escopeta_assalto'
@@ -60,6 +73,7 @@ export type WeaponId =
   | 'escopeta_tambor'
   | 'escopeta_combate'
   | 'mosquete'
+  | 'escopeta_termica'
   // Rifles de assalto (11)
   | 'rifle_assalto_mk2'
   | 'carabina_mk2'
@@ -76,12 +90,13 @@ export type WeaponId =
   | 'metralhadora'
   | 'metralhadora_combate_mk2'
   | 'arauto_infernal'
-  // Rifles de precisão (4)
+  // Rifles de precisão (5)
   | 'rifle_precisao'
   | 'rifle_precisao_pesado_mk2'
   | 'rifle_elite_mk2'
   | 'fuzil_precisao'
-  // Armas pesadas (9 + Admin Minigun)
+  | 'rifle_magnetico'
+  // Armas pesadas (10 + Admin Minigun)
   | 'lanca_foguetes'
   | 'lanca_granadas'
   | 'lanca_granadas_compacto'
@@ -91,6 +106,15 @@ export type WeaponId =
   | 'canhao_eletrico'
   | 'lanca_fogos_artificio'
   | 'lanca_pem_compacto'
+  | 'lanca_chamas'
+  // Arremessáveis (7)
+  | 'bomba_adesiva'
+  | 'granada_fragmentacao'
+  | 'granada_fumaca'
+  | 'mina_proximidade'
+  | 'coquetel_molotov'
+  | 'granada_pem'
+  | 'granada_cacho'
   | 'admin_minigun';
 
 export interface WeaponDef {
@@ -116,6 +140,11 @@ export interface WeaponDef {
   hitscan?: boolean;
   ballisticGravity?: number;
   airBurstDist?: number;
+  throwableKind?: ThrowableKind;
+  explosiveRadius?: number;
+  burnDuration?: number;
+  smokeDuration?: number;
+  flamePool?: boolean;
 }
 
 export const WEAPONS: WeaponDef[] = [
@@ -325,8 +354,22 @@ export const WEAPONS: WeaponDef[] = [
     radius: 0.82,
     life: 1.35,
   },
+  {
+    id: 'pistola_plasma',
+    name: 'Pistola de Plasma',
+    category: 'pistols',
+    cooldown: 0.24,
+    speed: 144,
+    damage: 74,
+    count: 1,
+    spread: 0.012,
+    color: '#38bdf8',
+    pierce: true,
+    radius: 0.52,
+    life: 1.45,
+  },
 
-  // === SUBMETRALHADORAS (7) ===
+  // === SUBMETRALHADORAS (8) ===
   {
     id: 'micro_smg',
     name: 'Micro SMG',
@@ -411,8 +454,20 @@ export const WEAPONS: WeaponDef[] = [
     color: '#22d3ee',
     radius: 0.42,
   },
+  {
+    id: 'smg_vetora',
+    name: 'SMG Vetora Tática',
+    category: 'smgs',
+    cooldown: 0.048,
+    speed: 126,
+    damage: 21,
+    count: 1,
+    spread: 0.032,
+    color: '#67e8f9',
+    radius: 0.41,
+  },
 
-  // === ESCOPETAS (9) ===
+  // === ESCOPETAS (10) ===
   {
     id: 'escopeta_cano_serrado',
     name: 'Escopeta de cano serrado',
@@ -531,6 +586,20 @@ export const WEAPONS: WeaponDef[] = [
     pierce: true,
     radius: 0.62,
     life: 1.55,
+  },
+  {
+    id: 'escopeta_termica',
+    name: 'Escopeta Térmica',
+    category: 'shotguns',
+    cooldown: 0.44,
+    speed: 96,
+    damage: 32,
+    count: 6,
+    spread: 0.22,
+    color: '#fb7185',
+    knockback: 18,
+    radius: 0.48,
+    life: 1.0,
   },
 
   // === RIFLES DE ASSALTO (11) ===
@@ -765,8 +834,23 @@ export const WEAPONS: WeaponDef[] = [
     radius: 0.54,
     life: 1.95,
   },
+  {
+    id: 'rifle_magnetico',
+    name: 'Rifle Gauss Magnético',
+    category: 'snipers',
+    cooldown: 0.82,
+    speed: 220,
+    damage: 218,
+    count: 1,
+    spread: 0.001,
+    color: '#38bdf8',
+    pierce: true,
+    emp: true,
+    radius: 0.58,
+    life: 2.1,
+  },
 
-  // === ARMAS PESADAS (9 + MINIGUN ADMIN) ===
+  // === ARMAS PESADAS (10 + MINIGUN ADMIN) ===
   {
     id: 'lanca_foguetes',
     name: 'Lança-foguetes',
@@ -901,6 +985,144 @@ export const WEAPONS: WeaponDef[] = [
     life: 1.35,
   },
   {
+    id: 'lanca_chamas',
+    name: 'Lança-Chamas Pesado',
+    category: 'heavy',
+    cooldown: 0.075,
+    speed: 52,
+    damage: 28,
+    count: 2,
+    spread: 0.16,
+    color: '#f97316',
+    flamePool: true,
+    burnDuration: 3.5,
+    radius: 0.72,
+    life: 0.52,
+  },
+
+  // === ARREMESSÁVEIS (7) ===
+  {
+    id: 'bomba_adesiva',
+    name: 'Bomba Adesiva C4',
+    category: 'throwables',
+    throwableKind: 'sticky',
+    cooldown: 0.36,
+    speed: 48,
+    damage: 245,
+    count: 1,
+    spread: 0.015,
+    color: '#f43f5e',
+    explosive: true,
+    explosiveRadius: 12.5,
+    ballisticGravity: 32,
+    radius: 0.65,
+    life: 999,
+  },
+  {
+    id: 'granada_fragmentacao',
+    name: 'Granada Fragmentada',
+    category: 'throwables',
+    throwableKind: 'frag',
+    cooldown: 0.52,
+    speed: 50,
+    damage: 195,
+    count: 1,
+    spread: 0.02,
+    color: '#84cc16',
+    explosive: true,
+    explosiveRadius: 11.5,
+    ballisticGravity: 34,
+    radius: 0.62,
+    life: 1.45,
+  },
+  {
+    id: 'granada_fumaca',
+    name: 'Granada de Fumaça',
+    category: 'throwables',
+    throwableKind: 'smoke',
+    cooldown: 0.65,
+    speed: 48,
+    damage: 12,
+    count: 1,
+    spread: 0.02,
+    color: '#94a3b8',
+    explosiveRadius: 13.5,
+    smokeDuration: 9.5,
+    ballisticGravity: 34,
+    radius: 0.62,
+    life: 1.3,
+  },
+  {
+    id: 'mina_proximidade',
+    name: 'Mina de Proximidade',
+    category: 'throwables',
+    throwableKind: 'mine',
+    cooldown: 0.55,
+    speed: 34,
+    damage: 230,
+    count: 1,
+    spread: 0.015,
+    color: '#f59e0b',
+    explosive: true,
+    explosiveRadius: 10.5,
+    ballisticGravity: 38,
+    radius: 0.72,
+    life: 45,
+  },
+  {
+    id: 'coquetel_molotov',
+    name: 'Coquetel Molotov',
+    category: 'throwables',
+    throwableKind: 'molotov',
+    cooldown: 0.58,
+    speed: 46,
+    damage: 96,
+    count: 1,
+    spread: 0.025,
+    color: '#fb923c',
+    flamePool: true,
+    burnDuration: 7.5,
+    explosiveRadius: 10,
+    ballisticGravity: 34,
+    radius: 0.62,
+    life: 2.2,
+  },
+  {
+    id: 'granada_pem',
+    name: 'Granada PEM Tática',
+    category: 'throwables',
+    throwableKind: 'emp',
+    cooldown: 0.6,
+    speed: 49,
+    damage: 145,
+    count: 1,
+    spread: 0.02,
+    color: '#38bdf8',
+    explosive: true,
+    emp: true,
+    explosiveRadius: 14.5,
+    ballisticGravity: 34,
+    radius: 0.62,
+    life: 1.35,
+  },
+  {
+    id: 'granada_cacho',
+    name: 'Granada de Cacho',
+    category: 'throwables',
+    throwableKind: 'cluster',
+    cooldown: 0.72,
+    speed: 46,
+    damage: 148,
+    count: 1,
+    spread: 0.02,
+    color: '#facc15',
+    explosive: true,
+    explosiveRadius: 9.5,
+    ballisticGravity: 34,
+    radius: 0.65,
+    life: 1.35,
+  },
+  {
     id: 'admin_minigun',
     name: 'Minigun Admin',
     category: 'heavy',
@@ -934,6 +1156,14 @@ const PROJECTILE_LAUNCHER_IDS = new Set<WeaponId>([
   'lanca_misseis_teleguiado',
   'lanca_fogos_artificio',
   'lanca_pem_compacto',
+  'lanca_chamas',
+  'bomba_adesiva',
+  'granada_fragmentacao',
+  'granada_fumaca',
+  'mina_proximidade',
+  'coquetel_molotov',
+  'granada_pem',
+  'granada_cacho',
 ]);
 
 export function isHitscanFirearm(w: WeaponDef): boolean {

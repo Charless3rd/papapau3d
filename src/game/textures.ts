@@ -1829,6 +1829,161 @@ export function createThematicFloorTextures(
     ectx.closePath();
     ectx.stroke();
     hasEmissive = true;
+  } else if (themeId === 'grecia_olimpo') {
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let y = 0; y < 512; y += 64) {
+      for (let x = 0; x < 512; x += 64) {
+        ctx.fillStyle = ((x + y) / 64) % 2 === 0 ? '#f1f5f9' : '#e2e8f0';
+        ctx.fillRect(x + 2, y + 2, 60, 60);
+      }
+    }
+    // Subtle marble veining
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 18; i++) {
+      ctx.beginPath();
+      ctx.moveTo(rnd() * 512, rnd() * 512);
+      ctx.quadraticCurveTo(rnd() * 512, rnd() * 512, rnd() * 512, rnd() * 512);
+      ctx.stroke();
+    }
+    // Gold Greek key border & Olympus lightning medallion
+    ctx.strokeStyle = '#eab308';
+    ectx.strokeStyle = '#facc15';
+    ctx.lineWidth = 6;
+    ectx.lineWidth = 3;
+    ctx.strokeRect(18, 18, 476, 476);
+    ectx.strokeRect(18, 18, 476, 476);
+    ctx.beginPath();
+    ctx.arc(256, 256, 74, 0, Math.PI * 2);
+    ctx.stroke();
+    ectx.beginPath();
+    ectx.arc(256, 256, 74, 0, Math.PI * 2);
+    ectx.stroke();
+    hasEmissive = true;
+  } else if (themeId === 'mitologia_nordica') {
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let y = 0; y < 512; y += 64) {
+      for (let x = 0; x < 512; x += 64) {
+        ctx.fillStyle = ((x + y) / 64) % 2 === 0 ? '#1e293b' : '#172133';
+        ctx.fillRect(x + 3, y + 3, 58, 58);
+      }
+    }
+    // Frosted snow dust + glowing Bifrost cyan/violet runes
+    ctx.strokeStyle = '#38bdf8';
+    ectx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 3.5;
+    ectx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(256, 256, 86, 0, Math.PI * 2);
+    ctx.stroke();
+    ectx.beginPath();
+    ectx.arc(256, 256, 86, 0, Math.PI * 2);
+    ectx.stroke();
+    for (let r = 0; r < 8; r++) {
+      const a = (Math.PI * 2 * r) / 8;
+      const rx = 256 + Math.cos(a) * 140;
+      const ry = 256 + Math.sin(a) * 140;
+      ctx.strokeStyle = r % 2 === 0 ? '#38bdf8' : '#a78bfa';
+      ectx.strokeStyle = r % 2 === 0 ? '#38bdf8' : '#a78bfa';
+      ctx.beginPath();
+      ctx.moveTo(rx - 8, ry - 12);
+      ctx.lineTo(rx, ry + 12);
+      ctx.lineTo(rx + 8, ry - 12);
+      ctx.stroke();
+      ectx.beginPath();
+      ectx.moveTo(rx - 8, ry - 12);
+      ectx.lineTo(rx, ry + 12);
+      ectx.lineTo(rx + 8, ry - 12);
+      ectx.stroke();
+    }
+    hasEmissive = true;
+  } else if (themeId === 'roma_imperio') {
+    ctx.fillStyle = '#b08968';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let y = 0; y < 512; y += 64) {
+      for (let x = 0; x < 512; x += 64) {
+        ctx.fillStyle = ((x + y) / 64) % 2 === 0 ? '#c29b78' : '#a47e5e';
+        ctx.fillRect(x + 2, y + 2, 60, 60);
+      }
+    }
+    ctx.strokeStyle = '#991b1b';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(20, 20, 472, 472);
+    ctx.strokeStyle = '#facc15';
+    ectx.strokeStyle = '#f97316';
+    ctx.lineWidth = 4;
+    ectx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(256, 256, 70, 0, Math.PI * 2);
+    ctx.stroke();
+    ectx.beginPath();
+    ectx.arc(256, 256, 70, 0, Math.PI * 2);
+    ectx.stroke();
+    hasEmissive = true;
+  } else if (themeId === 'steampunk_vapor') {
+    ctx.fillStyle = '#291a0d';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let y = 0; y < 512; y += 128) {
+      for (let x = 0; x < 512; x += 128) {
+        ctx.fillStyle = ((x + y) / 128) % 2 === 0 ? '#3b2412' : '#2e1c0e';
+        ctx.fillRect(x + 4, y + 4, 120, 120);
+        ctx.strokeStyle = '#b45309';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(x + 4, y + 4, 120, 120);
+      }
+    }
+    ctx.strokeStyle = '#22d3ee';
+    ectx.strokeStyle = '#22d3ee';
+    ctx.lineWidth = 4;
+    ectx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(256, 256, 68, 0, Math.PI * 2);
+    ctx.stroke();
+    ectx.beginPath();
+    ectx.arc(256, 256, 68, 0, Math.PI * 2);
+    ectx.stroke();
+    hasEmissive = true;
+  } else if (themeId === 'atlantida_abismo') {
+    ctx.fillStyle = '#042f2e';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let y = 0; y < 512; y += 64) {
+      for (let x = 0; x < 512; x += 64) {
+        ctx.fillStyle = ((x + y) / 64) % 2 === 0 ? '#0f4c4a' : '#083a39';
+        ctx.fillRect(x + 3, y + 3, 58, 58);
+      }
+    }
+    ctx.strokeStyle = '#2dd4bf';
+    ectx.strokeStyle = '#5eead4';
+    ctx.lineWidth = 3.5;
+    ectx.lineWidth = 3;
+    [54, 118, 186].forEach((rad) => {
+      ctx.beginPath();
+      ctx.arc(256, 256, rad, 0, Math.PI * 2);
+      ctx.stroke();
+      ectx.beginPath();
+      ectx.arc(256, 256, rad, 0, Math.PI * 2);
+      ectx.stroke();
+    });
+    hasEmissive = true;
+  } else if (themeId === 'era_medieval') {
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let y = 0; y < 512; y += 48) {
+      for (let x = 0; x < 512; x += 64) {
+        const ox = (Math.floor(y / 48) % 2) * 32;
+        ctx.fillStyle = ((x + y) % 96 === 0) ? '#475569' : '#3f4c5e';
+        ctx.fillRect((x + ox) % 512 + 2, y + 2, 58, 42);
+      }
+    }
+    ctx.strokeStyle = '#f97316';
+    ectx.strokeStyle = '#f97316';
+    ctx.lineWidth = 3;
+    ectx.lineWidth = 3;
+    ctx.strokeRect(24, 24, 464, 464);
+    ectx.strokeRect(24, 24, 464, 464);
+    hasEmissive = true;
   } else {
     // eclipse
     ctx.fillStyle = '#09090b';

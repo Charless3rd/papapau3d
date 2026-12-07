@@ -18,6 +18,7 @@ import type {
   RoomTier,
   RoomVisibility,
   SkinId,
+  ThrowableKind,
 } from './types';
 
 export interface RoomJoinedPayload {
@@ -61,6 +62,7 @@ export interface NetCallbacks {
     boss?: NetBossState | null,
   ) => void;
   onProjectile: (proj: NetProjectileEvent) => void;
+  onDetonateSticky?: (ownerId: string, x?: number, z?: number) => void;
   onDamaged: (hp: number, damage: number, byName: string) => void;
   onBlocked: (x: number, z: number, reason?: string) => void;
   onEliminated: (victimId: string, victimName: string, killerId: string, killerName: string, killerMeters: number) => void;
@@ -212,6 +214,13 @@ export class MultiplayerClient {
           break;
         case 'net:projectile':
           this.callbacks.onProjectile(msg as unknown as NetProjectileEvent);
+          break;
+        case 'net:detonate_sticky':
+          this.callbacks.onDetonateSticky?.(
+            String(msg.ownerId || ''),
+            typeof msg.x === 'number' ? msg.x : undefined,
+            typeof msg.z === 'number' ? msg.z : undefined,
+          );
           break;
         case 'net:damaged':
           this.callbacks.onDamaged(
@@ -431,10 +440,18 @@ export class MultiplayerClient {
     homing?: boolean;
     kratosWeapon?: KratosWeaponId;
     kratosLevel?: number;
+    throwableKind?: ThrowableKind;
+    explosiveRadius?: number;
+    burnDuration?: number;
+    smokeDuration?: number;
     radius: number;
     life: number;
   }): void {
     this.send({ type: 'combat:shoot', ...proj });
+  }
+
+  public sendDetonateSticky(): void {
+    this.send({ type: 'combat:detonate_sticky' });
   }
 
   public sendHit(targetId: string, damage: number, kind: 'chomp' | 'weapon'): void {

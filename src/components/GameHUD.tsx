@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Backpack,
+  Bomb,
   Bot,
   Camera,
   ChevronDown,
@@ -102,6 +103,8 @@ interface GameHUDProps {
   onDismissPhasePrompt: () => void;
   onOpenPhasePrompt: () => void;
   onDashOrFire: () => void;
+  onDetonateSticky?: () => void;
+  onToggleCursorRelease?: () => void;
   onSendChat: (text: string) => void;
   onClearNetError?: () => void;
   onTouchMove: (
@@ -202,6 +205,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onDismissPhasePrompt,
   onOpenPhasePrompt,
   onDashOrFire,
+  onDetonateSticky,
+  onToggleCursorRelease,
   onSendChat,
   onClearNetError,
   onTouchMove,
@@ -478,6 +483,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       : graphicsSettings.crosshairSize === 'large'
         ? 1.28
         : 1.0;
+  const hudScale = graphicsSettings.hudScale ?? 1;
+  const effectiveBloom = graphicsSettings.showCrosshairBloom === false ? 0 : (hud.crosshairBloom ?? 0);
+  const equippedWeapon = WEAPONS[hud.weaponIndex];
+  const showStickyDetonator =
+    isArmed &&
+    !hud.isKratos &&
+    (hud.activeStickyCount > 0 || equippedWeapon?.throwableKind === 'sticky');
 
   return (
     <>
@@ -560,8 +572,20 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
+      {/* Smoke Grenade Obscured Fog Overlay */}
+      {hud.smokeObscured && (
+        <div
+          className="fixed inset-0 pointer-events-none z-[12] transition-opacity duration-300"
+          style={{
+            background:
+              'radial-gradient(circle at 50% 50%, rgba(148,163,184,0.42) 0%, rgba(100,116,139,0.74) 70%, rgba(51,65,85,0.88) 100%)',
+            backdropFilter: 'blur(3px)',
+          }}
+        />
+      )}
+
       {/* Non-Sniper 1st-Person Advanced ADS Vignette */}
-      {hud.adsActive && !hud.isSniperScoped && (
+      {hud.adsActive && !hud.isSniperScoped && graphicsSettings.screenFlashFx !== false && (
         <div
           className="fixed inset-0 pointer-events-none z-10"
           style={{
@@ -571,9 +595,24 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       )}
       {soloPaused && (
         <div className="fixed top-2 left-1/2 -translate-x-1/2 z-[60] pointer-events-none">
-          <div className="bg-amber-500/95 border border-amber-300 text-zinc-950 font-game text-[11px] font-bold px-3 py-0.5 rounded-full shadow-lg tracking-wide">
+          <div className="bg-amber-400/95 border border-amber-200/80 text-zinc-950 font-game text-[11px] font-bold px-3 py-0.5 rounded-full shadow-lg tracking-wide">
             JOGO PAUSADO · MODO SOLO
           </div>
+        </div>
+      )}
+      {hud.cursorReleased && !soloPaused && !vp.isTouchDevice && (
+        <div className="fixed top-2.5 left-1/2 -translate-x-1/2 z-[55] pointer-events-auto">
+          <button
+            type="button"
+            onClick={() => onToggleCursorRelease?.()}
+            className="theme-surface hover:brightness-110 border border-sky-400/60 text-sky-200 font-game text-[11px] px-3 py-1 rounded-xl shadow-lg flex items-center gap-1.5 cursor-pointer transition active:scale-95"
+            title="Clique ou pressione a tecla configurada para travar o cursor de volta na câmera"
+          >
+            <span>Cursor solto</span>
+            <span className="font-mono text-[10px] bg-sky-500/20 border border-sky-400/40 text-sky-300 px-1.5 py-0.2 rounded">
+              {formatKeyCodeLabel(kb.toggleCursor)}
+            </span>
+          </button>
         </div>
       )}
       {/* Top Perimeter Bar */}
@@ -587,6 +626,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       >
         {/* Top-Left: Size / Kills + Room Badge + Mobile Chat Toggle */}
         <div
+          style={hudScale !== 1 ? { transform: `scale(${hudScale})`, transformOrigin: 'top left' } : undefined}
           className={`flex flex-col gap-1 min-w-0 ${
             vp.isCompact
               ? vp.isLandscape
@@ -596,7 +636,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           } shrink-0`}
         >
           <div
-            className={`theme-surface backdrop-blur-md border rounded-2xl ${
+            className={`theme-surface backdrop-blur-xl border rounded-2xl ${
               vp.isShortLandscape
                 ? 'px-2 py-1 gap-1.5'
                 : vp.isCompact
@@ -803,8 +843,41 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
 
         {/* Top-Right: Weapon Switcher + Desktop Controls OR Compact Icon Menu */}
-        <div className="flex flex-col items-end gap-1.5 shrink-0 min-w-0">
+        <div
+          style={hudScale !== 1 ? { transform: `scale(${hudScale})`, transformOrigin: 'top right' } : undefined}
+          className="flex flex-col items-end gap-1.5 shrink-0 min-w-0"
+        >
           <div className="flex items-center gap-1 sm:gap-1.5 pointer-events-auto justify-end relative">
+            {showStickyDetonator && !vp.isCompact && (
+              <button
+                type="button"
+                {...instantActionProps(() => onDetonateSticky?.())}
+                disabled={hud.activeStickyCount === 0}
+                className={`rounded-xl px-2.5 py-2 font-game text-xs flex items-center gap-1.5 border transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
+                  hud.activeStickyCount > 0
+                    ? 'bg-orange-500/25 hover:bg-orange-500/40 border-orange-400 text-orange-100 shadow-lg'
+                    : 'theme-surface opacity-55 text-zinc-400 cursor-default'
+                }`}
+                title={`Detonar todas as Bombas Adesivas C4 (${formatKeyCodeLabel(kb.detonateSticky)})`}
+              >
+                <Bomb className="w-3.5 h-3.5 text-orange-300 shrink-0" />
+                <span>Detonar C4</span>
+                <span className="font-num font-bold text-amber-300">
+                  {hud.activeStickyCount}
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-zinc-950/75 text-[10px] font-num border border-white/15">
+                  {formatKeyCodeLabel(kb.detonateSticky)}
+                </span>
+              </button>
+            )}
+            {hud.activeMineCount > 0 && !hud.isKratos && !vp.isCompact && (
+              <div
+                className="theme-surface border rounded-xl px-2 py-1.5 text-[11px] font-num font-bold text-emerald-300 whitespace-nowrap shrink-0"
+                title="Minas de Proximidade armadas no mapa"
+              >
+                Minas: {hud.activeMineCount}
+              </div>
+            )}
             {isArmed && (
               <div className="relative flex items-center min-w-0">
                 <button
@@ -1028,8 +1101,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   <Crown className="w-4 h-4 text-rose-400" />
                   <span className="font-game text-xs text-rose-300">Admin</span>
                   {freeAdminActive && !hud.adminUnlocked && !hud.ownerUnlocked && (
-                    <span className="bg-rose-500 text-white text-[9px] font-bold px-1 rounded animate-pulse">
-                      FREE!
+                    <span className="bg-rose-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded">
+                      FREE
                     </span>
                   )}
                 </button>
@@ -1104,13 +1177,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             )}
           </div>
 
-          {isMp && hud.multiplayer.killFeed.length > 0 && !vp.isCompact && (
+          {isMp && graphicsSettings.showKillFeed !== false && hud.multiplayer.killFeed.length > 0 && !vp.isCompact && (
             <div className="flex flex-col items-end gap-1 max-w-[240px]">
               {hud.multiplayer.killFeed.slice(0, 4).map((ev) => (
                 <div
                   key={ev.id}
                   style={{ color: ev.color }}
-                  className="bg-zinc-950/85 border border-zinc-800 rounded-lg px-2.5 py-1 text-[11px] font-semibold truncate max-w-full shadow"
+                  className="bg-zinc-950/78 backdrop-blur-md border border-white/10 rounded-lg px-2.5 py-1 text-[11px] font-semibold truncate max-w-full shadow"
                 >
                   {ev.text}
                 </div>
@@ -1139,7 +1212,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 } rounded-full transition-transform duration-75`}
                 style={{
                   borderColor: resolvedCrosshairColor,
-                  transform: `scale(${1 + Math.min(0.65, (hud.crosshairBloom ?? 0) * 0.55)})`,
+                  transform: `scale(${1 + Math.min(0.65, effectiveBloom * 0.55)})`,
                   boxShadow: `0 0 10px ${resolvedCrosshairColor}55, inset 0 0 6px rgba(0,0,0,0.65)`,
                 }}
               />
@@ -1151,7 +1224,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   className="absolute -top-3 w-[2.5px] h-3 rounded-full transition-transform duration-75"
                   style={{
                     backgroundColor: resolvedCrosshairColor,
-                    transform: `translateY(${-Math.round((hud.crosshairBloom ?? 0) * 12)}px)`,
+                    transform: `translateY(${-Math.round(effectiveBloom * 12)}px)`,
                     boxShadow: '0 0 3px #000, 0 0 6px rgba(0,0,0,0.9)',
                   }}
                 />
@@ -1159,7 +1232,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   className="absolute -bottom-3 w-[2.5px] h-3 rounded-full transition-transform duration-75"
                   style={{
                     backgroundColor: resolvedCrosshairColor,
-                    transform: `translateY(${Math.round((hud.crosshairBloom ?? 0) * 12)}px)`,
+                    transform: `translateY(${Math.round(effectiveBloom * 12)}px)`,
                     boxShadow: '0 0 3px #000, 0 0 6px rgba(0,0,0,0.9)',
                   }}
                 />
@@ -1167,7 +1240,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   className="absolute -left-3 h-[2.5px] w-3 rounded-full transition-transform duration-75"
                   style={{
                     backgroundColor: resolvedCrosshairColor,
-                    transform: `translateX(${-Math.round((hud.crosshairBloom ?? 0) * 12)}px)`,
+                    transform: `translateX(${-Math.round(effectiveBloom * 12)}px)`,
                     boxShadow: '0 0 3px #000, 0 0 6px rgba(0,0,0,0.9)',
                   }}
                 />
@@ -1175,7 +1248,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   className="absolute -right-3 h-[2.5px] w-3 rounded-full transition-transform duration-75"
                   style={{
                     backgroundColor: resolvedCrosshairColor,
-                    transform: `translateX(${Math.round((hud.crosshairBloom ?? 0) * 12)}px)`,
+                    transform: `translateX(${Math.round(effectiveBloom * 12)}px)`,
                     boxShadow: '0 0 3px #000, 0 0 6px rgba(0,0,0,0.9)',
                   }}
                 />
@@ -1491,6 +1564,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
       {/* Bottom Dock: Boss HP + Runics/Skills + Player HP/Stage (Strictly centered between touch pads in landscape) */}
       <div
+        style={{
+          opacity: graphicsSettings.hudOpacity,
+          ...(hudScale !== 1 ? { transform: `translateX(-50%) scale(${hudScale})`, transformOrigin: 'bottom center' } : {}),
+        }}
         className={`fixed ${
           showTouchControls && vp.isLandscape
             ? 'bottom-1.5 w-auto max-w-[calc(100vw-16.5rem)]'
@@ -1499,7 +1576,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               : vp.isShortLandscape
                 ? 'bottom-1 w-auto max-w-[calc(100vw-11.5rem)]'
                 : 'bottom-1.5 sm:bottom-2.5 w-[95%] max-w-md sm:max-w-xl'
-        } left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1 sm:gap-1.5 pointer-events-none`}
+        } ${hudScale === 1 ? 'left-1/2 -translate-x-1/2' : 'left-1/2'} z-20 flex flex-col items-center gap-1 sm:gap-1.5 pointer-events-none`}
       >
         {hud.boss.active && (
           <div className="w-full bg-red-950/92 border-2 border-red-500/90 rounded-2xl px-2.5 py-1 sm:px-3.5 sm:py-2 shadow-xl">
@@ -2124,6 +2201,28 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       {hud.adsActive && (
                         <span className="absolute -top-1 -right-1 bg-emerald-400 text-zinc-950 font-num text-[8px] font-bold px-1 rounded-full leading-tight">
                           {hud.adsZoomMult.toFixed(1)}x
+                        </span>
+                      )}
+                    </button>
+                  )}
+                  {showStickyDetonator && (
+                    <button
+                      type="button"
+                      aria-label="Detonar Bomba Adesiva C4"
+                      title="Detonar C4"
+                      {...instantActionProps(() => onDetonateSticky?.())}
+                      className={`${
+                        vp.isShortLandscape ? 'w-8 h-8 rounded-lg' : vp.isTablet ? 'w-11 h-11 rounded-2xl' : 'w-10 h-10 rounded-xl'
+                      } relative border shadow-lg flex items-center justify-center active:scale-90 transition touch-manipulation ${
+                        hud.activeStickyCount > 0
+                          ? 'bg-orange-600/85 border-orange-300 text-white'
+                          : 'bg-zinc-950/85 border-orange-500/45 text-orange-300/75'
+                      }`}
+                    >
+                      <Bomb className={vp.isShortLandscape ? 'w-4 h-4' : 'w-[18px] h-[18px]'} />
+                      {hud.activeStickyCount > 0 && (
+                        <span className="absolute -top-1 -right-1 bg-amber-300 text-zinc-950 font-num text-[8px] font-bold px-1 rounded-full leading-tight">
+                          {hud.activeStickyCount}
                         </span>
                       )}
                     </button>

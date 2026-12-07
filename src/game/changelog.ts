@@ -18,6 +18,30 @@ export const CHANGELOG_CATEGORIES: ChangelogCategory[] = [
 
 export const GAME_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.11.0',
+    date: '07/12',
+    area: 'Combate',
+    title: 'Arremessáveis (C4 [G], Granadas, Fumaça, Mina & Molotov) + 5 Armas',
+    details:
+      'Nova categoria Arremessáveis na Roda de Armas (9 setores): Bomba Adesiva C4 (detone tudo com G ou botão no HUD como no GTA V!), Granada de Fragmentação, Granada de Fumaça tática, Mina de Proximidade, Coquetel Molotov, Granada PEM e Granada de Cacho — além de 5 armas inéditas: Pistola de Plasma, SMG Vetora, Escopeta Térmica, Rifle Magnético Gauss e Lança-Chamas.',
+  },
+  {
+    version: '2.11.0-T',
+    date: '07/12',
+    area: 'Temas',
+    title: '+6 Temas Globais Mitológicos & Históricos no Admin Abuse',
+    details:
+      'Novos temas globais completos com pisos procedurais, monumentos 3D e acessórios nos inimigos: Tema Grego (Olimpo), Tema Nórdico (Valhalla), Império Romano, Steampunk a Vapor, Atlântida Abissal e Era Medieval, além dos eventos Guerra de C4 e Chuva de Granadas.',
+  },
+  {
+    version: '2.11.0-U',
+    date: '07/12',
+    area: 'Sistema',
+    title: 'Interface Frosted Glass, +9 Opções em Config & Painéis Reorganizados',
+    details:
+      'Menu, HUD e modais reformulados em dark glass moderno. Configurações ganhou presets em 1 clique, Assistência de Mira, Corrida Automática, Sensibilidade ADS, Suavidade da Câmera, Escala da HUD, Som de Acerto, Kill Feed e Flash FX. Painéis Admin, Owner e Admin Abuse reorganizados com atalhos rápidos e filtros por categoria.',
+  },
+  {
     version: '2.10.3',
     date: '03/12',
     area: 'Combate',

@@ -40,6 +40,14 @@ export const ADMIN_SOLO_OPTIONS: PanelOptionDef[] = [
   { id: 'adm_s_equip_smg', label: 'Equipar SMG Tática', category: 'Combate', desc: 'Seleciona SMG tática (se armado).' },
   { id: 'adm_s_equip_shotgun', label: 'Equipar Escopeta', category: 'Combate', desc: 'Seleciona Escopeta de combate (se armado).' },
   { id: 'adm_s_equip_rifle', label: 'Equipar Rifle Militar', category: 'Combate', desc: 'Seleciona Rifle militar (se armado).' },
+  { id: 'adm_s_equip_plasma', label: 'Equipar Pistola Plasma', category: 'Combate', desc: 'Dispara projéteis de plasma concentrado.' },
+  { id: 'adm_s_equip_sticky', label: 'Equipar Bomba Adesiva C4', category: 'Arremessáveis', desc: 'Planta C4 em superfícies e detona com [G].' },
+  { id: 'adm_s_equip_frag', label: 'Equipar Granada Frag', category: 'Arremessáveis', desc: 'Granada de fragmentação tática.' },
+  { id: 'adm_s_equip_smoke', label: 'Equipar Granada Fumaça', category: 'Arremessáveis', desc: 'Cria cortina densa de fumaça tática.' },
+  { id: 'adm_s_equip_mine', label: 'Equipar Mina Proximidade', category: 'Arremessáveis', desc: 'Mina terrestre automática ao detectar inimigos.' },
+  { id: 'adm_s_equip_molotov', label: 'Equipar Coquetel Molotov', category: 'Arremessáveis', desc: 'Cria poça de fogo incendiária contínua.' },
+  { id: 'adm_s_detonate_c4', label: 'Detonar Todas C4 [G]', category: 'Arremessáveis', desc: 'Detona imediatamente todas as bombas adesivas.' },
+  { id: 'adm_s_clear_hazards', label: 'Limpar Minas, C4 e Fogo', category: 'Arremessáveis', desc: 'Remove arremessáveis e zonas do chão.' },
 
   // 3. Treino, Presas & Caixas (14)
   { id: 'adm_s_prey_5', label: 'Spawn +5 Presas', category: 'Treino', desc: 'Gera 5 presas variadas por perto.' },
@@ -152,11 +160,15 @@ export const ADMIN_MP_OPTIONS: PanelOptionDef[] = [
   { id: 'adm_m_all_rifles', label: 'Evento: Só Rifles', category: 'Armas', desc: 'Todos recebem rifles de assalto.' },
   { id: 'adm_m_all_lmgs', label: 'Evento: Metralhadoras', category: 'Armas', desc: 'Todos recebem metralhadoras leves.' },
   { id: 'adm_m_all_snipers', label: 'Evento: Só Snipers', category: 'Armas', desc: 'Duelo de rifles de precisão.' },
+  { id: 'adm_m_all_throwables', label: 'Evento: Só Arremessáveis', category: 'Armas', desc: 'Todos recebem granadas e explosivos táticos.' },
+  { id: 'adm_m_all_sticky', label: 'Evento: Guerra de C4 [G]', category: 'Armas', desc: 'Todos equipam Bomba Adesiva C4 estilo GTA V.' },
   { id: 'adm_m_self_pistol', label: 'Minha Arma: Pistola .50', category: 'Armas', desc: 'Equipa Pistola .50 em você.' },
   { id: 'adm_m_self_smg', label: 'Minha Arma: SMG Mk II', category: 'Armas', desc: 'Equipa SMG Mk II em você.' },
   { id: 'adm_m_self_shotgun', label: 'Minha Arma: Escopeta', category: 'Armas', desc: 'Equipa Escopeta de combate.' },
   { id: 'adm_m_self_rifle', label: 'Minha Arma: Carabina Mk II', category: 'Armas', desc: 'Equipa Carabina Mk II em você.' },
   { id: 'adm_m_self_sniper', label: 'Minha Arma: Rifle Precisão', category: 'Armas', desc: 'Equipa Rifle de precisão.' },
+  { id: 'adm_m_self_sticky', label: 'Minha Arma: Bomba C4', category: 'Armas', desc: 'Equipa Bomba Adesiva C4 em você.' },
+  { id: 'adm_m_self_molotov', label: 'Minha Arma: Molotov', category: 'Armas', desc: 'Equipa Coquetel Molotov em você.' },
 
   // 5. Atmosfera & Visual Local (12)
   { id: 'adm_m_sky_night', label: 'Visual: Noite Clássica', category: 'Visual 3D', desc: 'Restaura iluminação padrão.' },
@@ -211,6 +223,9 @@ export const OWNER_SOLO_OPTIONS: PanelOptionDef[] = [
   { id: 'own_s_equip_heavy_sniper', label: 'Equipar Sniper Pesada Mk II', category: 'Arsenal', desc: 'Equipa sniper explosiva perfurante.' },
   { id: 'own_s_equip_fireworks', label: 'Equipar Lança-Fogos', category: 'Arsenal', desc: 'Equipa lançador de fogos de artifício.' },
   { id: 'own_s_equip_emp', label: 'Equipar Lança-PEM', category: 'Arsenal', desc: 'Equipa lançador PEM paralisante.' },
+  { id: 'own_s_equip_flamethrower', label: 'Equipar Lança-Chamas', category: 'Arsenal', desc: 'Equipa Lança-Chamas Pesado com fogo contínuo.' },
+  { id: 'own_s_equip_gauss', label: 'Equipar Rifle Gauss', category: 'Arsenal', desc: 'Equipa Rifle Gauss Magnético perfurante.' },
+  { id: 'own_s_equip_cluster', label: 'Equipar Granada Cacho', category: 'Arsenal', desc: 'Fragmenta em 5 sub-munições explosivas.' },
   { id: 'own_s_unlimited_dash', label: 'Tiro/Bote Turbo Infinito', category: 'Arsenal', desc: 'Cadência e bote sem espera.', toggleKey: 'unlimitedDash' },
 
   // 3. Tamanho Colossal & Física Extrema (10)
@@ -237,9 +252,11 @@ export const OWNER_SOLO_OPTIONS: PanelOptionDef[] = [
   { id: 'own_s_all_items', label: 'Kit Completo + Relíquias', category: 'Cataclismos', desc: 'Enche mochila com todos os itens.' },
   { id: 'own_s_rain_relics', label: 'Chuva de 20 Relíquias', category: 'Cataclismos', desc: 'Espalha 20 itens raros no mapa.' },
   { id: 'own_s_prey_horde', label: 'Horda +40 Presas', category: 'Cataclismos', desc: 'Gera 40 presas instantaneamente.' },
+  { id: 'own_s_c4_ring', label: 'Plantar Anel de 12 C4', category: 'Cataclismos', desc: 'Planta 12 bombas adesivas ao redor para detonar no [G]!' },
+  { id: 'own_s_minefield', label: 'Campo Minado (15 Minas)', category: 'Cataclismos', desc: 'Espalha 15 minas de proximidade ao redor.' },
   { id: 'own_s_clear_enemies', label: 'Limpar Inimigos & Chefões', category: 'Cataclismos', desc: 'Remove todos inimigos e bosses.' },
 
-  // 5. Controle de Fases 1–20 (12)
+  // 5. Controle de Fases 1–20 (13)
   { id: 'own_s_complete_obj', label: 'Completar Objetivo Atual', category: 'Fases', desc: 'Cumpre meta da fase atual na hora.' },
   { id: 'own_s_next_phase', label: 'Avançar Próxima Fase', category: 'Fases', desc: 'Salta imediatamente para fase seguinte.' },
   { id: 'own_s_jump_p1', label: 'Ir Fase 1 (Floresta)', category: 'Fases', desc: 'Entra direto na Fase 1.' },
@@ -248,6 +265,7 @@ export const OWNER_SOLO_OPTIONS: PanelOptionDef[] = [
   { id: 'own_s_jump_p4', label: 'Ir Fase 4 (Cayo Perico)', category: 'Fases', desc: 'Entra direto na Fase 4.' },
   { id: 'own_s_jump_p6', label: 'Ir Fase 6 (Orbital)', category: 'Fases', desc: 'Entra direto na Fase 6.' },
   { id: 'own_s_jump_p10', label: 'Ir Fase 10 (Tóquio Neon)', category: 'Fases', desc: 'Entra direto na Fase 10.' },
+  { id: 'own_s_jump_p12', label: 'Ir Fase 12 (Prisma)', category: 'Fases', desc: 'Entra direto na Fase 12.' },
   { id: 'own_s_jump_p15', label: 'Ir Fase 15 (Asteroides)', category: 'Fases', desc: 'Entra direto na Fase 15.' },
   { id: 'own_s_jump_p19', label: 'Ir Fase 19 (Caos)', category: 'Fases', desc: 'Entra direto na Fase 19.' },
   { id: 'own_s_jump_p20', label: 'Ir Fase 20 (Zeus)', category: 'Fases', desc: 'Entra direto no Trono de Zeus.' },
@@ -336,6 +354,10 @@ export const OWNER_MP_OPTIONS: PanelOptionDef[] = [
   { id: 'own_m_all_emp', label: 'Todos: Lança-PEM', category: 'Arsenal Global', desc: 'Duelo paralisante PEM.' },
   { id: 'own_m_all_snipers', label: 'Todos: Sniper Pesada Mk II', category: 'Arsenal Global', desc: 'Snipers explosivas para todos.' },
   { id: 'own_m_all_pistols', label: 'Todos: Pistola .50', category: 'Arsenal Global', desc: 'Duelo clássico de Pistola .50.' },
+  { id: 'own_m_all_sticky', label: 'Todos: Bomba Adesiva C4', category: 'Arsenal Global', desc: 'Guerra de C4 com detonação no [G]!' },
+  { id: 'own_m_all_flamethrower', label: 'Todos: Lança-Chamas', category: 'Arsenal Global', desc: 'Arena inteira em chamas contínuas!' },
+  { id: 'own_m_all_gauss', label: 'Todos: Rifle Gauss', category: 'Arsenal Global', desc: 'Duelo de rifles magnéticos PEM.' },
+  { id: 'own_m_all_cluster', label: 'Todos: Granada Cacho', category: 'Arsenal Global', desc: 'Chuva de granadas de fragmentação múltipla.' },
 
   // 6. Ações Exclusivas no Alvo + Moderação Total (12)
   { id: 'own_m_target_kick', label: 'Expulsar Alvo (30s)', category: 'Alvo Owner', desc: 'Remove o jogador da sala imediatamente.', requiresTarget: true },

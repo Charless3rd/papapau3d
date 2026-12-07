@@ -2207,6 +2207,15 @@ async function startServer(): Promise<void> {
             airBurstDist: clamp(Number(msg.airBurstDist ?? 0), 0, 120),
             tracerLen: clamp(Number(msg.tracerLen ?? 0), 0, 260),
             homing: Boolean(msg.homing),
+            ...(typeof msg.throwableKind === 'string' &&
+            ['sticky', 'frag', 'smoke', 'mine', 'molotov', 'emp', 'cluster'].includes(msg.throwableKind)
+              ? {
+                  throwableKind: msg.throwableKind,
+                  explosiveRadius: clamp(Number(msg.explosiveRadius ?? 8), 3, 24),
+                  burnDuration: clamp(Number(msg.burnDuration ?? 0), 0, 12),
+                  smokeDuration: clamp(Number(msg.smokeDuration ?? 0), 0, 14),
+                }
+              : {}),
             ...(kratosShoot
               ? {
                   kratosWeapon: sanitizeKratosWeapon(msg.kratosWeapon),
@@ -2215,6 +2224,21 @@ async function startServer(): Promise<void> {
               : {}),
             radius: clamp(Number(msg.radius), 0.12, 2.5),
             life: clamp(Number(msg.life), 0.04, 5.0),
+          },
+          actor.id,
+        );
+        return;
+      }
+
+      if (msg.type === 'combat:detonate_sticky') {
+        if (!actor.alive || Date.now() < actor.frozenUntil) return;
+        broadcastRoom(
+          room,
+          {
+            type: 'net:detonate_sticky',
+            ownerId: actor.id,
+            x: actor.x,
+            z: actor.z,
           },
           actor.id,
         );
@@ -2743,6 +2767,50 @@ async function startServer(): Promise<void> {
                 p.weaponIndex = wi;
                 sendJson(p.ws, { type: 'net:admin_sync', weaponIndex: wi, fxConfetti: true });
               }
+              break;
+            case 'ev_war_sticky':
+              room.fastRespawn = true;
+              setAllWeapon('bomba_adesiva');
+              break;
+            case 'ev_war_granadas':
+              room.fastRespawn = true;
+              for (const p of room.players.values()) {
+                const wi = pickRandomRegularWeaponByCategory('throwables');
+                p.weaponIndex = wi;
+                sendJson(p.ws, { type: 'net:admin_sync', weaponIndex: wi, fxConfetti: true });
+              }
+              break;
+            case 'ev_tema_grego':
+              applyGlobalThemeUpdate('grecia_olimpo', actor.name);
+              room.speedArena = true;
+              for (const p of room.players.values()) {
+                p.shieldActive = true;
+                sendJson(p.ws, { type: 'net:admin_sync', shieldActive: true, fxPulse: true });
+              }
+              break;
+            case 'ev_tema_nordico':
+              applyGlobalThemeUpdate('mitologia_nordica', actor.name);
+              room.lowGravity = true;
+              room.damageMult = 2.5;
+              break;
+            case 'ev_tema_roma':
+              applyGlobalThemeUpdate('roma_imperio', actor.name);
+              room.damageMult = 2.5;
+              grantLootBatch(14, ['relic_crown', 'medkit']);
+              break;
+            case 'ev_tema_steampunk':
+              applyGlobalThemeUpdate('steampunk_vapor', actor.name);
+              room.speedArena = true;
+              setAllWeapon('rifle_magnetico');
+              break;
+            case 'ev_tema_atlantida':
+              applyGlobalThemeUpdate('atlantida_abismo', actor.name);
+              room.lowGravity = true;
+              setAllWeapon('pistola_plasma');
+              break;
+            case 'ev_tema_medieval':
+              applyGlobalThemeUpdate('era_medieval', actor.name);
+              grantLootBatch(16, ['relic_crown', 'relic_fang', 'burger']);
               break;
             case 'ev_boss_lakers':
               spawnRoomBoss(room, 'own_m_boss_crow', actor.name);
@@ -3290,7 +3358,8 @@ async function startServer(): Promise<void> {
           case 'adm_m_all_shotguns':
           case 'adm_m_all_rifles':
           case 'adm_m_all_lmgs':
-          case 'adm_m_all_snipers': {
+          case 'adm_m_all_snipers':
+          case 'adm_m_all_throwables': {
             const catMap: Record<string, string> = {
               adm_m_all_pistols: 'pistols',
               adm_m_all_smgs: 'smgs',
@@ -3298,6 +3367,7 @@ async function startServer(): Promise<void> {
               adm_m_all_rifles: 'assault_rifles',
               adm_m_all_lmgs: 'lmgs',
               adm_m_all_snipers: 'snipers',
+              adm_m_all_throwables: 'throwables',
             };
             const cat = catMap[effectiveAction];
             for (const p of room.players.values()) {
@@ -3306,6 +3376,15 @@ async function startServer(): Promise<void> {
               sendJson(p.ws, { type: 'net:admin_sync', weaponIndex: wi });
             }
             broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `Admin iniciou modo de armas (${cat.replace('_', ' ')})!`, color: '#fde047' });
+            break;
+          }
+          case 'adm_m_all_sticky': {
+            const wi = pickWeaponIndexById('bomba_adesiva', 0);
+            for (const p of room.players.values()) {
+              p.weaponIndex = wi;
+              sendJson(p.ws, { type: 'net:admin_sync', weaponIndex: wi });
+            }
+            broadcastRoom(room, { type: 'room:feed', id: crypto.randomUUID(), text: `💣 ${actor.name} iniciou Guerra de Bombas Adesivas (C4)!`, color: '#f97316' });
             break;
           }
           case 'adm_m_self_pistol': {
@@ -3334,6 +3413,18 @@ async function startServer(): Promise<void> {
           }
           case 'adm_m_self_sniper': {
             const wi = pickWeaponIndexById('rifle_precisao', 46);
+            actor.weaponIndex = wi;
+            sendJson(actor.ws, { type: 'net:admin_sync', weaponIndex: wi });
+            break;
+          }
+          case 'adm_m_self_sticky': {
+            const wi = pickWeaponIndexById('bomba_adesiva', 0);
+            actor.weaponIndex = wi;
+            sendJson(actor.ws, { type: 'net:admin_sync', weaponIndex: wi });
+            break;
+          }
+          case 'adm_m_self_molotov': {
+            const wi = pickWeaponIndexById('coquetel_molotov', 0);
             actor.weaponIndex = wi;
             sendJson(actor.ws, { type: 'net:admin_sync', weaponIndex: wi });
             break;
@@ -3768,7 +3859,11 @@ async function startServer(): Promise<void> {
           case 'own_m_all_fireworks':
           case 'own_m_all_emp':
           case 'own_m_all_snipers':
-          case 'own_m_all_pistols': {
+          case 'own_m_all_pistols':
+          case 'own_m_all_sticky':
+          case 'own_m_all_flamethrower':
+          case 'own_m_all_gauss':
+          case 'own_m_all_cluster': {
             const idMap: Record<string, string> = {
               own_m_all_atomizer: 'up_n_atomizer',
               own_m_all_rpg: 'lanca_foguetes',
@@ -3779,6 +3874,10 @@ async function startServer(): Promise<void> {
               own_m_all_emp: 'lanca_pem_compacto',
               own_m_all_snipers: 'rifle_precisao_pesado_mk2',
               own_m_all_pistols: 'pistola_50',
+              own_m_all_sticky: 'bomba_adesiva',
+              own_m_all_flamethrower: 'lanca_chamas',
+              own_m_all_gauss: 'rifle_magnetico',
+              own_m_all_cluster: 'granada_cacho',
             };
             const wi = pickWeaponIndexById(idMap[effectiveAction], 0);
             for (const p of room.players.values()) {

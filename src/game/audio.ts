@@ -15,6 +15,7 @@ export class SoundEngine {
 
   private muted = false;
   private musicEnabled = true;
+  private hitSoundEnabled = true;
   private sfxVolume = 1.0;
   private musicVolume = 0.45;
   private bgmAudio: HTMLAudioElement | null = null;
@@ -46,6 +47,10 @@ export class SoundEngine {
     if (this.bgmAudio) {
       this.bgmAudio.volume = this.musicVolume;
     }
+  }
+
+  public setHitSoundEnabled(enabled: boolean): void {
+    this.hitSoundEnabled = Boolean(enabled);
   }
 
   private onFirstGesture = (): void => {
@@ -512,7 +517,7 @@ export class SoundEngine {
       return;
     }
 
-    if (id === 'canhao_eletrico') {
+    if (id === 'canhao_eletrico' || id === 'rifle_magnetico') {
       // Railgun: electromagnetic capacitor snap + supersonic whip + deep shock
       this.playToneBurst(out, 'sawtooth', now, 0.22, 1650 * jitter, 75, 0.34, 0.001);
       this.playToneBurst(out, 'sine', now, 0.24, 150, 32, 0.48, 0.002);
@@ -521,8 +526,23 @@ export class SoundEngine {
       return;
     }
 
-    if (id === 'pistola_choque' || id === 'lanca_pem_compacto') {
-      this.playToneBurst(out, 'sine', now, 0.18, id === 'pistola_choque' ? 980 * jitter : 840 * jitter, 110, 0.36, 0.002);
+    if (id === 'lanca_chamas') {
+      this.playFilteredNoise(out, this.pinkNoiseBuf, now, 0.16, 'bandpass', 620 * jitter, 240, 0.9, 0.36, true);
+      this.playToneBurst(out, 'sawtooth', now, 0.09, 130 * jitter, 65, 0.14, 0.003);
+      return;
+    }
+
+    if (w.category === 'throwables') {
+      this.playToneBurst(out, 'sine', now, 0.11, 320 * jitter, 120, 0.22, 0.004);
+      this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.14, 'bandpass', 1100, 420, 1.2, 0.24);
+      if (id === 'bomba_adesiva') {
+        this.playToneBurst(out, 'sine', now + 0.04, 0.05, 1950, 1950, 0.12, 0.001);
+      }
+      return;
+    }
+
+    if (id === 'pistola_choque' || id === 'lanca_pem_compacto' || id === 'pistola_plasma') {
+      this.playToneBurst(out, 'sine', now, 0.18, id === 'pistola_choque' ? 980 * jitter : id === 'pistola_plasma' ? 1180 * jitter : 840 * jitter, 110, 0.36, 0.002);
       this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.15, 'bandpass', 2400, 480, 4.2, 0.28);
       return;
     }
@@ -722,6 +742,7 @@ export class SoundEngine {
   }
 
   public playHitmarker(isKill = false): void {
+    if (!this.hitSoundEnabled) return;
     const out = this.getOutputBus();
     if (!out || !this.ctx || !this.whiteNoiseBuf) return;
     const now = this.ctx.currentTime;
@@ -730,6 +751,38 @@ export class SoundEngine {
     if (isKill) {
       this.playToneBurst(out, 'sine', now + 0.02, 0.08, 420, 210, 0.18, 0.002);
     }
+  }
+
+  public playStickyBeep(): void {
+    const out = this.getOutputBus();
+    if (!out || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.playToneBurst(out, 'sine', now, 0.055, 2150, 2150, 0.14, 0.001);
+  }
+
+  public playStickyDetonate(): void {
+    const out = this.getOutputBus();
+    if (!out || !this.ctx || !this.pinkNoiseBuf) return;
+    const now = this.ctx.currentTime;
+    // GTA-style C4 clacker double-beep + blast punch
+    this.playToneBurst(out, 'square', now, 0.038, 2400, 2400, 0.14, 0.001);
+    this.playToneBurst(out, 'square', now + 0.048, 0.045, 2900, 2900, 0.16, 0.001);
+    this.playToneBurst(out, 'sine', now + 0.07, 0.28, 120, 24, 0.6, 0.002);
+    this.playFilteredNoise(out, this.pinkNoiseBuf, now + 0.07, 0.42, 'lowpass', 1800, 90, 0.7, 0.56, true);
+  }
+
+  public playMineArm(): void {
+    const out = this.getOutputBus();
+    if (!out || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.playToneBurst(out, 'sine', now, 0.06, 980, 1480, 0.14, 0.002);
+  }
+
+  public playSmokeHiss(): void {
+    const out = this.getOutputBus();
+    if (!out || !this.ctx || !this.whiteNoiseBuf) return;
+    const now = this.ctx.currentTime;
+    this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.55, 'highpass', 1800, 900, 1.1, 0.24);
   }
 
   public playWallImpact(): void {

@@ -12,6 +12,7 @@ export type CrosshairColorMode =
   | '#38bdf8'
   | '#ffffff';
 export type TouchControlsMode = 'auto' | 'always' | 'off';
+export type AimAssistStrength = 'off' | 'light' | 'strong';
 
 export type KeybindActionId =
   | 'moveUp'
@@ -23,8 +24,10 @@ export type KeybindActionId =
   | 'kratosLight'
   | 'kratosHeavy'
   | 'cycleWeapon'
+  | 'detonateSticky'
   | 'weaponWheel'
   | 'cameraMode'
+  | 'toggleCursor'
   | 'runicLight'
   | 'runicHeavy'
   | 'runicSpecial'
@@ -52,8 +55,10 @@ export const DEFAULT_KEYBINDS: KeybindsMap = {
   kratosLight: 'Mouse0',
   kratosHeavy: 'ShiftLeft',
   cycleWeapon: 'KeyC',
+  detonateSticky: 'KeyG',
   weaponWheel: 'Tab',
   cameraMode: 'KeyV',
+  toggleCursor: 'KeyT',
   runicLight: 'KeyQ',
   runicHeavy: 'KeyE',
   runicSpecial: 'KeyR',
@@ -64,8 +69,8 @@ export const DEFAULT_KEYBINDS: KeybindsMap = {
   s4: 'KeyF',
   s5: 'KeyX',
   s6: 'KeyZ',
-  s7: 'KeyG',
-  s8: 'KeyT',
+  s7: 'KeyH',
+  s8: 'KeyB',
   s9: 'KeyY',
   s10: 'KeyU',
 };
@@ -86,7 +91,9 @@ export const KEYBIND_META: KeybindMetaItem[] = [
   { id: 'dash', label: 'Bote / Esquiva', desc: 'Usado na Fase 1 sem armas', group: 'movement' },
   { id: 'weaponWheel', label: 'Roda de Armas', desc: 'Segure para abrir a Roda / Toque para trocar', group: 'movement' },
   { id: 'cycleWeapon', label: 'Próxima Arma', desc: 'Alterna para a arma seguinte', group: 'movement' },
+  { id: 'detonateSticky', label: 'Detonar Bomba Adesiva (C4)', desc: 'Detona todas as C4 plantadas estilo GTA V', group: 'movement' },
   { id: 'cameraMode', label: 'Trocar Câmera', desc: 'Alterna câmeras GTA, 1ª Pessoa e Fixas', group: 'movement' },
+  { id: 'toggleCursor', label: 'Soltar / Travar Cursor', desc: 'Solta o cursor do mouse para clicar no HUD ou trava de volta na câmera', group: 'movement' },
 
   { id: 'kratosLight', label: 'Ataque Leve (Kratos)', desc: 'Combo rápido corpo a corpo (God of War)', group: 'kratos' },
   { id: 'kratosHeavy', label: 'Ataque Pesado (Kratos)', desc: 'Golpe devastador com impacto e atordoamento', group: 'kratos' },
@@ -148,31 +155,40 @@ export interface GraphicsSettings {
   thirdPersonFov: number;
   firstPersonFov: number;
   cameraShakeScale: number;
+  cameraSmoothness: number;
   mouseSensitivity: number;
+  adsSensitivityMult: number;
   invertLookY: boolean;
+  aimAssistStrength: AimAssistStrength;
   crosshairStyle: CrosshairStyle;
   crosshairSize: CrosshairSize;
   crosshairColor: CrosshairColorMode;
   showCrosshairThirdPerson: boolean;
+  showCrosshairBloom: boolean;
 
   // Controles & Combate
   touchControlsMode: TouchControlsMode;
   touchSensitivity: number;
   touchControlScale: number;
   vibrationEnabled: boolean;
+  autoSprint: boolean;
   floatingTextsEnabled: boolean;
   autoAdvancePhase: boolean;
+  screenFlashFx: boolean;
   keybinds: KeybindsMap;
 
   // Áudio
   sfxVolume: number;
   musicVolume: number;
+  hitSoundEnabled: boolean;
 
   // Interface & Sistema
   showFpsCounter: boolean;
   showPlayerTags: boolean;
   showChatBubbles: boolean;
+  showKillFeed: boolean;
   hudOpacity: number;
+  hudScale: number;
   compactHud: boolean;
 }
 
@@ -192,28 +208,37 @@ export const DEFAULT_GRAPHICS_SETTINGS: GraphicsSettings = {
   thirdPersonFov: 54,
   firstPersonFov: 68,
   cameraShakeScale: 1,
+  cameraSmoothness: 1.0,
   mouseSensitivity: 1,
+  adsSensitivityMult: 0.65,
   invertLookY: false,
+  aimAssistStrength: 'light',
   crosshairStyle: 'tactical',
   crosshairSize: 'medium',
   crosshairColor: 'weapon',
   showCrosshairThirdPerson: false,
+  showCrosshairBloom: true,
 
   touchControlsMode: 'auto',
   touchSensitivity: 1,
   touchControlScale: 1,
   vibrationEnabled: true,
+  autoSprint: false,
   floatingTextsEnabled: true,
   autoAdvancePhase: false,
+  screenFlashFx: true,
   keybinds: { ...DEFAULT_KEYBINDS },
 
   sfxVolume: 1,
   musicVolume: 0.45,
+  hitSoundEnabled: true,
 
   showFpsCounter: false,
   showPlayerTags: true,
   showChatBubbles: true,
+  showKillFeed: true,
   hudOpacity: 1,
+  hudScale: 1.0,
   compactHud: false,
 };
 
@@ -241,6 +266,9 @@ function sanitizeKeybinds(raw: unknown): KeybindsMap {
     if (typeof val === 'string' && val.trim().length > 0 && val.length <= 24) {
       next[key] = val.trim();
     }
+  }
+  if (obj.toggleCursor === undefined && next.s8 === 'KeyT') {
+    next.s8 = 'KeyB';
   }
   return next;
 }
@@ -315,6 +343,13 @@ export function loadGraphicsSettings(): GraphicsSettings {
         ? parsed.touchControlsMode
         : DEFAULT_GRAPHICS_SETTINGS.touchControlsMode;
 
+    const aimAssistStrength: AimAssistStrength =
+      parsed.aimAssistStrength === 'off' ||
+      parsed.aimAssistStrength === 'light' ||
+      parsed.aimAssistStrength === 'strong'
+        ? parsed.aimAssistStrength
+        : DEFAULT_GRAPHICS_SETTINGS.aimAssistStrength;
+
     return {
       potatoMode: Boolean(parsed.potatoMode),
       cap30Fps: fpsLimit === '30',
@@ -347,17 +382,34 @@ export function loadGraphicsSettings(): GraphicsSettings {
         0,
         1.5,
       ),
+      cameraSmoothness: clampNum(
+        parsed.cameraSmoothness,
+        DEFAULT_GRAPHICS_SETTINGS.cameraSmoothness,
+        0.4,
+        1.6,
+      ),
       mouseSensitivity: clampNum(
         parsed.mouseSensitivity,
         DEFAULT_GRAPHICS_SETTINGS.mouseSensitivity,
         0.3,
         2.5,
       ),
+      adsSensitivityMult: clampNum(
+        parsed.adsSensitivityMult,
+        DEFAULT_GRAPHICS_SETTINGS.adsSensitivityMult,
+        0.3,
+        1.2,
+      ),
       invertLookY: Boolean(parsed.invertLookY),
+      aimAssistStrength,
       crosshairStyle,
       crosshairSize,
       crosshairColor,
       showCrosshairThirdPerson: Boolean(parsed.showCrosshairThirdPerson),
+      showCrosshairBloom:
+        parsed.showCrosshairBloom !== undefined
+          ? Boolean(parsed.showCrosshairBloom)
+          : DEFAULT_GRAPHICS_SETTINGS.showCrosshairBloom,
 
       touchControlsMode,
       touchSensitivity: clampNum(
@@ -376,15 +428,24 @@ export function loadGraphicsSettings(): GraphicsSettings {
         parsed.vibrationEnabled !== undefined
           ? Boolean(parsed.vibrationEnabled)
           : DEFAULT_GRAPHICS_SETTINGS.vibrationEnabled,
+      autoSprint: Boolean(parsed.autoSprint),
       floatingTextsEnabled:
         parsed.floatingTextsEnabled !== undefined
           ? Boolean(parsed.floatingTextsEnabled)
           : DEFAULT_GRAPHICS_SETTINGS.floatingTextsEnabled,
       autoAdvancePhase: Boolean(parsed.autoAdvancePhase),
+      screenFlashFx:
+        parsed.screenFlashFx !== undefined
+          ? Boolean(parsed.screenFlashFx)
+          : DEFAULT_GRAPHICS_SETTINGS.screenFlashFx,
       keybinds: sanitizeKeybinds(parsed.keybinds),
 
       sfxVolume: clampNum(parsed.sfxVolume, DEFAULT_GRAPHICS_SETTINGS.sfxVolume, 0, 1),
       musicVolume: clampNum(parsed.musicVolume, DEFAULT_GRAPHICS_SETTINGS.musicVolume, 0, 1),
+      hitSoundEnabled:
+        parsed.hitSoundEnabled !== undefined
+          ? Boolean(parsed.hitSoundEnabled)
+          : DEFAULT_GRAPHICS_SETTINGS.hitSoundEnabled,
 
       showFpsCounter: Boolean(parsed.showFpsCounter),
       showPlayerTags:
@@ -395,7 +456,12 @@ export function loadGraphicsSettings(): GraphicsSettings {
         parsed.showChatBubbles !== undefined
           ? Boolean(parsed.showChatBubbles)
           : DEFAULT_GRAPHICS_SETTINGS.showChatBubbles,
+      showKillFeed:
+        parsed.showKillFeed !== undefined
+          ? Boolean(parsed.showKillFeed)
+          : DEFAULT_GRAPHICS_SETTINGS.showKillFeed,
       hudOpacity: clampNum(parsed.hudOpacity, DEFAULT_GRAPHICS_SETTINGS.hudOpacity, 0.6, 1),
+      hudScale: clampNum(parsed.hudScale, DEFAULT_GRAPHICS_SETTINGS.hudScale, 0.85, 1.15),
       compactHud: Boolean(parsed.compactHud),
     };
   } catch {

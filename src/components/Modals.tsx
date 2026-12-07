@@ -17,6 +17,7 @@ import {
   ArrowRight,
   Backpack,
   Ban,
+  Bomb,
   Camera,
   Check,
   ChevronLeft,
@@ -55,6 +56,7 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  AimAssistStrength,
   CrosshairColorMode,
   CrosshairSize,
   CrosshairStyle,
@@ -161,8 +163,8 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   const isUpgradeMat = current?.type === 'upgrade';
 
   return (
-    <div className="fixed inset-0 bg-zinc-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-40">
-      <div className="max-w-2xl w-full max-h-[90dvh] overflow-y-auto theme-surface backdrop-blur-md border-2 border-amber-400/80 rounded-3xl p-5 sm:p-6 text-white shadow-2xl">
+    <div className="fixed inset-0 bg-zinc-950/76 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 z-40">
+      <div className="max-w-2xl w-full max-h-[90dvh] overflow-y-auto theme-surface backdrop-blur-2xl border border-amber-400/45 rounded-2xl p-5 sm:p-6 text-white shadow-2xl">
         <div className="flex justify-between items-center mb-4">
           <div className="flex items-center gap-2.5">
             <Backpack className="w-6 h-6 text-amber-300 theme-accent-text" />
@@ -649,12 +651,20 @@ const OptionCatalogGrid: React.FC<OptionCatalogGridProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<string>('Todas');
 
   const categories = useMemo(() => {
-    const unique: string[] = [];
+    const counts = new Map<string, number>();
     for (const o of options) {
-      if (!unique.includes(o.category)) unique.push(o.category);
+      counts.set(o.category, (counts.get(o.category) ?? 0) + 1);
     }
-    return ['Todas', ...unique];
+    return [
+      { name: 'Todas', count: options.length },
+      ...Array.from(counts.entries()).map(([name, count]) => ({ name, count })),
+    ];
   }, [options]);
+
+  const activeTotalCount = useMemo(
+    () => options.reduce((acc, opt) => acc + (isOptionActive(opt, hud) ? 1 : 0), 0),
+    [options, hud],
+  );
 
   const indexedOptions = useMemo(
     () => options.map((opt, idx) => ({ opt, num: idx + 1 })),
@@ -684,11 +694,11 @@ const OptionCatalogGrid: React.FC<OptionCatalogGridProps> = ({
 
   const activeCardClass =
     accent === 'amber'
-      ? 'bg-amber-500/20 border-amber-400 text-amber-100'
-      : 'bg-emerald-500/20 border-emerald-400 text-emerald-100';
+      ? 'bg-amber-500/18 border-amber-400/80 text-amber-100'
+      : 'bg-emerald-500/18 border-emerald-400/80 text-emerald-100';
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2.5">
       <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
         <div className="relative flex-1">
           <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -697,27 +707,34 @@ const OptionCatalogGrid: React.FC<OptionCatalogGridProps> = ({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={`Buscar entre ${options.length} opções (nome, número ou categoria)...`}
-            className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white outline-none"
+            className="w-full bg-zinc-950/75 border border-white/15 focus:border-amber-400 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white outline-none"
           />
         </div>
-        <span className="text-[11px] font-num text-zinc-400 shrink-0 text-right">
-          {filtered.length}/{options.length} opções
-        </span>
+        <div className="flex items-center justify-end gap-2 shrink-0">
+          {activeTotalCount > 0 && (
+            <span className="text-[10px] font-num font-bold px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-300">
+              {activeTotalCount} ativos
+            </span>
+          )}
+          <span className="text-[11px] font-num text-zinc-400">
+            {filtered.length}/{options.length}
+          </span>
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-1">
         {categories.map((cat) => (
           <button
-            key={cat}
+            key={cat.name}
             type="button"
-            onClick={() => setSelectedCategory(cat)}
-            className={`px-2 py-1 rounded-lg border text-[11px] font-game transition cursor-pointer ${
-              selectedCategory === cat
+            onClick={() => setSelectedCategory(cat.name)}
+            className={`px-2 py-1 rounded-lg border text-[11px] font-game transition cursor-pointer whitespace-nowrap shrink-0 ${
+              selectedCategory === cat.name
                 ? activePillClass
-                : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-600'
+                : 'bg-zinc-950/65 border-white/10 text-zinc-300 hover:border-white/25'
             }`}
           >
-            {cat}
+            {cat.name} <span className="font-num opacity-75">({cat.count})</span>
           </button>
         ))}
       </div>
@@ -737,7 +754,7 @@ const OptionCatalogGrid: React.FC<OptionCatalogGridProps> = ({
               className={`text-left rounded-xl border px-2.5 py-2 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed flex flex-col justify-between gap-0.5 ${
                 active
                   ? activeCardClass
-                  : 'bg-zinc-950 hover:bg-zinc-800/90 border-zinc-800 hover:border-zinc-600 text-zinc-100'
+                  : 'bg-zinc-950/65 hover:bg-zinc-900/90 border-white/10 hover:border-white/25 text-zinc-100'
               }`}
             >
               <div className="flex items-center justify-between gap-1.5">
@@ -823,19 +840,21 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-zinc-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-40">
-      <div className="max-w-3xl w-full max-h-[92dvh] flex flex-col theme-surface backdrop-blur-md border-2 border-rose-500/80 rounded-3xl p-4 sm:p-5 text-white shadow-2xl">
+    <div className="fixed inset-0 bg-zinc-950/76 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 z-40">
+      <div className="max-w-3xl w-full max-h-[92dvh] flex flex-col theme-surface backdrop-blur-2xl border border-rose-500/55 rounded-2xl p-4 sm:p-5 text-white shadow-2xl">
         <div className="flex justify-between items-center mb-3 shrink-0 gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Crown className="w-6 h-6 text-rose-400 shrink-0" />
+            <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-400/45 flex items-center justify-center shrink-0">
+              <Crown className="w-5 h-5 text-rose-400" />
+            </div>
             <div className="min-w-0">
               <h2 className="font-game text-lg sm:text-2xl text-rose-400 leading-none truncate">
-                Painel Admin · 140 Opções
+                Painel Admin · {ADMIN_SOLO_OPTIONS.length + ADMIN_MP_OPTIONS.length} Opções
               </h2>
               <p className="text-[11px] text-zinc-400 mt-1 truncate">
                 {isMp
-                  ? `Sala ${hud.multiplayer.roomCode} · 70 Solo + 70 MP Balanceadas`
-                  : `Conta: ${playerNick || 'Papa-Pau'} · Moderação justa sem apelação`}
+                  ? `Sala ${hud.multiplayer.roomCode} · ${ADMIN_SOLO_OPTIONS.length} Solo + ${ADMIN_MP_OPTIONS.length} MP`
+                  : `Conta: ${playerNick || 'Papa-Pau'} · Atalhos rápidos e moderação`}
               </p>
             </div>
           </div>
@@ -890,25 +909,25 @@ export const AdminModal: React.FC<AdminModalProps> = ({
             <div className="grid grid-cols-2 gap-2 mb-3 shrink-0">
               <button
                 onClick={() => setTab('solo')}
-                className={`py-2 px-2 rounded-xl font-game text-xs sm:text-sm flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                className={`py-2 px-2 rounded-xl font-game text-xs sm:text-sm flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
                   tab === 'solo'
                     ? 'bg-rose-500 text-white shadow'
-                    : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                    : 'bg-zinc-900/80 border border-white/10 text-zinc-300 hover:bg-zinc-800'
                 }`}
               >
                 <Shield className="w-4 h-4 shrink-0" />
-                <span>Solo (70 Opções)</span>
+                <span>Solo ({ADMIN_SOLO_OPTIONS.length})</span>
               </button>
               <button
                 onClick={() => setTab('multiplayer')}
-                className={`py-2 px-2 rounded-xl font-game text-xs sm:text-sm flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                className={`py-2 px-2 rounded-xl font-game text-xs sm:text-sm flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
                   tab === 'multiplayer'
                     ? 'bg-emerald-500 text-zinc-950 font-bold shadow'
-                    : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                    : 'bg-zinc-900/80 border border-white/10 text-zinc-300 hover:bg-zinc-800'
                 }`}
               >
                 <Users className="w-4 h-4 shrink-0" />
-                <span>Multiplayer (70 Opções)</span>
+                <span>Multiplayer ({ADMIN_MP_OPTIONS.length})</span>
               </button>
             </div>
 
@@ -985,6 +1004,36 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     </div>
                   </div>
 
+                  {/* Quick Actions Strip (Solo) */}
+                  <div className="bg-zinc-950/70 border border-white/10 rounded-xl p-2.5">
+                    <div className="text-[10px] font-game uppercase tracking-wider text-zinc-400 mb-1.5">
+                      Atalhos Rápidos · Solo
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { id: 'adm_s_equip_sticky', label: 'Equipar C4' },
+                        { id: 'adm_s_detonate_c4', label: 'Detonar C4' },
+                        { id: 'adm_s_equip_molotov', label: 'Molotov' },
+                        { id: 'adm_s_clear_hazards', label: 'Limpar Explosivos' },
+                        { id: 'adm_s_god', label: 'Modo Deus' },
+                        { id: 'adm_s_speed', label: 'Super Vel.' },
+                      ].map((q) => (
+                        <button
+                          key={q.id}
+                          type="button"
+                          disabled={isMp}
+                          onClick={() => {
+                            onRunSoloAction(q.id);
+                            setFeedback(`Atalho Solo: ${q.label}`);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 text-[11px] font-game cursor-pointer disabled:opacity-45 whitespace-nowrap shrink-0"
+                        >
+                          {q.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <OptionCatalogGrid
                     options={ADMIN_SOLO_OPTIONS}
                     hud={hud}
@@ -1056,6 +1105,35 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           </button>
                         );
                       })}
+                    </div>
+                  </div>
+
+                  {/* Quick Actions Strip (MP) */}
+                  <div className="bg-zinc-950/70 border border-white/10 rounded-xl p-2.5">
+                    <div className="text-[10px] font-game uppercase tracking-wider text-zinc-400 mb-1.5">
+                      Atalhos Rápidos · Sala
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { id: 'adm_m_truce', label: 'Alternar Trégua' },
+                        { id: 'adm_m_all_sticky', label: 'Guerra de C4' },
+                        { id: 'adm_m_all_throwables', label: 'Sortear Granadas' },
+                        { id: 'adm_m_heal_all', label: 'Curar Todos' },
+                        { id: 'adm_m_loot_rain', label: 'Chuva de Loot' },
+                      ].map((q) => (
+                        <button
+                          key={q.id}
+                          type="button"
+                          onClick={() => {
+                            onClearNetError?.();
+                            onRunMpAction(q.id);
+                            setFeedback(`Atalho MP: ${q.label}`);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-200 text-[11px] font-game cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          {q.label}
+                        </button>
+                      ))}
                     </div>
                   </div>
 
@@ -1239,21 +1317,21 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-zinc-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-40">
-      <div className="max-w-3xl w-full max-h-[92dvh] flex flex-col theme-surface backdrop-blur-md border-2 border-amber-400/90 rounded-3xl p-4 sm:p-5 text-white shadow-2xl">
+    <div className="fixed inset-0 bg-zinc-950/76 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 z-40">
+      <div className="max-w-3xl w-full max-h-[92dvh] flex flex-col theme-surface backdrop-blur-2xl border border-amber-400/55 rounded-2xl p-4 sm:p-5 text-white shadow-2xl">
         <div className="flex justify-between items-center mb-3 shrink-0 gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-amber-400/20 border border-amber-400/70 flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-amber-400/15 border border-amber-400/50 flex items-center justify-center shrink-0">
               <Crown className="w-5 h-5 text-amber-300 theme-accent-text" />
             </div>
             <div className="min-w-0">
               <h2 className="font-game text-lg sm:text-2xl text-amber-300 theme-accent-text leading-none truncate">
-                Painel Owner · 140 Opções Supremas
+                Painel Owner · {OWNER_SOLO_OPTIONS.length + OWNER_MP_OPTIONS.length} Opções Supremas
               </h2>
               <p className="text-[11px] text-zinc-400 mt-1 truncate">
                 {isMp
                   ? `Dono: ${playerNick} · Sala ${hud.multiplayer.roomCode} (${hud.multiplayer.roomTier.toUpperCase()})`
-                  : `Exclusivo dos Donos · 70 Solo + 70 MP + Gestão de Equipe`}
+                  : `Exclusivo dos Donos · ${OWNER_SOLO_OPTIONS.length} Solo + ${OWNER_MP_OPTIONS.length} MP + Gestão`}
               </p>
             </div>
           </div>
@@ -1300,32 +1378,32 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
             <div className="grid grid-cols-3 gap-1.5 mb-3 shrink-0">
               <button
                 onClick={() => setTab('solo')}
-                className={`py-2 px-1.5 rounded-xl font-game text-[11px] sm:text-xs flex items-center justify-center gap-1 transition cursor-pointer ${
+                className={`py-2 px-1.5 rounded-xl font-game text-[11px] sm:text-xs flex items-center justify-center gap-1 transition cursor-pointer whitespace-nowrap ${
                   tab === 'solo'
                     ? 'bg-amber-400 text-zinc-950 font-bold shadow'
-                    : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                    : 'bg-zinc-900/80 border border-white/10 text-zinc-300 hover:bg-zinc-800'
                 }`}
               >
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Solo (70)</span>
+                <span className="truncate">Solo ({OWNER_SOLO_OPTIONS.length})</span>
               </button>
               <button
                 onClick={() => setTab('multiplayer')}
-                className={`py-2 px-1.5 rounded-xl font-game text-[11px] sm:text-xs flex items-center justify-center gap-1 transition cursor-pointer ${
+                className={`py-2 px-1.5 rounded-xl font-game text-[11px] sm:text-xs flex items-center justify-center gap-1 transition cursor-pointer whitespace-nowrap ${
                   tab === 'multiplayer'
                     ? 'bg-emerald-500 text-zinc-950 font-bold shadow'
-                    : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                    : 'bg-zinc-900/80 border border-white/10 text-zinc-300 hover:bg-zinc-800'
                 }`}
               >
                 <Users className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Multiplayer (70)</span>
+                <span className="truncate">Multiplayer ({OWNER_MP_OPTIONS.length})</span>
               </button>
               <button
                 onClick={() => setTab('global')}
-                className={`py-2 px-1.5 rounded-xl font-game text-[11px] sm:text-xs flex items-center justify-center gap-1 transition cursor-pointer ${
+                className={`py-2 px-1.5 rounded-xl font-game text-[11px] sm:text-xs flex items-center justify-center gap-1 transition cursor-pointer whitespace-nowrap ${
                   tab === 'global'
                     ? 'bg-rose-500 text-white font-bold shadow'
-                    : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                    : 'bg-zinc-900/80 border border-white/10 text-zinc-300 hover:bg-zinc-800'
                 }`}
               >
                 <Crown className="w-3.5 h-3.5 shrink-0" />
@@ -1576,6 +1654,36 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
                     </div>
                   )}
 
+                  {/* Owner Solo Quick Strip */}
+                  <div className="bg-zinc-950/70 border border-white/10 rounded-xl p-2.5">
+                    <div className="text-[10px] font-game uppercase tracking-wider text-zinc-400 mb-1.5">
+                      Atalhos Supremos · Solo
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { id: 'own_s_equip_flamethrower', label: 'Lança-Chamas' },
+                        { id: 'own_s_equip_gauss', label: 'Rifle Gauss' },
+                        { id: 'own_s_c4_ring', label: 'Anel de C4' },
+                        { id: 'own_s_minefield', label: 'Campo Minado' },
+                        { id: 'own_s_jump_p12', label: 'Fase 12' },
+                        { id: 'own_s_onehit', label: '1-Hit Kill' },
+                      ].map((q) => (
+                        <button
+                          key={q.id}
+                          type="button"
+                          disabled={isMp}
+                          onClick={() => {
+                            onRunSoloAction(q.id);
+                            setFeedback(`Atalho Owner: ${q.label}`);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/35 text-amber-200 text-[11px] font-game cursor-pointer disabled:opacity-45 whitespace-nowrap shrink-0"
+                        >
+                          {q.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <OptionCatalogGrid
                     options={OWNER_SOLO_OPTIONS}
                     hud={hud}
@@ -1682,6 +1790,35 @@ export const OwnerModal: React.FC<OwnerModalProps> = ({
                     </div>
                   </div>
 
+                  {/* Owner MP Quick Strip */}
+                  <div className="bg-zinc-950/70 border border-white/10 rounded-xl p-2.5">
+                    <div className="text-[10px] font-game uppercase tracking-wider text-zinc-400 mb-1.5">
+                      Atalhos Supremos · Sala MP
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { id: 'own_m_all_sticky', label: 'Todos C4' },
+                        { id: 'own_m_all_flamethrower', label: 'Todos Lança-Chamas' },
+                        { id: 'own_m_all_gauss', label: 'Todos Gauss' },
+                        { id: 'own_m_all_cluster', label: 'Todos Cluster' },
+                        { id: 'own_m_nuke', label: 'Nuke Arena' },
+                      ].map((q) => (
+                        <button
+                          key={q.id}
+                          type="button"
+                          onClick={() => {
+                            onClearNetError?.();
+                            onRunMpAction(q.id);
+                            setFeedback(`Atalho Owner MP: ${q.label}`);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/35 text-amber-200 text-[11px] font-game cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          {q.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <OptionCatalogGrid
                     options={OWNER_MP_OPTIONS}
                     hud={hud}
@@ -1743,8 +1880,8 @@ export const RankingModal: React.FC<RankingModalProps> = ({
           .sort((a, b) => b.games - a.games || b.seconds - a.seconds);
 
   return (
-    <div className="fixed inset-0 bg-zinc-950/85 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-      <div className="max-w-md w-full max-h-[88vh] flex flex-col theme-surface backdrop-blur-md border-2 border-amber-400/80 rounded-3xl p-5 text-white shadow-2xl">
+    <div className="fixed inset-0 bg-zinc-950/76 backdrop-blur-md flex items-center justify-center p-4 z-50">
+      <div className="max-w-md w-full max-h-[88vh] flex flex-col theme-surface backdrop-blur-2xl border border-amber-400/45 rounded-2xl p-5 text-white shadow-2xl">
         <div className="flex justify-between items-center mb-3 gap-2">
           <div className="flex items-center gap-2.5">
             <Trophy className="w-6 h-6 text-amber-300 theme-accent-text" />
@@ -4160,8 +4297,8 @@ export const PublicRoomsModal: React.FC<PublicRoomsModalProps> = ({
   });
 
   return (
-    <div className="fixed inset-0 bg-zinc-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-50">
-      <div className="max-w-2xl w-full max-h-[90dvh] flex flex-col theme-surface backdrop-blur-md border-2 border-emerald-400/80 rounded-3xl p-4 sm:p-6 text-white shadow-2xl">
+    <div className="fixed inset-0 bg-zinc-950/76 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 z-50">
+      <div className="max-w-2xl w-full max-h-[90dvh] flex flex-col theme-surface backdrop-blur-2xl border border-emerald-400/45 rounded-2xl p-4 sm:p-6 text-white shadow-2xl">
         <div className="flex justify-between items-center mb-3 gap-2 shrink-0">
           <div className="flex items-center gap-2.5">
             <Globe className="w-6 h-6 text-emerald-400 theme-secondary-text shrink-0" />
@@ -4346,6 +4483,7 @@ export const AdminAbuseModal: React.FC<AdminAbuseModalProps> = ({
   const isMp = hud.multiplayer.mode === 'multiplayer';
   const [tab, setTab] = useState<'themes' | 'events' | 'announce'>('themes');
   const [themeSearch, setThemeSearch] = useState('');
+  const [themeGroup, setThemeGroup] = useState<'all' | 'myth' | 'festive' | 'scifi'>('all');
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<'Todas' | AbuseEventCategory>('Todas');
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -4370,15 +4508,43 @@ export const AdminAbuseModal: React.FC<AdminAbuseModalProps> = ({
 
   const filteredThemes = useMemo(() => {
     const q = themeSearch.trim().toLowerCase();
-    if (!q) return GLOBAL_THEME_EVENTS;
-    return GLOBAL_THEME_EVENTS.filter(
-      (th) =>
+    const mythIds = new Set<string>([
+      'grecia_olimpo',
+      'mitologia_nordica',
+      'roma_imperio',
+      'era_medieval',
+      'egito',
+      'samurai',
+      'dinossauros',
+      'piratas',
+      'faroeste',
+      'atlantida_abismo',
+    ]);
+    const festiveIds = new Set<string>([
+      'halloween',
+      'natal',
+      'ano_novo',
+      'pascoa',
+      'carnaval',
+      'sao_joao',
+      'dia_mortos',
+      'olimpiadas',
+      'copa',
+      'doce',
+    ]);
+    return GLOBAL_THEME_EVENTS.filter((th) => {
+      if (themeGroup === 'myth' && !mythIds.has(th.id)) return false;
+      if (themeGroup === 'festive' && !festiveIds.has(th.id)) return false;
+      if (themeGroup === 'scifi' && (mythIds.has(th.id) || festiveIds.has(th.id))) return false;
+      if (!q) return true;
+      return (
         th.name.toLowerCase().includes(q) ||
         th.badge.toLowerCase().includes(q) ||
         th.desc.toLowerCase().includes(q) ||
-        th.propsLabel.toLowerCase().includes(q),
-    );
-  }, [themeSearch]);
+        th.propsLabel.toLowerCase().includes(q)
+      );
+    });
+  }, [themeSearch, themeGroup]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -4467,8 +4633,8 @@ export const AdminAbuseModal: React.FC<AdminAbuseModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 bg-zinc-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-50">
-      <div className="max-w-4xl w-full max-h-[92dvh] flex flex-col theme-surface backdrop-blur-md border-2 border-orange-500/90 rounded-3xl p-4 sm:p-5 text-white shadow-2xl">
+    <div className="fixed inset-0 bg-zinc-950/76 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 z-50">
+      <div className="max-w-4xl w-full max-h-[92dvh] flex flex-col theme-surface backdrop-blur-2xl border border-orange-500/55 rounded-2xl p-4 sm:p-5 text-white shadow-2xl">
         <div className="flex justify-between items-center mb-3 shrink-0 gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-orange-500/20 border border-orange-400/80 flex items-center justify-center shrink-0">
@@ -4652,13 +4818,37 @@ export const AdminAbuseModal: React.FC<AdminAbuseModalProps> = ({
                   type="text"
                   value={themeSearch}
                   onChange={(e) => setThemeSearch(e.target.value)}
-                  placeholder="Buscar tema (Dinossauros, Piratas, Samurai, Egito, Copa, Natal...)"
-                  className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white outline-none"
+                  placeholder="Buscar tema (Grego, Nórdico, Romano, Steampunk, Atlântida, Medieval...)"
+                  className="w-full bg-zinc-950/75 border border-white/15 focus:border-amber-400 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white outline-none"
                 />
               </div>
               <span className="text-[11px] font-num text-zinc-400 shrink-0 text-right">
                 {filteredThemes.length}/{GLOBAL_THEME_EVENTS.length} temas
               </span>
+            </div>
+
+            <div className="flex flex-wrap gap-1">
+              {(
+                [
+                  { id: 'all', label: 'Todos os Temas' },
+                  { id: 'myth', label: 'Mitologia & História' },
+                  { id: 'festive', label: 'Festas & Épocas' },
+                  { id: 'scifi', label: 'Sci-Fi & Mundo' },
+                ] as const
+              ).map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => setThemeGroup(g.id)}
+                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-game transition cursor-pointer whitespace-nowrap shrink-0 ${
+                    themeGroup === g.id
+                      ? 'bg-amber-400 text-zinc-950 font-bold border-amber-300'
+                      : 'bg-zinc-950/65 border-white/10 text-zinc-300 hover:border-white/25'
+                  }`}
+                >
+                  {g.label}
+                </button>
+              ))}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -5098,8 +5288,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     settings.crosshairSize === 'small' ? 0.8 : settings.crosshairSize === 'large' ? 1.25 : 1;
 
   return (
-    <div className="fixed inset-0 bg-zinc-950/85 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 z-40">
-      <div className="max-w-2xl w-full max-h-[92vh] flex flex-col theme-surface backdrop-blur-md border-2 border-emerald-400/80 rounded-3xl p-4 sm:p-6 text-white shadow-2xl">
+    <div className="fixed inset-0 bg-zinc-950/76 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-4 z-40">
+      <div className="max-w-2xl w-full max-h-[92vh] flex flex-col theme-surface backdrop-blur-2xl border border-emerald-400/45 rounded-2xl p-4 sm:p-6 text-white shadow-2xl">
         {/* Header */}
         <div className="flex justify-between items-center gap-3 mb-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -5160,12 +5350,111 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="flex-1 overflow-y-auto pr-1 space-y-3">
           {activeTab === 'graphics' && (
             <>
+              {/* Presets Rápidos de Qualidade */}
+              <div className="theme-card border rounded-xl p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-game uppercase tracking-wider text-zinc-400">
+                    Perfis Rápidos de Desempenho
+                  </span>
+                  <span className="text-[10px] text-zinc-400">1 clique</span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[
+                    {
+                      id: 'potato',
+                      label: 'Batata',
+                      apply: () =>
+                        onUpdateSettings({
+                          ...settings,
+                          potatoMode: true,
+                          cap30Fps: true,
+                          fpsLimit: '30',
+                          shadows: false,
+                          resolutionScale: 'low',
+                          renderDistance: 'short',
+                          particleDensity: 'low',
+                          atmosphereFx: false,
+                          screenFlashFx: false,
+                        }),
+                      active: settings.potatoMode,
+                    },
+                    {
+                      id: 'balanced',
+                      label: 'Equilibrado',
+                      apply: () =>
+                        onUpdateSettings({
+                          ...settings,
+                          potatoMode: false,
+                          cap30Fps: false,
+                          fpsLimit: '60',
+                          shadows: true,
+                          resolutionScale: 'medium',
+                          renderDistance: 'medium',
+                          particleDensity: 'normal',
+                          atmosphereFx: true,
+                          screenFlashFx: true,
+                        }),
+                      active: !settings.potatoMode && settings.resolutionScale === 'medium' && settings.fpsLimit === '60',
+                    },
+                    {
+                      id: 'high',
+                      label: 'Alto',
+                      apply: () =>
+                        onUpdateSettings({
+                          ...settings,
+                          potatoMode: false,
+                          cap30Fps: false,
+                          fpsLimit: 'unlimited',
+                          shadows: true,
+                          resolutionScale: 'high',
+                          renderDistance: 'medium',
+                          particleDensity: 'normal',
+                          atmosphereFx: true,
+                          screenFlashFx: true,
+                        }),
+                      active: !settings.potatoMode && settings.resolutionScale === 'high' && settings.renderDistance === 'medium',
+                    },
+                    {
+                      id: 'ultra',
+                      label: 'Ultra',
+                      apply: () =>
+                        onUpdateSettings({
+                          ...settings,
+                          potatoMode: false,
+                          cap30Fps: false,
+                          fpsLimit: 'unlimited',
+                          shadows: true,
+                          resolutionScale: 'ultra',
+                          renderDistance: 'far',
+                          particleDensity: 'high',
+                          atmosphereFx: true,
+                          screenFlashFx: true,
+                        }),
+                      active: !settings.potatoMode && settings.resolutionScale === 'ultra' && settings.renderDistance === 'far',
+                    },
+                  ].map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={p.apply}
+                      className={`py-1.5 px-2 rounded-lg text-[11px] font-game border transition cursor-pointer whitespace-nowrap ${
+                        p.active
+                          ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200 font-bold'
+                          : 'bg-zinc-900/75 border-white/10 text-zinc-300 hover:bg-zinc-800'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Modo Batata (Celular Fraco) */}
               <div
-                className={`rounded-2xl border-2 p-3.5 transition ${
+                className={`rounded-xl border p-3.5 transition ${
                   settings.potatoMode
-                    ? 'bg-emerald-950/55 border-emerald-400 shadow-[0_0_16px_rgba(52,211,153,0.22)]'
-                    : 'theme-card border-zinc-700'
+                    ? 'bg-emerald-950/55 border-emerald-400/80'
+                    : 'theme-card'
                 }`}
               >
                 <div className="flex items-start justify-between gap-3">
@@ -5189,7 +5478,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <button
                     type="button"
                     onClick={handleTogglePotato}
-                    className={`shrink-0 px-3 py-1.5 rounded-xl font-game text-xs font-bold border transition cursor-pointer active:scale-95 ${
+                    className={`shrink-0 px-3 py-1.5 rounded-xl font-game text-xs font-bold border transition cursor-pointer active:scale-95 whitespace-nowrap ${
                       settings.potatoMode
                         ? 'bg-emerald-400 border-emerald-300 text-zinc-950'
                         : 'bg-zinc-800 border-zinc-600 text-zinc-200 hover:bg-zinc-700'
@@ -5415,6 +5704,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
+                {/* Efeitos de Flash & Vinheta */}
+                <div className="flex items-center justify-between gap-2 bg-zinc-900/70 rounded-xl p-2.5 border border-zinc-800">
+                  <div>
+                    <div className="text-xs font-bold text-white">Efeitos de Flash &amp; Vinheta</div>
+                    <div className="text-[10px] text-zinc-400">
+                      Vinheta de mira avançada e flashes de impacto
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({ ...settings, screenFlashFx: !settings.screenFlashFx })
+                    }
+                    className={`px-2.5 py-1 rounded-lg font-game text-[11px] font-bold border cursor-pointer transition whitespace-nowrap shrink-0 ${
+                      settings.screenFlashFx
+                        ? 'bg-emerald-400 border-emerald-300 text-zinc-950'
+                        : 'bg-zinc-800 border-zinc-600 text-zinc-300'
+                    }`}
+                  >
+                    {settings.screenFlashFx ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+
                 {/* Brilho da Cena */}
                 <div className="pt-2 border-t border-zinc-800">
                   <div className="flex items-center justify-between text-xs mb-1">
@@ -5540,6 +5852,46 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onUpdateSettings({ ...settings, mouseSensitivity: Number(e.target.value) })
                     }
                     className="w-full accent-amber-400 cursor-pointer"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span className="font-bold text-white">Sensibilidade na Mira (ADS / Zoom)</span>
+                    <span className="font-num text-emerald-300 font-bold">
+                      {Math.round((settings.adsSensitivityMult ?? 0.65) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.25}
+                    max={1.0}
+                    step={0.05}
+                    value={settings.adsSensitivityMult ?? 0.65}
+                    onChange={(e) =>
+                      onUpdateSettings({ ...settings, adsSensitivityMult: Number(e.target.value) })
+                    }
+                    className="w-full accent-emerald-400 cursor-pointer"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span className="font-bold text-white">Suavidade da Câmera</span>
+                    <span className="font-num text-sky-300 font-bold">
+                      {Math.round((settings.cameraSmoothness ?? 0.85) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={1.0}
+                    step={0.05}
+                    value={settings.cameraSmoothness ?? 0.85}
+                    onChange={(e) =>
+                      onUpdateSettings({ ...settings, cameraSmoothness: Number(e.target.value) })
+                    }
+                    className="w-full accent-sky-400 cursor-pointer"
                   />
                 </div>
 
@@ -5888,6 +6240,60 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 </div>
 
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-white">Assistência de Mira</span>
+                    <span className="text-[10px] text-zinc-400">Suaviza alvos próximos à mira</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'off', label: 'Desligado' },
+                        { id: 'soft', label: 'Suave' },
+                        { id: 'strong', label: 'Forte' },
+                      ] as Array<{ id: AimAssistStrength; label: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onUpdateSettings({ ...settings, aimAssistStrength: opt.id })}
+                        className={`py-1.5 px-2 rounded-xl text-[11px] font-game border cursor-pointer transition whitespace-nowrap ${
+                          (settings.aimAssistStrength ?? 'soft') === opt.id
+                            ? 'bg-emerald-400 border-emerald-300 text-zinc-950 font-bold'
+                            : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:bg-zinc-800'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 bg-zinc-900/70 rounded-xl p-2.5 border border-zinc-800">
+                  <div>
+                    <div className="text-xs font-bold text-white">Corrida Automática (Auto Sprint)</div>
+                    <div className="text-[10px] text-zinc-400">
+                      Mantém velocidade máxima ao mover sem precisar segurar Shift
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({
+                        ...settings,
+                        autoSprint: !settings.autoSprint,
+                      })
+                    }
+                    className={`px-3 py-1 rounded-xl font-game text-[11px] font-bold border cursor-pointer whitespace-nowrap shrink-0 ${
+                      settings.autoSprint
+                        ? 'bg-emerald-400 border-emerald-300 text-zinc-950'
+                        : 'bg-zinc-800 border-zinc-600 text-zinc-300'
+                    }`}
+                  >
+                    {settings.autoSprint ? 'LIGADO' : 'DESLIGADO'}
+                  </button>
+                </div>
+
                 <div className="flex items-center justify-between gap-2 bg-zinc-900/70 rounded-xl p-2.5 border border-zinc-800">
                   <div>
                     <div className="text-xs font-bold text-white flex items-center gap-1">
@@ -5906,7 +6312,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         autoAdvancePhase: !settings.autoAdvancePhase,
                       })
                     }
-                    className={`px-3 py-1 rounded-xl font-game text-[11px] font-bold border cursor-pointer ${
+                    className={`px-3 py-1 rounded-xl font-game text-[11px] font-bold border cursor-pointer whitespace-nowrap shrink-0 ${
                       settings.autoAdvancePhase
                         ? 'bg-sky-400 border-sky-300 text-zinc-950'
                         : 'bg-zinc-800 border-zinc-600 text-zinc-300'
@@ -6097,6 +6503,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="w-full accent-amber-400 cursor-pointer"
                 />
               </div>
+
+              <div className="flex items-center justify-between gap-2 bg-zinc-900/70 rounded-xl p-2.5 border border-zinc-800">
+                <div>
+                  <div className="text-xs font-bold text-white">Som Tático de Acerto (Hitmarker)</div>
+                  <div className="text-[10px] text-zinc-400">
+                    Reproduz confirmação sonora quando seus projéteis acertam alvos
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSettings({
+                      ...settings,
+                      hitSoundEnabled: !(settings.hitSoundEnabled ?? true),
+                    })
+                  }
+                  className={`px-3 py-1 rounded-xl font-game text-[11px] font-bold border cursor-pointer whitespace-nowrap shrink-0 ${
+                    settings.hitSoundEnabled ?? true
+                      ? 'bg-emerald-400 border-emerald-300 text-zinc-950'
+                      : 'bg-zinc-800 border-zinc-600 text-zinc-300'
+                  }`}
+                >
+                  {settings.hitSoundEnabled ?? true ? 'LIGADO' : 'MUTADO'}
+                </button>
+              </div>
             </div>
           )}
 
@@ -6193,6 +6624,76 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   >
                     {settings.compactHud ? 'COMPACTA' : 'COMPLETA'}
                   </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 bg-zinc-900/70 rounded-xl p-2.5 border border-zinc-800">
+                  <div>
+                    <div className="text-xs font-bold text-white">Feed de Eliminações (Kill Feed MP)</div>
+                    <div className="text-[10px] text-zinc-400">
+                      Mostra notificações de abates no canto superior direito
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({
+                        ...settings,
+                        showKillFeed: !(settings.showKillFeed ?? true),
+                      })
+                    }
+                    className={`px-3 py-1 rounded-xl font-game text-[11px] font-bold border cursor-pointer whitespace-nowrap shrink-0 ${
+                      settings.showKillFeed ?? true
+                        ? 'bg-emerald-400 border-emerald-300 text-zinc-950'
+                        : 'bg-zinc-800 border-zinc-600 text-zinc-300'
+                    }`}
+                  >
+                    {settings.showKillFeed ?? true ? 'VISÍVEL' : 'OCULTO'}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 bg-zinc-900/70 rounded-xl p-2.5 border border-zinc-800">
+                  <div>
+                    <div className="text-xs font-bold text-white">Expansão Dinâmica da Mira (Bloom)</div>
+                    <div className="text-[10px] text-zinc-400">
+                      Expande os traços da mira ao disparar em rajada
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({
+                        ...settings,
+                        showCrosshairBloom: !(settings.showCrosshairBloom ?? true),
+                      })
+                    }
+                    className={`px-3 py-1 rounded-xl font-game text-[11px] font-bold border cursor-pointer whitespace-nowrap shrink-0 ${
+                      settings.showCrosshairBloom ?? true
+                        ? 'bg-sky-400 border-sky-300 text-zinc-950'
+                        : 'bg-zinc-800 border-zinc-600 text-zinc-300'
+                    }`}
+                  >
+                    {settings.showCrosshairBloom ?? true ? 'ATIVO' : 'FIXO'}
+                  </button>
+                </div>
+
+                <div className="pt-1">
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span className="font-bold text-white">Escala da HUD</span>
+                    <span className="font-num text-sky-300 font-bold">
+                      {Math.round((settings.hudScale ?? 1) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.8}
+                    max={1.2}
+                    step={0.05}
+                    value={settings.hudScale ?? 1}
+                    onChange={(e) =>
+                      onUpdateSettings({ ...settings, hudScale: Number(e.target.value) })
+                    }
+                    className="w-full accent-sky-400 cursor-pointer"
+                  />
                 </div>
 
                 <div className="pt-1">

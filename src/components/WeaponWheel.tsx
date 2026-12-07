@@ -38,14 +38,15 @@ type WheelSlotId =
   | 'smgs'
   | 'shotguns'
   | 'heavy_guns'
-  | 'explosives';
+  | 'explosives'
+  | 'throwables';
 
 interface WheelSlotDef {
   id: WheelSlotId;
   label: string;
 }
 
-// 8-sector GTA V clockwise layout starting at 12 o'clock (Top)
+// 9-sector GTA V clockwise layout starting at 12 o'clock (Top)
 const WHEEL_SLOTS: WheelSlotDef[] = [
   { id: 'pistols', label: 'Pistolas' },
   { id: 'lmgs', label: 'Metralhadoras Leves' },
@@ -55,16 +56,19 @@ const WHEEL_SLOTS: WheelSlotDef[] = [
   { id: 'shotguns', label: 'Escopetas' },
   { id: 'heavy_guns', label: 'Armamento Pesado' },
   { id: 'explosives', label: 'Explosivos' },
+  { id: 'throwables', label: 'Arremessáveis' },
 ];
 
 const HEAVY_GUN_IDS = new Set<WeaponId>([
   'minigun',
   'arauto_da_viuva',
   'canhao_eletrico',
+  'lanca_chamas',
   'admin_minigun',
 ]);
 
 function getSlotForWeapon(w: WeaponDef): WheelSlotId {
+  if (w.category === 'throwables') return 'throwables';
   if (w.category === 'heavy') {
     return HEAVY_GUN_IDS.has(w.id) ? 'heavy_guns' : 'explosives';
   }
@@ -655,6 +659,11 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
   const stats = computeWeaponStats(activeWeapon);
   const specialTags: string[] = [];
   if (activeWeapon.adminOnly) specialTags.push('OWNER');
+  if (activeWeapon.throwableKind === 'sticky') specialTags.push('Adesiva [G]');
+  else if (activeWeapon.throwableKind === 'smoke') specialTags.push('Fumaça');
+  else if (activeWeapon.throwableKind === 'mine') specialTags.push('Proximidade');
+  else if (activeWeapon.throwableKind === 'cluster') specialTags.push('Cacho 5x');
+  if (activeWeapon.flamePool) specialTags.push('Incendiária');
   if (activeWeapon.explosive) specialTags.push('Explosiva');
   if (activeWeapon.homing) specialTags.push('Teleguiada');
   if (activeWeapon.emp) specialTags.push('PEM');
@@ -670,19 +679,26 @@ export const WeaponWheel: React.FC<WeaponWheelProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/28 pointer-events-none select-none"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/32 pointer-events-none select-none"
       role="dialog"
       aria-modal="false"
       aria-label="Roda de seleção de armas"
     >
-      {/* Top-Right GTA V Weapon Stats Box */}
+      {/* Top-Right Weapon Stats Glass Card */}
       <div
-        className="fixed top-2.5 right-2.5 sm:top-4 sm:right-4 w-44 sm:w-56 theme-surface border px-3 py-2.5 shadow-2xl pointer-events-none"
+        className="fixed top-2.5 right-2.5 sm:top-4 sm:right-4 w-48 sm:w-60 rounded-xl bg-zinc-950/82 backdrop-blur-xl border px-3.5 py-3 shadow-2xl pointer-events-none"
         style={{
-          borderRadius: 0,
-          borderColor: themeUi ? wheelAccent : 'rgba(255,255,255,0.16)',
+          borderColor: themeUi ? `${wheelAccent}55` : 'rgba(255,255,255,0.14)',
         }}
       >
+        <div className="flex items-center justify-between gap-2 mb-2 pb-1.5 border-b border-white/10">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+            {WHEEL_SLOTS.find((s) => s.id === selectedSlot)?.label ?? 'Arsenal'}
+          </span>
+          <span className="text-[10px] font-mono text-zinc-300 tabular-nums">
+            {activeSlotInfo.pos}/{activeSlotInfo.total}
+          </span>
+        </div>
         <div className="space-y-2">
           {statRows.map((row) => (
             <div key={row.label}>
