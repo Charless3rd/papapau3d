@@ -88,7 +88,8 @@ async function verifyGoogleIdToken(idToken: unknown): Promise<DecodedIdToken | n
       return null;
     }
     return decoded;
-  } catch {
+  } catch (err) {
+    console.warn('[Auth] verifyIdToken failed:', (err as Error)?.message || err);
     return null;
   }
 }

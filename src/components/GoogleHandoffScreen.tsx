@@ -130,6 +130,14 @@ export function GoogleHandoffScreen({ handoffId }: GoogleHandoffScreenProps) {
       await completeWithToken(user.uid, user.email, idToken);
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        setState({
+          phase: 'error',
+          message: `Domínio não autorizado no Firebase Auth (${host}). Adicione-o em Authentication → Domínios autorizados.`,
+        });
+        return;
+      }
       if (code === 'auth/popup-blocked') {
         try {
           await signInWithGoogleRedirect();
@@ -148,7 +156,9 @@ export function GoogleHandoffScreen({ handoffId }: GoogleHandoffScreenProps) {
       }
       setState({
         phase: 'error',
-        message: 'Não foi possível conectar com sua conta Google. Tente novamente.',
+        message: code
+          ? `Não foi possível conectar com sua conta Google (${code}).`
+          : 'Não foi possível conectar com sua conta Google. Tente novamente.',
       });
     }
   };

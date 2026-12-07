@@ -32,7 +32,7 @@ service cloud.firestore {
     function isAdmin() {
       return isVerified() && (
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        request.auth.token.email == 'gnickolas124@gmail.com'
+        request.auth.token.email == 'nickolasraphael107@gmail.com'
       );
     }
 

@@ -1015,6 +1015,11 @@ export default function App() {
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setAuthError('Login com Google cancelado.');
+      } else if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        setAuthError(
+          `Domínio não autorizado no Firebase Auth (${host}). Adicione-o em Authentication → Domínios autorizados.`,
+        );
       } else if (code === 'auth/popup-blocked') {
         if (isEmbeddedAppShell()) {
           try {
@@ -1032,7 +1037,11 @@ export default function App() {
           }
         }
       } else {
-        setAuthError('Não foi possível conectar com a conta Google.');
+        setAuthError(
+          code
+            ? `Não foi possível conectar com a conta Google (${code}).`
+            : 'Não foi possível conectar com a conta Google.',
+        );
       }
     } finally {
       setGoogleBusy(false);
