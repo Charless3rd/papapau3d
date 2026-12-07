@@ -5,6 +5,7 @@ import {
   Bot,
   Camera,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Crosshair,
   Crown,
@@ -21,6 +22,7 @@ import {
   Orbit,
   Palette,
   Radio,
+  RefreshCw,
   Rocket,
   RotateCcw,
   Send,
@@ -457,9 +459,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const unlockedMeta = !isMp && hud.unlockedNextPhase ? PHASE_META[hud.unlockedNextPhase] : null;
   const isAdminWeapon = Boolean(WEAPONS[hud.weaponIndex]?.adminOnly);
   const themeUi = hud.globalTheme ? getGlobalThemeDef(hud.globalTheme.id)?.ui ?? null : null;
+  const showTouchControls =
+    graphicsSettings.touchControlsMode === 'always' ||
+    (graphicsSettings.touchControlsMode !== 'off' && (vp.isTouchDevice || vp.isCompact));
   const showCrosshairNow =
     hud.cameraMode === 'first_person' ||
-    (graphicsSettings.showCrosshairThirdPerson && !hud.cameraMode.startsWith('fixed_'));
+    (!hud.cameraMode.startsWith('fixed_') &&
+      (graphicsSettings.showCrosshairThirdPerson || hud.pointerLocked || (!showTouchControls && isArmed)));
   const resolvedCrosshairColor =
     graphicsSettings.crosshairColor === 'weapon'
       ? isArmed
@@ -472,10 +478,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       : graphicsSettings.crosshairSize === 'large'
         ? 1.28
         : 1.0;
-
-  const showTouchControls =
-    graphicsSettings.touchControlsMode === 'always' ||
-    (graphicsSettings.touchControlsMode !== 'off' && (vp.isTouchDevice || vp.isCompact));
 
   return (
     <>
@@ -578,16 +580,28 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       <div
         style={{ opacity: graphicsSettings.hudOpacity }}
         className={`fixed top-0 left-0 w-full ${
-          vp.isShortLandscape ? 'p-1.5 px-2.5' : 'p-2.5 sm:p-4'
-        } flex justify-between items-start gap-2 pointer-events-none ${
+          vp.isShortLandscape ? 'p-1.5 px-2' : 'p-2 sm:p-4'
+        } flex justify-between items-start gap-1.5 sm:gap-2 pointer-events-none ${
           cameraMenuOpen ? 'z-40' : 'z-20'
         }`}
       >
         {/* Top-Left: Size / Kills + Room Badge + Mobile Chat Toggle */}
-        <div className="flex flex-col gap-1 min-w-0 max-w-[52vw] md:max-w-none shrink-0">
+        <div
+          className={`flex flex-col gap-1 min-w-0 ${
+            vp.isCompact
+              ? vp.isLandscape
+                ? 'max-w-[42vw]'
+                : 'max-w-[43vw]'
+              : 'max-w-[52vw] md:max-w-none'
+          } shrink-0`}
+        >
           <div
             className={`theme-surface backdrop-blur-md border rounded-2xl ${
-              vp.isShortLandscape ? 'px-2 py-1 gap-1.5' : 'px-2.5 py-1.5 sm:px-3.5 sm:py-2 gap-2 sm:gap-3'
+              vp.isShortLandscape
+                ? 'px-2 py-1 gap-1.5'
+                : vp.isCompact
+                  ? 'px-2 py-1 gap-1.5'
+                  : 'px-2.5 py-1.5 sm:px-3.5 sm:py-2 gap-2 sm:gap-3'
             } shadow-xl flex items-center`}
           >
             <div
@@ -767,14 +781,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               {(vp.isCompact || vp.isTouchDevice) && !chatOpen && (
                 <button
                   onClick={() => setChatOpen(true)}
-                  className="w-fit theme-surface hover:brightness-110 border rounded-xl px-2.5 py-1 text-[11px] font-game text-emerald-300 flex items-center gap-1.5 shadow-lg cursor-pointer"
+                  aria-label="Abrir Chat"
+                  title="Abrir Chat"
+                  className="w-fit theme-surface hover:brightness-110 border rounded-xl p-2 text-emerald-300 flex items-center gap-1 shadow-lg cursor-pointer active:scale-95"
                   style={themeUi ? { color: themeUi.secondaryHex } : undefined}
                 >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  <span>Chat</span>
+                  <MessageSquare className="w-4 h-4" />
+                  {!vp.isCompact && <span className="text-[11px] font-game">Chat</span>}
                   {unreadChat > 0 && (
                     <span
-                      className="bg-emerald-500 text-zinc-950 font-num text-[10px] font-bold px-1.5 rounded-full"
+                      className="bg-emerald-500 text-zinc-950 font-num text-[10px] font-bold px-1.5 rounded-full leading-tight"
                       style={themeUi ? { backgroundColor: themeUi.accentHex } : undefined}
                     >
                       {unreadChat}
@@ -786,17 +802,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           )}
         </div>
 
-        {/* Top-Right: Weapon Switcher + Desktop Controls OR Compact Mobile Menu */}
-        <div className="flex flex-col items-end gap-1.5 shrink-0">
-          <div className="flex items-center gap-1.5 pointer-events-auto justify-end relative">
+        {/* Top-Right: Weapon Switcher + Desktop Controls OR Compact Icon Menu */}
+        <div className="flex flex-col items-end gap-1.5 shrink-0 min-w-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 pointer-events-auto justify-end relative">
             {isArmed && (
-              <div className="relative flex items-center">
+              <div className="relative flex items-center min-w-0">
                 <button
                   type="button"
                   {...instantActionProps(onToggleWeaponWheel)}
                   className={`rounded-l-xl ${
                     vp.isCompact ? 'px-2 py-1.5 text-[11px]' : 'px-3 py-2 text-xs sm:text-sm'
-                  } font-game flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 border cursor-pointer ${
+                  } font-game flex items-center gap-1 sm:gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0 border cursor-pointer ${
                     hud.isKratos
                       ? 'bg-amber-950/75 hover:bg-amber-900/80 border-amber-400 text-amber-200'
                       : isAdminWeapon
@@ -817,14 +833,22 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   ) : (
                     <Crosshair className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                   )}
-                  <span className="max-w-[105px] sm:max-w-[175px] lg:max-w-none truncate">
+                  <span
+                    className={`${
+                      vp.isCompact
+                        ? vp.isLandscape
+                          ? 'max-w-[136px]'
+                          : 'max-w-[22vw]'
+                        : 'sm:max-w-[175px] lg:max-w-none'
+                    } truncate`}
+                  >
                     {hud.isKratos
                       ? hud.weaponName
                       : vp.isCompact
                         ? `${hud.weaponIndex + 1}/${maxWeapons} ${hud.weaponName}`
                         : `(${hud.weaponIndex + 1}/${maxWeapons}) ${hud.weaponName}`}
                   </span>
-                  {!vp.isTouchDevice && (
+                  {!vp.isTouchDevice && !vp.isCompact && (
                     <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-zinc-950/75 text-[10px] font-num border border-white/20">
                       TAB
                     </span>
@@ -833,9 +857,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <button
                   type="button"
                   {...instantActionProps(onCycleWeapon)}
+                  aria-label="Próxima Arma"
                   className={`rounded-r-xl ${
-                    vp.isCompact ? 'px-2 py-1.5 text-[10px]' : 'px-2.5 py-2 text-xs'
-                  } border border-l-0 font-num font-bold transition active:scale-95 cursor-pointer ${
+                    vp.isCompact ? 'px-1.5 py-1.5' : 'px-2.5 py-2'
+                  } border border-l-0 font-num font-bold transition active:scale-95 cursor-pointer flex items-center justify-center ${
                     hud.isKratos
                       ? 'bg-amber-950/75 hover:bg-amber-900/80 border-amber-400 text-amber-200'
                       : isAdminWeapon
@@ -851,16 +876,20 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   }
                   title="Próxima Arma (C / Roda do Mouse)"
                 >
-                  &gt;
+                  <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             )}
 
             {vp.isCompact ? (
-              <div className="relative">
+              <div className="relative shrink-0">
                 <button
+                  type="button"
                   onClick={() => setMobileMenuOpen((v) => !v)}
-                  className="theme-surface backdrop-blur-md hover:brightness-110 border rounded-xl px-2.5 py-1.5 text-white font-game text-xs flex items-center gap-1.5 shadow-lg active:scale-95"
+                  aria-label={mobileMenuOpen ? 'Fechar Menu' : 'Abrir Menu'}
+                  className={`theme-surface backdrop-blur-md hover:brightness-110 border rounded-xl ${
+                    vp.isShortLandscape ? 'w-8 h-8' : 'w-9 h-9'
+                  } text-white flex items-center justify-center shadow-lg active:scale-95`}
                   title="Abrir Menu de Opções"
                 >
                   {mobileMenuOpen ? (
@@ -868,7 +897,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   ) : (
                     <Menu className="w-4 h-4 text-amber-300" style={themeUi ? { color: themeUi.accentHex } : undefined} />
                   )}
-                  <span>Menu</span>
                 </button>
               </div>
             ) : (
@@ -1092,11 +1120,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       </div>
 
-      {/* Configurable Precision Crosshair (1ª Pessoa ou 3ª Pessoa opcional) */}
+      {/* Configurable Precision Crosshair (1ª Pessoa ou 3ª Pessoa GTA) */}
       {showCrosshairNow && !hud.isSniperScoped && (
         <div className="fixed inset-0 pointer-events-none z-10 flex items-center justify-center">
           <div
-            className="relative flex items-center justify-center transition-transform duration-100"
+            className="relative flex items-center justify-center transition-transform duration-75"
             style={{
               transform: `scale(${
                 hud.adsActive ? crosshairSizeScale * 0.72 : crosshairSizeScale
@@ -1108,9 +1136,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <div
                 className={`${
                   graphicsSettings.crosshairStyle === 'circle' ? 'w-7 h-7 border-2' : 'w-10 h-10 border opacity-65'
-                } rounded-full`}
+                } rounded-full transition-transform duration-75`}
                 style={{
                   borderColor: resolvedCrosshairColor,
+                  transform: `scale(${1 + Math.min(0.65, (hud.crosshairBloom ?? 0) * 0.55)})`,
                   boxShadow: `0 0 10px ${resolvedCrosshairColor}55, inset 0 0 6px rgba(0,0,0,0.65)`,
                 }}
               />
@@ -1119,30 +1148,34 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               graphicsSettings.crosshairStyle === 'cross') && (
               <>
                 <div
-                  className="absolute -top-3 w-[2.5px] h-3 rounded-full"
+                  className="absolute -top-3 w-[2.5px] h-3 rounded-full transition-transform duration-75"
                   style={{
                     backgroundColor: resolvedCrosshairColor,
+                    transform: `translateY(${-Math.round((hud.crosshairBloom ?? 0) * 12)}px)`,
                     boxShadow: '0 0 3px #000, 0 0 6px rgba(0,0,0,0.9)',
                   }}
                 />
                 <div
-                  className="absolute -bottom-3 w-[2.5px] h-3 rounded-full"
+                  className="absolute -bottom-3 w-[2.5px] h-3 rounded-full transition-transform duration-75"
                   style={{
                     backgroundColor: resolvedCrosshairColor,
+                    transform: `translateY(${Math.round((hud.crosshairBloom ?? 0) * 12)}px)`,
                     boxShadow: '0 0 3px #000, 0 0 6px rgba(0,0,0,0.9)',
                   }}
                 />
                 <div
-                  className="absolute -left-3 h-[2.5px] w-3 rounded-full"
+                  className="absolute -left-3 h-[2.5px] w-3 rounded-full transition-transform duration-75"
                   style={{
                     backgroundColor: resolvedCrosshairColor,
+                    transform: `translateX(${-Math.round((hud.crosshairBloom ?? 0) * 12)}px)`,
                     boxShadow: '0 0 3px #000, 0 0 6px rgba(0,0,0,0.9)',
                   }}
                 />
                 <div
-                  className="absolute -right-3 h-[2.5px] w-3 rounded-full"
+                  className="absolute -right-3 h-[2.5px] w-3 rounded-full transition-transform duration-75"
                   style={{
                     backgroundColor: resolvedCrosshairColor,
+                    transform: `translateX(${Math.round((hud.crosshairBloom ?? 0) * 12)}px)`,
                     boxShadow: '0 0 3px #000, 0 0 6px rgba(0,0,0,0.9)',
                   }}
                 />
@@ -1167,6 +1200,32 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 {hud.adsActive ? ` · MIRA ${hud.adsZoomMult.toFixed(1)}x` : ''}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* COD/CS Tactical Hitmarker Overlay */}
+      {hud.hitmarker?.active && (
+        <div className="fixed inset-0 pointer-events-none z-20 flex items-center justify-center">
+          <div className="relative w-7 h-7 flex items-center justify-center">
+            {[
+              { rot: 45, tx: -6, ty: -6 },
+              { rot: -45, tx: 6, ty: -6 },
+              { rot: -45, tx: -6, ty: 6 },
+              { rot: 45, tx: 6, ty: 6 },
+            ].map((tick, idx) => (
+              <div
+                key={idx}
+                className="absolute w-[2.5px] h-2.5 rounded-full"
+                style={{
+                  backgroundColor: hud.hitmarker.kill ? '#ef4444' : '#ffffff',
+                  transform: `translate(${tick.tx}px, ${tick.ty}px) rotate(${tick.rot}deg)`,
+                  boxShadow: hud.hitmarker.kill
+                    ? '0 0 8px #ef4444, 0 0 3px #000'
+                    : '0 0 6px rgba(255,255,255,0.9), 0 0 3px #000',
+                }}
+              />
+            ))}
           </div>
         </div>
       )}
@@ -1430,16 +1489,20 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {/* Bottom Dock: Boss HP + 10 Skills (Non-Scrollable Grid) + Player HP/Stage */}
+      {/* Bottom Dock: Boss HP + Runics/Skills + Player HP/Stage (Strictly centered between touch pads in landscape) */}
       <div
         className={`fixed ${
-          vp.isShortLandscape
-            ? 'bottom-1 w-auto max-w-[calc(100vw-11.5rem)]'
-            : 'bottom-1.5 sm:bottom-2.5 w-[95%] max-w-md sm:max-w-xl'
+          showTouchControls && vp.isLandscape
+            ? 'bottom-1.5 w-auto max-w-[calc(100vw-16.5rem)]'
+            : showTouchControls
+              ? 'bottom-1.5 w-[94%] max-w-sm'
+              : vp.isShortLandscape
+                ? 'bottom-1 w-auto max-w-[calc(100vw-11.5rem)]'
+                : 'bottom-1.5 sm:bottom-2.5 w-[95%] max-w-md sm:max-w-xl'
         } left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1 sm:gap-1.5 pointer-events-none`}
       >
         {hud.boss.active && (
-          <div className="w-full bg-red-950/92 border-2 border-red-500/90 rounded-2xl px-3 py-1 sm:px-3.5 sm:py-2 shadow-xl">
+          <div className="w-full bg-red-950/92 border-2 border-red-500/90 rounded-2xl px-2.5 py-1 sm:px-3.5 sm:py-2 shadow-xl">
             <div className="flex justify-between items-center text-[10px] sm:text-xs font-bold text-red-100 mb-0.5 sm:mb-1">
               <span className="truncate">{hud.boss.name}</span>
               <span className="font-num shrink-0 ml-2">
@@ -1455,52 +1518,44 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         )}
 
-        {/* Kratos God of War Combat & Runics OR Solo-Only 10 Skills Dock (Completely Hidden in MP for non-Kratos) */}
+        {/* Kratos God of War Combat & Runics OR Solo-Only 10 Skills Dock (Icon-only & non-redundant in Touch Mode) */}
         {hud.isKratos ? (
           <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5 pointer-events-auto">
-            {/* Ataque Leve */}
-            <button
-              type="button"
-              {...instantActionProps(() => onKratosLightAttack?.())}
-              className={`relative shrink-0 touch-manipulation select-none ${
-                vp.isShortLandscape
-                  ? 'px-2 h-8 rounded-lg'
-                  : vp.isCompact
-                    ? 'px-2.5 h-10 rounded-xl'
-                    : 'px-3 h-12 rounded-xl'
-              } bg-sky-950/85 hover:bg-sky-900/90 backdrop-blur-md border-2 border-sky-400/85 flex items-center gap-1.5 text-sky-100 shadow-lg transition active:scale-95`}
-              title={`Ataque Leve (${formatKeyCodeLabel(kb.kratosLight)}) — Golpe rápido corpo a corpo`}
-            >
-              <Sword className={vp.isShortLandscape ? 'w-3.5 h-3.5 text-sky-300' : 'w-4 h-4 text-sky-300'} />
-              <div className="flex flex-col items-start leading-none">
-                <span className="font-game text-[9px] sm:text-[10px] font-bold">Leve</span>
-                <span className="font-num text-[7px] sm:text-[8px] text-sky-300 font-bold">
-                  {formatKeyCodeLabel(kb.kratosLight)}
-                </span>
-              </div>
-            </button>
+            {!showTouchControls && (
+              <>
+                {/* Ataque Leve (Desktop only — touch has icon button on right thumb cluster) */}
+                <button
+                  type="button"
+                  {...instantActionProps(() => onKratosLightAttack?.())}
+                  className="relative shrink-0 touch-manipulation select-none px-3 h-12 rounded-xl bg-sky-950/85 hover:bg-sky-900/90 backdrop-blur-md border-2 border-sky-400/85 flex items-center gap-1.5 text-sky-100 shadow-lg transition active:scale-95"
+                  title={`Ataque Leve (${formatKeyCodeLabel(kb.kratosLight)}) — Golpe rápido corpo a corpo`}
+                >
+                  <Sword className="w-4 h-4 text-sky-300" />
+                  <div className="flex flex-col items-start leading-none">
+                    <span className="font-game text-[10px] font-bold">Leve</span>
+                    <span className="font-num text-[8px] text-sky-300 font-bold">
+                      {formatKeyCodeLabel(kb.kratosLight)}
+                    </span>
+                  </div>
+                </button>
 
-            {/* Ataque Pesado */}
-            <button
-              type="button"
-              {...instantActionProps(() => onKratosHeavyAttack?.())}
-              className={`relative shrink-0 touch-manipulation select-none ${
-                vp.isShortLandscape
-                  ? 'px-2 h-8 rounded-lg'
-                  : vp.isCompact
-                    ? 'px-2.5 h-10 rounded-xl'
-                    : 'px-3 h-12 rounded-xl'
-              } bg-amber-950/85 hover:bg-amber-900/90 backdrop-blur-md border-2 border-amber-400/90 flex items-center gap-1.5 text-amber-100 shadow-lg transition active:scale-95`}
-              title={`Ataque Pesado (${formatKeyCodeLabel(kb.kratosHeavy)}) — Golpe devastador com impacto e atordoamento`}
-            >
-              <Swords className={vp.isShortLandscape ? 'w-3.5 h-3.5 text-amber-300' : 'w-4 h-4 text-amber-300'} />
-              <div className="flex flex-col items-start leading-none">
-                <span className="font-game text-[9px] sm:text-[10px] font-bold">Pesado</span>
-                <span className="font-num text-[7px] sm:text-[8px] text-amber-300 font-bold">
-                  {formatKeyCodeLabel(kb.kratosHeavy)}
-                </span>
-              </div>
-            </button>
+                {/* Ataque Pesado (Desktop only) */}
+                <button
+                  type="button"
+                  {...instantActionProps(() => onKratosHeavyAttack?.())}
+                  className="relative shrink-0 touch-manipulation select-none px-3 h-12 rounded-xl bg-amber-950/85 hover:bg-amber-900/90 backdrop-blur-md border-2 border-amber-400/90 flex items-center gap-1.5 text-amber-100 shadow-lg transition active:scale-95"
+                  title={`Ataque Pesado (${formatKeyCodeLabel(kb.kratosHeavy)}) — Golpe devastador com impacto e atordoamento`}
+                >
+                  <Swords className="w-4 h-4 text-amber-300" />
+                  <div className="flex flex-col items-start leading-none">
+                    <span className="font-game text-[10px] font-bold">Pesado</span>
+                    <span className="font-num text-[8px] text-amber-300 font-bold">
+                      {formatKeyCodeLabel(kb.kratosHeavy)}
+                    </span>
+                  </div>
+                </button>
+              </>
+            )}
 
             {/* 2 Ataques Rúnicos Equipados (r1 Leve, r2 Pesado) + Técnica (r3) + Fúria Espartana (r4) */}
             {kratosRunicUiDefs.map(({ slot, keyHint, icon: Icon }) => {
@@ -1513,31 +1568,50 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <button
                   key={slot}
                   type="button"
+                  aria-label={`${slotKindLabel}: ${meta.name}`}
                   {...instantActionProps(() => onUseKratosRunic?.(slot))}
                   className={`relative shrink-0 touch-manipulation select-none ${
-                    vp.isShortLandscape
-                      ? 'w-14 h-8 rounded-lg'
-                      : vp.isCompact
-                        ? 'w-16 h-10 rounded-xl'
-                        : 'w-20 h-12 rounded-xl'
-                  } theme-surface backdrop-blur-md border-2 flex flex-col items-center justify-center text-white shadow-lg transition active:scale-95 overflow-hidden px-1 ${
+                    showTouchControls
+                      ? vp.isShortLandscape
+                        ? 'w-8 h-8 rounded-lg'
+                        : vp.isTablet
+                          ? 'w-11 h-11 rounded-xl'
+                          : 'w-9 h-9 rounded-xl'
+                      : 'w-20 h-12 rounded-xl px-1'
+                  } theme-surface backdrop-blur-md border-2 flex flex-col items-center justify-center text-white shadow-lg transition active:scale-95 overflow-hidden ${
                     st.active ? 'ring-2 ring-red-400 animate-pulse' : ''
                   }`}
                   style={{ borderColor: st.active ? '#f87171' : meta.colorCss }}
                   title={`${slotKindLabel}: ${meta.name} (${keyHint}) — ${meta.desc}`}
                 >
-                  <div className="flex items-center gap-1">
-                    <Icon className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" style={{ color: meta.colorCss }} />
-                    <span className="font-num text-[8px] sm:text-[9px] font-bold leading-none" style={{ color: meta.colorCss }}>
-                      {keyHint}
-                    </span>
-                  </div>
-                  <span className="font-game text-[7px] sm:text-[8px] text-zinc-100 leading-tight truncate max-w-full mt-0.5">
-                    {st.active ? `${hud.spartanRageLeft.toFixed(0)}s` : meta.shortName}
-                  </span>
+                  {showTouchControls ? (
+                    <>
+                      <Icon
+                        className={vp.isShortLandscape ? 'w-4 h-4' : 'w-[18px] h-[18px]'}
+                        style={{ color: meta.colorCss }}
+                      />
+                      {st.active && (
+                        <div className="absolute inset-0 bg-red-950/75 flex items-center justify-center text-[9px] font-bold font-num text-amber-200">
+                          {hud.spartanRageLeft.toFixed(0)}s
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-1">
+                        <Icon className="w-3.5 h-3.5 shrink-0" style={{ color: meta.colorCss }} />
+                        <span className="font-num text-[9px] font-bold leading-none" style={{ color: meta.colorCss }}>
+                          {keyHint}
+                        </span>
+                      </div>
+                      <span className="font-game text-[8px] text-zinc-100 leading-tight truncate max-w-full mt-0.5">
+                        {st.active ? `${hud.spartanRageLeft.toFixed(0)}s` : meta.shortName}
+                      </span>
+                    </>
+                  )}
                   {onCd && !st.active && (
                     <div className="absolute inset-0 bg-zinc-950/85 flex items-center justify-center text-[9px] sm:text-[10px] font-bold font-num text-amber-300">
-                      {st.cd.toFixed(1)}s
+                      {st.cd.toFixed(1)}
                     </div>
                   )}
                 </button>
@@ -1547,8 +1621,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         ) : !isMp ? (
           <div
             className={
-              vp.isCompact && !vp.isLandscape
-                ? 'grid grid-cols-5 gap-1 pointer-events-auto'
+              showTouchControls
+                ? vp.isLandscape
+                  ? 'grid grid-cols-10 gap-0.5 sm:gap-1 pointer-events-auto'
+                  : 'grid grid-cols-5 gap-1.5 pointer-events-auto'
                 : vp.isShortLandscape
                   ? 'grid grid-cols-10 gap-0.5 pointer-events-auto'
                   : 'grid grid-cols-10 gap-1 sm:gap-1.5 pointer-events-auto'
@@ -1569,12 +1645,19 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <button
                   key={def.slot}
                   type="button"
+                  aria-label={def.name}
                   {...instantActionProps(() => onUseSkill(def.slot))}
                   className={`relative shrink-0 touch-manipulation select-none ${
-                    vp.isShortLandscape
-                      ? 'w-7 h-7 sm:w-8 sm:h-8 rounded-md'
-                      : vp.isCompact
-                        ? 'w-11 h-9 rounded-lg'
+                    showTouchControls
+                      ? vp.isLandscape
+                        ? vp.w < 580
+                          ? 'w-6 h-6 rounded-md'
+                          : 'w-7 h-7 sm:w-8 sm:h-8 rounded-lg'
+                        : vp.isTablet
+                          ? 'w-11 h-10 rounded-xl'
+                          : 'w-9 h-9 rounded-xl'
+                      : vp.isShortLandscape
+                        ? 'w-8 h-8 rounded-md'
                         : 'w-12 h-12 rounded-xl'
                   } theme-surface backdrop-blur-md border ${vp.isShortLandscape ? 'border' : 'border-2'} ${def.border} flex flex-col items-center justify-center text-white shadow-lg transition active:scale-95 overflow-hidden ${
                     st.active ? 'ring-2 ring-amber-300/90' : ''
@@ -1584,19 +1667,27 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 >
                   <Icon
                     className={`${
-                      vp.isShortLandscape ? 'w-3 h-3' : vp.isCompact ? 'w-3.5 h-3.5' : 'w-4 h-4'
+                      showTouchControls && vp.isLandscape
+                        ? 'w-3.5 h-3.5'
+                        : showTouchControls
+                          ? 'w-4 h-4'
+                          : vp.isShortLandscape
+                            ? 'w-3 h-3'
+                            : 'w-4 h-4'
                     } ${def.text}`}
                   />
-                  <span
-                    className={`${
-                      vp.isShortLandscape ? 'text-[7px]' : 'text-[8px] sm:text-[9px]'
-                    } font-bold font-num leading-none mt-0.5 ${def.text}`}
-                  >
-                    {def.keyHint}
-                  </span>
+                  {!showTouchControls && (
+                    <span
+                      className={`${
+                        vp.isShortLandscape ? 'text-[7px]' : 'text-[8px] sm:text-[9px]'
+                      } font-bold font-num leading-none mt-0.5 ${def.text}`}
+                    >
+                      {def.keyHint}
+                    </span>
+                  )}
                   {(locked || onCd) && (
-                    <div className="absolute inset-0 bg-zinc-950/85 flex items-center justify-center text-[8px] sm:text-[10px] font-bold font-num text-amber-300">
-                      {locked ? `${st.unlockMeters}m` : `${st.cd.toFixed(1)}s`}
+                    <div className="absolute inset-0 bg-zinc-950/85 flex items-center justify-center text-[8px] sm:text-[9px] font-bold font-num text-amber-300">
+                      {locked ? `${st.unlockMeters}m` : `${st.cd.toFixed(1)}`}
                     </div>
                   )}
                 </button>
@@ -1608,13 +1699,18 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         {/* HP & Stage Bar */}
         <div
           className={`w-full theme-surface backdrop-blur-md border rounded-2xl ${
-            vp.isShortLandscape ? 'px-2.5 py-1 gap-0.5' : 'px-2.5 py-1 sm:px-3.5 sm:py-2 gap-1 sm:gap-1.5'
+            showTouchControls || vp.isCompact
+              ? 'px-2.5 py-1 gap-1'
+              : 'px-3.5 py-2 gap-1.5'
           } shadow-xl flex flex-col`}
         >
           <div className="flex items-center gap-2">
-            <span className="text-[10px] sm:text-xs font-bold font-num text-red-400 w-12 sm:w-16 truncate">
-              HP {hud.hp}
-            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              <HeartPulse className="w-3.5 h-3.5 text-red-400" />
+              <span className="text-[11px] sm:text-xs font-bold font-num text-red-400">
+                {hud.hp}
+              </span>
+            </div>
             <div className="flex-1 h-2 sm:h-2.5 bg-zinc-800 rounded-full overflow-hidden">
               <div
                 className="h-full bg-gradient-to-r from-red-600 to-emerald-400 transition-all duration-150"
@@ -1622,8 +1718,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               />
             </div>
           </div>
-          {!vp.isShortLandscape && (
-            <div className="flex justify-between items-center text-[10px] sm:text-[11px] font-semibold text-zinc-200 gap-2">
+          {!showTouchControls && !vp.isCompact && (
+            <div className="flex justify-between items-center text-[11px] font-semibold text-zinc-200 gap-2">
               <span
                 className="text-amber-300 truncate"
                 style={themeUi ? { color: themeUi.accentHex } : undefined}
@@ -1876,20 +1972,24 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {/* Touch Controls (Visible on phones, tablets, touchscreens, or when forced in Settings) */}
+      {/* Touch Controls (Icon-Only, Zero Overlap in Both Portrait & Landscape) */}
       {showTouchControls && !mobileMenuOpen && (
         <div
           style={{ opacity: graphicsSettings.hudOpacity }}
           className={`fixed ${
-            vp.isShortLandscape
-              ? 'bottom-1.5 px-2'
-              : vp.isTablet && vp.isLandscape && vp.w >= 860
+            vp.isLandscape
+              ? 'bottom-2 px-2.5 sm:px-4'
+              : hud.isKratos
                 ? hud.boss.active
-                  ? 'bottom-6 px-5'
-                  : 'bottom-4 px-5'
-                : hud.boss.active
-                  ? 'bottom-44 px-3'
-                  : 'bottom-36 px-3'
+                  ? 'bottom-32 px-3'
+                  : 'bottom-24 px-3'
+                : !isMp
+                  ? hud.boss.active
+                    ? 'bottom-40 px-3'
+                    : 'bottom-32 px-3'
+                  : hud.boss.active
+                    ? 'bottom-20 px-3'
+                    : 'bottom-14 px-3'
           } left-0 w-full flex justify-between items-end z-20 pointer-events-none`}
         >
           {/* Left Movement Joystick */}
@@ -1921,18 +2021,23 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             }}
             onTouchCancel={resetJoystick}
             className={`${
-              vp.isShortLandscape ? 'w-20 h-20' : vp.isTablet ? 'w-28 h-28' : 'w-24 h-24'
-            } rounded-full bg-zinc-900/65 border-2 border-zinc-400/40 relative pointer-events-auto flex items-center justify-center shadow-lg touch-none`}
+              vp.isShortLandscape ? 'w-[72px] h-[72px]' : vp.isTablet ? 'w-28 h-28' : 'w-[88px] h-[88px]'
+            } rounded-full bg-zinc-900/60 border-2 border-zinc-300/35 relative pointer-events-auto flex items-center justify-center shadow-lg touch-none`}
           >
+            {/* Subtle directional cross cues */}
+            <div className="absolute inset-0 pointer-events-none flex items-center justify-center opacity-25">
+              <div className="w-px h-3/4 bg-white/60" />
+              <div className="absolute h-px w-3/4 bg-white/60" />
+            </div>
             <div
               ref={knobRef}
               className={`${
                 vp.isShortLandscape ? 'w-8 h-8' : vp.isTablet ? 'w-12 h-12' : 'w-10 h-10'
-              } rounded-full bg-zinc-200/90 border-2 border-white shadow-md pointer-events-none`}
+              } rounded-full bg-zinc-100/90 border-2 border-white shadow-md pointer-events-none relative z-10`}
             />
           </div>
 
-          {/* Right Dual-Action Pad + Weapon Wheel Trigger */}
+          {/* Right Dual-Action Pad + Compact Icon-Only Action Cluster */}
           <div
             style={{
               transform: `scale(${graphicsSettings.touchControlScale})`,
@@ -1940,79 +2045,110 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             }}
             className="flex flex-col items-end gap-1.5 pointer-events-auto"
           >
-            <div className="flex items-center gap-1.5 flex-wrap justify-end">
+            <div
+              className={`grid ${
+                vp.isShortLandscape ? 'grid-cols-3 gap-1' : 'grid-cols-3 gap-1.5'
+              } justify-items-end`}
+            >
               {hud.isKratos && (
                 <>
                   <button
                     type="button"
+                    aria-label="Ataque Leve"
+                    title="Ataque Leve"
                     {...instantActionProps(() => onKratosLightAttack?.())}
-                    className="bg-sky-950/90 hover:bg-sky-900 border border-sky-400 text-sky-100 font-game text-[10px] sm:text-xs px-2.5 py-1 rounded-full shadow flex items-center gap-1 active:scale-95 touch-manipulation"
+                    className={`${
+                      vp.isShortLandscape ? 'w-8 h-8 rounded-lg' : vp.isTablet ? 'w-11 h-11 rounded-2xl' : 'w-10 h-10 rounded-xl'
+                    } bg-sky-950/90 hover:bg-sky-900 border border-sky-400 text-sky-200 shadow-lg flex items-center justify-center active:scale-90 transition touch-manipulation`}
                   >
-                    <Sword className="w-3 h-3 text-sky-300" />
-                    <span>LEVE</span>
+                    <Sword className={vp.isShortLandscape ? 'w-4 h-4' : 'w-[18px] h-[18px]'} />
                   </button>
                   <button
                     type="button"
+                    aria-label="Ataque Pesado"
+                    title="Ataque Pesado"
                     {...instantActionProps(() => onKratosHeavyAttack?.())}
-                    className="bg-amber-950/90 hover:bg-amber-900 border border-amber-400 text-amber-100 font-game text-[10px] sm:text-xs px-2.5 py-1 rounded-full shadow flex items-center gap-1 active:scale-95 touch-manipulation"
+                    className={`${
+                      vp.isShortLandscape ? 'w-8 h-8 rounded-lg' : vp.isTablet ? 'w-11 h-11 rounded-2xl' : 'w-10 h-10 rounded-xl'
+                    } bg-amber-950/90 hover:bg-amber-900 border border-amber-400 text-amber-200 shadow-lg flex items-center justify-center active:scale-90 transition touch-manipulation`}
                   >
-                    <Swords className="w-3 h-3 text-amber-300" />
-                    <span>PESADO</span>
+                    <Swords className={vp.isShortLandscape ? 'w-4 h-4' : 'w-[18px] h-[18px]'} />
                   </button>
                   {onKratosSpecial && (
                     <button
                       type="button"
+                      aria-label={kratosDef?.throwable ? 'Arremessar Arma' : 'Impacto Divino'}
+                      title={kratosDef?.throwable ? 'Arremessar Arma' : 'Impacto Divino'}
                       {...instantActionProps(onKratosSpecial)}
-                      className="bg-rose-950/85 hover:bg-rose-900 border border-rose-400 text-rose-200 font-game text-[10px] sm:text-xs px-2 py-1 rounded-full shadow flex items-center gap-1 active:scale-95 touch-manipulation"
+                      className={`${
+                        vp.isShortLandscape ? 'w-8 h-8 rounded-lg' : vp.isTablet ? 'w-11 h-11 rounded-2xl' : 'w-10 h-10 rounded-xl'
+                      } bg-rose-950/90 hover:bg-rose-900 border border-rose-400 text-rose-200 shadow-lg flex items-center justify-center active:scale-90 transition touch-manipulation`}
                     >
-                      <Flame className="w-3 h-3" />
-                      <span>{kratosDef?.throwable ? 'ARREM.' : 'IMPACTO'}</span>
+                      <Flame className={vp.isShortLandscape ? 'w-4 h-4' : 'w-[18px] h-[18px]'} />
                     </button>
                   )}
                 </>
               )}
               <button
                 type="button"
+                aria-label="Pular"
+                title="Pular"
                 {...instantActionProps(onJump)}
-                className={`border font-game text-[10px] sm:text-xs px-2.5 py-1 rounded-full shadow flex items-center gap-1 active:scale-95 touch-manipulation ${
+                className={`${
+                  vp.isShortLandscape ? 'w-8 h-8 rounded-lg' : vp.isTablet ? 'w-11 h-11 rounded-2xl' : 'w-10 h-10 rounded-xl'
+                } border shadow-lg flex items-center justify-center active:scale-90 transition touch-manipulation ${
                   !hud.playerGrounded
-                    ? 'bg-sky-500/40 border-sky-300 text-sky-100 font-bold'
-                    : 'bg-zinc-950/90 border-sky-400/70 text-sky-200'
+                    ? 'bg-sky-500/45 border-sky-300 text-white'
+                    : 'bg-zinc-950/90 border-sky-400/75 text-sky-300'
                 }`}
               >
-                <ChevronUp className="w-3 h-3" />
-                <span>PULAR</span>
+                <ChevronUp className={vp.isShortLandscape ? 'w-4 h-4' : 'w-5 h-5'} />
               </button>
               {isArmed && (
                 <>
-                  {hud.cameraMode === 'first_person' && onToggleAds && !hud.isKratos && (
+                  {!hud.cameraMode.startsWith('fixed_') && onToggleAds && !hud.isKratos && (
                     <button
                       type="button"
+                      aria-label="Mira / Zoom"
+                      title="Mira / Zoom"
                       {...instantActionProps(onToggleAds)}
-                      className={`border font-game text-[10px] sm:text-xs px-2.5 py-1 rounded-full shadow flex items-center gap-1 active:scale-95 touch-manipulation ${
+                      className={`${
+                        vp.isShortLandscape ? 'w-8 h-8 rounded-lg' : vp.isTablet ? 'w-11 h-11 rounded-2xl' : 'w-10 h-10 rounded-xl'
+                      } relative border shadow-lg flex items-center justify-center active:scale-90 transition touch-manipulation ${
                         hud.adsActive
-                          ? 'bg-emerald-500/35 border-emerald-400 text-emerald-100 font-bold'
-                          : 'bg-zinc-950/90 border-emerald-500/60 text-emerald-300'
+                          ? 'bg-emerald-500/40 border-emerald-300 text-white'
+                          : 'bg-zinc-950/90 border-emerald-500/70 text-emerald-300'
                       }`}
                     >
-                      <Crosshair className="w-3 h-3" />
-                      <span>{hud.adsActive ? `${hud.adsZoomMult.toFixed(1)}x` : 'ZOOM'}</span>
+                      <Crosshair className={vp.isShortLandscape ? 'w-4 h-4' : 'w-[18px] h-[18px]'} />
+                      {hud.adsActive && (
+                        <span className="absolute -top-1 -right-1 bg-emerald-400 text-zinc-950 font-num text-[8px] font-bold px-1 rounded-full leading-tight">
+                          {hud.adsZoomMult.toFixed(1)}x
+                        </span>
+                      )}
                     </button>
                   )}
                   <button
                     type="button"
+                    aria-label="Roda de Armas"
+                    title="Roda de Armas"
                     {...instantActionProps(onToggleWeaponWheel)}
-                    className="bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400 text-amber-200 font-game text-[10px] sm:text-xs px-2.5 py-1 rounded-full shadow flex items-center gap-1 active:scale-95 touch-manipulation"
+                    className={`${
+                      vp.isShortLandscape ? 'w-8 h-8 rounded-lg' : vp.isTablet ? 'w-11 h-11 rounded-2xl' : 'w-10 h-10 rounded-xl'
+                    } bg-amber-950/85 hover:bg-amber-900 border border-amber-400 text-amber-200 shadow-lg flex items-center justify-center active:scale-90 transition touch-manipulation`}
                   >
-                    <Crosshair className="w-3 h-3" />
-                    <span>Roda</span>
+                    <Orbit className={vp.isShortLandscape ? 'w-4 h-4' : 'w-[18px] h-[18px]'} />
                   </button>
                   <button
                     type="button"
+                    aria-label="Próxima Arma"
+                    title="Próxima Arma"
                     {...instantActionProps(onCycleWeapon)}
-                    className="bg-zinc-950/90 border border-zinc-600 text-zinc-200 font-game text-[10px] sm:text-xs px-2 py-1 rounded-full shadow active:scale-95 touch-manipulation"
+                    className={`${
+                      vp.isShortLandscape ? 'w-8 h-8 rounded-lg' : vp.isTablet ? 'w-11 h-11 rounded-2xl' : 'w-10 h-10 rounded-xl'
+                    } bg-zinc-950/90 border border-zinc-500/80 text-zinc-200 shadow-lg flex items-center justify-center active:scale-90 transition touch-manipulation`}
                   >
-                    Próx.
+                    <RefreshCw className={vp.isShortLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
                   </button>
                 </>
               )}
@@ -2047,27 +2183,24 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 if (!aimActiveRef.current) onDashOrFire();
               }}
               className={`${
-                vp.isShortLandscape ? 'w-20 h-20' : vp.isTablet ? 'w-28 h-28' : 'w-24 h-24'
+                vp.isShortLandscape ? 'w-[72px] h-[72px]' : vp.isTablet ? 'w-28 h-28' : 'w-[88px] h-[88px]'
               } rounded-full bg-red-700/80 border-2 border-red-300/90 relative flex items-center justify-center shadow-xl touch-none select-none`}
             >
               <div
                 ref={aimKnobRef}
                 className={`${
-                  vp.isShortLandscape ? 'w-10 h-10' : vp.isTablet ? 'w-14 h-14' : 'w-12 h-12'
-                } rounded-full bg-red-500/90 border-2 border-white/90 shadow flex flex-col items-center justify-center text-white font-game pointer-events-none`}
+                  vp.isShortLandscape ? 'w-9 h-9' : vp.isTablet ? 'w-14 h-14' : 'w-11 h-11'
+                } rounded-full bg-red-500/90 border-2 border-white/90 shadow flex items-center justify-center text-white pointer-events-none`}
               >
                 {isArmed ? (
                   hud.isKratos ? (
-                    <Flame className="w-4 h-4" />
+                    <Flame className={vp.isShortLandscape ? 'w-4 h-4' : 'w-5 h-5'} />
                   ) : (
-                    <Crosshair className="w-4 h-4" />
+                    <Crosshair className={vp.isShortLandscape ? 'w-4 h-4' : 'w-5 h-5'} />
                   )
                 ) : (
-                  <Zap className="w-4 h-4" />
+                  <Zap className={vp.isShortLandscape ? 'w-4 h-4' : 'w-5 h-5'} />
                 )}
-                <span className="text-[8px] sm:text-[9px] font-bold leading-none mt-0.5">
-                  {isArmed ? (hud.isKratos ? 'ATACAR' : 'MIRAR') : 'BOTE'}
-                </span>
               </div>
             </div>
           </div>

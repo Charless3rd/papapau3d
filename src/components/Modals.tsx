@@ -2005,8 +2005,8 @@ const Skin3DPreviewCanvas: React.FC<{
     const container = containerRef.current;
     if (!container) return;
 
-    const width = Math.max(200, container.clientWidth || 260);
-    const height = Math.max(200, container.clientHeight || 260);
+    const width = Math.max(96, container.clientWidth || 220);
+    const height = Math.max(96, container.clientHeight || 160);
     const isSoftware = detectSoftwareWebGL();
 
     const renderer = new THREE.WebGLRenderer({
@@ -2067,13 +2067,15 @@ const Skin3DPreviewCanvas: React.FC<{
 
     const handleResize = () => {
       if (!container) return;
-      const w = Math.max(180, container.clientWidth);
-      const h = Math.max(180, container.clientHeight);
+      const w = Math.max(96, container.clientWidth);
+      const h = Math.max(96, container.clientHeight);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
     };
     window.addEventListener('resize', handleResize);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null;
+    ro?.observe(container);
 
     let disposed = false;
     let rafId = 0;
@@ -2139,6 +2141,7 @@ const Skin3DPreviewCanvas: React.FC<{
       disposed = true;
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', handleResize);
+      ro?.disconnect();
       rigRef.current = null;
       scene.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
@@ -2181,7 +2184,7 @@ const Skin3DPreviewCanvas: React.FC<{
       onPointerCancel={() => {
         dragRef.current.active = false;
       }}
-      className="w-full h-56 sm:h-64 lg:h-72 rounded-2xl bg-gradient-to-b from-zinc-900 via-zinc-950 to-black border border-zinc-800 cursor-grab active:cursor-grabbing touch-none overflow-hidden select-none"
+      className="w-full shrink-0 h-36 [@media(max-height:520px)]:h-auto [@media(max-height:520px)]:min-h-[150px] [@media(max-height:520px)]:flex-1 sm:h-48 md:h-52 lg:h-72 rounded-2xl bg-gradient-to-b from-zinc-900 via-zinc-950 to-black border border-zinc-800 cursor-grab active:cursor-grabbing touch-none overflow-hidden select-none"
     />
   );
 };
@@ -3181,6 +3184,7 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const gridScrollRef = useRef<HTMLDivElement | null>(null);
+  const bodyScrollRef = useRef<HTMLDivElement | null>(null);
 
   const categoryCounts = useMemo(() => {
     const counts: Record<SkinCategory, number> = {
@@ -3215,6 +3219,9 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
   useEffect(() => {
     if (gridScrollRef.current) {
       gridScrollRef.current.scrollTop = 0;
+    }
+    if (bodyScrollRef.current) {
+      bodyScrollRef.current.scrollTop = 0;
     }
   }, [safePage, filter]);
 
@@ -3271,34 +3278,48 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
       : null;
 
   return (
-    <div className="fixed inset-0 bg-zinc-950/92 flex items-center justify-center p-2.5 sm:p-4 z-50">
-      <div className="max-w-5xl w-full max-h-[93dvh] flex flex-col bg-zinc-900 border-2 border-amber-400/80 rounded-3xl p-4 sm:p-5 text-white shadow-2xl">
-        <div className="flex justify-between items-center mb-2.5 shrink-0 gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Palette className="w-6 h-6 text-amber-300 theme-accent-text shrink-0" />
+    <div className="fixed inset-0 bg-zinc-950/92 flex items-center justify-center p-1.5 sm:p-3 lg:p-4 z-50">
+      <div className="max-w-5xl w-full h-[95dvh] [@media(max-height:520px)]:h-[96dvh] lg:h-[90dvh] max-h-[840px] flex flex-col bg-zinc-900 border-2 border-amber-400/80 rounded-2xl sm:rounded-3xl p-2.5 sm:p-3.5 [@media(max-height:520px)]:p-2 lg:p-5 text-white shadow-2xl overflow-hidden">
+        <div className="flex justify-between items-center mb-2 [@media(max-height:520px)]:mb-1.5 shrink-0 gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Palette className="w-5 h-5 sm:w-6 sm:h-6 text-amber-300 theme-accent-text shrink-0" />
             <div className="min-w-0">
-              <h2 className="font-game text-lg sm:text-2xl text-amber-300 theme-accent-text leading-none truncate">
-                Menu de Skins 3D ({SKIN_CATALOG.length} Skins Únicas)
+              <h2 className="font-game text-base sm:text-lg [@media(max-height:520px)]:text-sm lg:text-2xl text-amber-300 theme-accent-text leading-none truncate">
+                Skins 3D ({SKIN_CATALOG.length})
               </h2>
-              <p className="text-[11px] sm:text-xs text-zinc-400 mt-1 truncate">
-                Cada skin possui material PBR e traço 3D exclusivos · Equipada:{' '}
+              <p className="text-[10px] sm:text-xs text-zinc-400 mt-0.5 sm:mt-1 truncate [@media(max-height:520px)]:hidden">
+                Equipada:{' '}
                 <span className="text-emerald-300 theme-secondary-text font-semibold">{equippedSkin.name}</span>
               </p>
             </div>
           </div>
+
+          {filter !== 'custom' && (
+            <div className="relative hidden [@media(max-height:520px)]:block flex-1 max-w-[230px]">
+              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Buscar skin..."
+                className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-lg pl-8 pr-2.5 py-1 text-xs text-white outline-none"
+              />
+            </div>
+          )}
+
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={jumpToEquipped}
-              className="theme-btn-secondary border rounded-xl px-2.5 py-1.5 text-xs font-semibold cursor-pointer hidden sm:inline-flex items-center gap-1 hover:brightness-110"
+              className="theme-btn-secondary border rounded-xl px-2 py-1.5 [@media(max-height:520px)]:py-1 text-xs font-semibold cursor-pointer inline-flex items-center gap-1 hover:brightness-110"
               title="Localizar skin equipada"
             >
               <Check className="w-3.5 h-3.5" />
-              <span>Equipada</span>
+              <span className="hidden sm:inline">Equipada</span>
             </button>
             <button
               onClick={onClose}
-              className="theme-card hover:brightness-110 border rounded-xl px-3 py-1.5 text-sm font-medium flex items-center gap-1 cursor-pointer"
+              className="theme-card hover:brightness-110 border rounded-xl px-2.5 sm:px-3 py-1.5 [@media(max-height:520px)]:py-1 text-xs sm:text-sm font-medium flex items-center gap-1 cursor-pointer"
             >
               <X className="w-4 h-4" />
               <span>Fechar</span>
@@ -3307,19 +3328,19 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
         </div>
 
         {filter !== 'custom' && (
-          <div className="relative mb-2 shrink-0">
+          <div className="relative mb-2 [@media(max-height:520px)]:hidden shrink-0">
             <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={`Buscar entre as ${SKIN_CATALOG.length} skins (ex: Zé Pilintra, Tigre, Poseidon, Anúbis, Samurai...)`}
-              className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl pl-9 pr-3 py-2 text-xs sm:text-sm text-white outline-none"
+              placeholder={`Buscar entre as ${SKIN_CATALOG.length} skins...`}
+              className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl pl-9 pr-3 py-1.5 sm:py-2 text-xs sm:text-sm text-white outline-none"
             />
           </div>
         )}
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 mb-2.5 shrink-0">
+        <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pb-0.5 mb-2 [@media(max-height:520px)]:mb-1.5 shrink-0 lg:grid lg:grid-cols-7 lg:overflow-visible lg:pb-0">
           {tabs.map((tabItem) => (
             <button
               key={tabItem.id}
@@ -3329,7 +3350,7 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
                   onSelectSkin(CUSTOM_SKIN_ID);
                 }
               }}
-              className={`py-1.5 px-2 rounded-xl font-game text-xs transition cursor-pointer ${
+              className={`py-1.5 [@media(max-height:520px)]:py-1 px-2.5 lg:px-2 rounded-xl font-game text-[11px] sm:text-xs transition cursor-pointer whitespace-nowrap shrink-0 ${
                 filter === tabItem.id
                   ? tabItem.id === 'custom'
                     ? 'bg-emerald-400 text-zinc-950 font-bold'
@@ -3342,17 +3363,20 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
           ))}
         </div>
 
-        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[270px_1fr] gap-3">
+        <div
+          ref={bodyScrollRef}
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain [@media(min-width:560px)_and_(orientation:landscape)]:overflow-hidden md:overflow-hidden grid grid-cols-1 [@media(min-width:560px)_and_(orientation:landscape)]:grid-cols-[190px_1fr] md:grid-cols-[240px_1fr] lg:grid-cols-[270px_1fr] gap-2.5 sm:gap-3 pr-0.5"
+        >
           {/* Live Interactive 3D Studio Preview */}
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 flex flex-col gap-2 shrink-0">
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-2.5 sm:p-3 [@media(max-height:520px)]:p-2 flex flex-col gap-1.5 sm:gap-2 [@media(max-height:520px)]:gap-1 shrink-0 [@media(min-width:560px)_and_(orientation:landscape)]:min-h-0 [@media(max-height:520px)]:overflow-hidden md:min-h-0 md:overflow-y-auto">
             <Skin3DPreviewCanvas skinId={equippedSkin.id} customSkinConfig={customSkinConfig} />
-            <div className="min-w-0">
+            <div className="min-w-0 shrink-0">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="font-game text-sm sm:text-base text-amber-300 truncate">{equippedSkin.name}</h3>
-                <span className="text-[10px] font-semibold text-zinc-400 shrink-0">Arraste 360°</span>
+                <h3 className="font-game text-xs sm:text-sm md:text-base text-amber-300 truncate">{equippedSkin.name}</h3>
+                <span className="text-[10px] font-semibold text-zinc-400 shrink-0">360°</span>
               </div>
-              <p className="text-[11px] text-zinc-400 mt-1 line-clamp-3">{equippedSkin.desc}</p>
-              <div className="mt-2 flex flex-wrap gap-1.5">
+              <p className="text-[11px] text-zinc-400 mt-0.5 sm:mt-1 line-clamp-2 sm:line-clamp-3 [@media(max-height:520px)]:hidden">{equippedSkin.desc}</p>
+              <div className="mt-1.5 sm:mt-2 flex flex-wrap gap-1 [@media(max-height:520px)]:hidden">
                 <span className="text-[10px] bg-zinc-900 border border-zinc-700 text-zinc-200 px-2 py-0.5 rounded-md">
                   {SURFACE_STYLE_LABELS[equippedSkin.surfaceStyle]}
                 </span>
@@ -3369,7 +3393,10 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
           </div>
 
           {filter === 'custom' ? (
-            <div ref={gridScrollRef} className="min-h-0 overflow-y-auto pr-1 space-y-3">
+            <div
+              ref={gridScrollRef}
+              className="[@media(min-width:560px)_and_(orientation:landscape)]:min-h-0 [@media(min-width:560px)_and_(orientation:landscape)]:overflow-y-auto md:min-h-0 md:overflow-y-auto overscroll-contain pr-0.5 space-y-3"
+            >
               <div className="bg-zinc-950 border border-emerald-500/40 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="font-game text-sm text-emerald-300">
@@ -3901,7 +3928,7 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
             /* Skin Selection Cards Grid */
             <div
               ref={gridScrollRef}
-              className="min-h-0 overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 gap-2.5 content-start"
+              className="[@media(min-width:560px)_and_(orientation:landscape)]:min-h-0 [@media(min-width:560px)_and_(orientation:landscape)]:overflow-y-auto md:min-h-0 md:overflow-y-auto overscroll-contain pr-0.5 grid grid-cols-1 sm:grid-cols-2 gap-2 content-start"
             >
               {(filter === 'all' || filter === 'chefes') &&
                 safePage === 1 &&
@@ -4035,7 +4062,7 @@ export const SkinsModal: React.FC<SkinsModalProps> = ({
         </div>
 
         {/* Pagination / Footer */}
-        <div className="mt-2.5 pt-2.5 border-t border-zinc-800 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
+        <div className="mt-2 [@media(max-height:520px)]:mt-1.5 pt-2 [@media(max-height:520px)]:pt-1.5 border-t border-zinc-800 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
           {filter === 'custom' ? (
             <>
               <span className="text-emerald-300 font-semibold">

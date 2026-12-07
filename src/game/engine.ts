@@ -255,6 +255,8 @@ interface BuildingEntity {
   d: number;
   h: number;
   trunkRadius: number;
+  hp?: number;
+  maxHp?: number;
   demolished: boolean;
   mesh: THREE.Group;
   rubbleMesh: THREE.Mesh | null;
@@ -548,6 +550,7 @@ export class PapaPau3DEngine {
   private soloMenuPaused = false;
   private phase: GamePhase = 1;
   private currentSkinId: SkinId = 'papa_pau';
+  private pendingOwnerSkinId: SkinId | null = null;
   private customSkinConfig: CustomSkinConfig = loadCustomSkinConfig();
   private unlockedNextPhase: GamePhase | null = null;
   private phasePromptOpen = false;
@@ -572,6 +575,8 @@ export class PapaPau3DEngine {
   private pointerLockReason: 'none' | 'fps' | 'roblox_orbit' = 'none';
   private fpLockDesired = false;
   private fpFreeMoveInitialized = false;
+  private orbitFreeMoveInitialized = false;
+  private uiOverlayOpen = false;
   private orbitDragActive = false;
   private orbitPointerLockActive = false;
   private orbitLockOriginX = 0;
@@ -581,6 +586,10 @@ export class PapaPau3DEngine {
   private adsHeldMouse = false;
   private adsTouchToggled = false;
   private adsBlend = 0;
+  private hitmarkerTimer = 0;
+  private hitmarkerIsKill = false;
+  private recoilBloom = 0;
+  private wallImpactSoundAt = 0;
   private sniperZoomMult = 4.5;
   private sniperLaserLine!: THREE.Line;
   private sniperLaserDot!: THREE.Mesh;
@@ -589,6 +598,9 @@ export class PapaPau3DEngine {
   private pinchStartZoom = 1.0;
   private camPos = new THREE.Vector3(0, 18, 22);
   private camLook = new THREE.Vector3(0, 1.5, 0);
+  private camAnchor = new THREE.Vector3(0, 0, 0);
+  private thirdPersonAimPointVec = new THREE.Vector3();
+  private thirdPersonAimPoint: THREE.Vector3 | null = null;
   private fpWeaponAnchor!: THREE.Group;
   private fpWeaponSpinGroup: THREE.Object3D | null = null;
   private fpWeaponSyncedIdx = -1;
@@ -1685,6 +1697,7 @@ export class PapaPau3DEngine {
         }
         this.playerRig.group.visible = true;
         this.playerRig.weaponMount.visible = true;
+        applySkinToPapaPauRig(this.playerRig, this.currentSkinId, this.customSkinConfig);
         this.updateWeaponVisual();
         this.aimReticleMesh.visible = true;
         this.syncPlayerScale();
@@ -3860,6 +3873,12 @@ export class PapaPau3DEngine {
     this.phasePromptOpen = false;
     this.screenShake = 0;
     this.hitstopTimer = 0;
+    this.hitmarkerTimer = 0;
+    this.hitmarkerIsKill = false;
+    this.recoilBloom = 0;
+    this.adsHeldMouse = false;
+    this.adsTouchToggled = false;
+    this.adsBlend = 0;
     this.bossSpawned = false;
     this.bossDefeated = false;
     this.spawnedPhase1Bosses = {};
@@ -3914,6 +3933,7 @@ export class PapaPau3DEngine {
       { ...ITEM_CATALOG.burger, qty: 1 },
     ];
     this.equippedRelic = null;
+    this.camAnchor.set(0, 0, 0);
 
     this.player = {
       x: 0,
@@ -4081,6 +4101,7 @@ export class PapaPau3DEngine {
     const armed = this.isWeaponsUnlocked();
     this.playerRig.weaponMount.visible = armed;
     this.aimReticleMesh.visible = armed;
+    applySkinToPapaPauRig(this.playerRig, this.currentSkinId, this.customSkinConfig);
     this.updateWeaponVisual();
     this.syncPlayerScale();
 
@@ -4144,10 +4165,14 @@ export class PapaPau3DEngine {
 
   public setSkin(skinId: SkinId): void {
     if (isKratosSkin(skinId) && !this.ownerUnlocked) {
-      this.sound.playHit();
-      this.addFloatingText(this.player.x, 8, this.player.z, 'SKIN KRATOS EXCLUSIVA OWNER!', '#f87171');
+      this.pendingOwnerSkinId = skinId;
+      if (this.status === 'PLAYING') {
+        this.sound.playHit();
+        this.addFloatingText(this.player.x, 8, this.player.z, 'SKIN KRATOS EXCLUSIVA OWNER!', '#f87171');
+      }
       return;
     }
+    this.pendingOwnerSkinId = null;
     this.currentSkinId = skinId;
     applySkinToPapaPauRig(this.playerRig, skinId, this.customSkinConfig);
     this.updateWeaponVisual();
@@ -4190,6 +4215,7 @@ export class PapaPau3DEngine {
     this.status = 'MENU';
     this.playerRig.group.position.set(0, 0, 0);
     this.playerRig.group.visible = true;
+    applySkinToPapaPauRig(this.playerRig, this.currentSkinId, this.customSkinConfig);
     this.playerRig.weaponMount.visible = false;
     this.fpWeaponAnchor.visible = false;
     this.aimReticleMesh.visible = false;
@@ -5107,7 +5133,14 @@ export class PapaPau3DEngine {
 
   public setOwnerUnlocked(unlocked: boolean): void {
     this.ownerUnlocked = unlocked;
-    if (!unlocked) {
+    if (unlocked) {
+      if (this.pendingOwnerSkinId && isKratosSkin(this.pendingOwnerSkinId)) {
+        this.currentSkinId = this.pendingOwnerSkinId;
+        this.pendingOwnerSkinId = null;
+        applySkinToPapaPauRig(this.playerRig, this.currentSkinId, this.customSkinConfig);
+      }
+    } else {
+      this.pendingOwnerSkinId = null;
       if (isKratosSkin(this.currentSkinId)) {
         this.currentSkinId = 'papa_pau';
         applySkinToPapaPauRig(this.playerRig, 'papa_pau', this.customSkinConfig);
@@ -8122,6 +8155,7 @@ export class PapaPau3DEngine {
     const hadOrbitLock = this.orbitPointerLockActive || this.pointerLockReason === 'roblox_orbit';
     this.orbitDragActive = false;
     this.orbitPointerLockActive = false;
+    this.orbitFreeMoveInitialized = false;
     if (this.cameraMode !== 'first_person' || !this.fpLockDesired) {
       this.renderer.domElement.style.cursor = '';
     }
@@ -8169,18 +8203,28 @@ export class PapaPau3DEngine {
   private isAdsActive(): boolean {
     return (
       this.status === 'PLAYING' &&
-      this.cameraMode === 'first_person' &&
+      (this.cameraMode === 'first_person' ||
+        (!this.isFixedCameraMode() && this.isWeaponsUnlocked() && !this.isKratosActive())) &&
       (this.adsHeldMouse || this.adsTouchToggled)
     );
   }
 
   public toggleTouchAds(): void {
-    if (this.status !== 'PLAYING' || this.cameraMode !== 'first_person') return;
+    if (this.status !== 'PLAYING') return;
+    if (
+      this.cameraMode !== 'first_person' &&
+      (this.isFixedCameraMode() || !this.isWeaponsUnlocked() || this.isKratosActive())
+    ) {
+      return;
+    }
     this.adsTouchToggled = !this.adsTouchToggled;
     this.emitHudSnapshot();
   }
 
   private getDesiredAdsZoom(): number {
+    if (this.cameraMode !== 'first_person') {
+      return this.isSniperEquipped() ? 1.58 : 1.32;
+    }
     if (this.isSniperEquipped()) return this.sniperZoomMult;
     return this.isWeaponsUnlocked() ? 1.48 : 1.25;
   }
@@ -8199,6 +8243,11 @@ export class PapaPau3DEngine {
     const oy = this.camera.position.y;
     const oz = this.camera.position.z;
     let bestDist = 320;
+
+    const wallHit = this.raycastBuildings(ox, oy, oz, _v3A.x, _v3A.y, _v3A.z, bestDist, 0.5);
+    if (wallHit && wallHit.dist < bestDist) {
+      bestDist = wallHit.dist;
+    }
 
     const checkCircleTarget = (tx: number, tz: number, radius: number) => {
       const dx = tx - ox;
@@ -8321,6 +8370,7 @@ export class PapaPau3DEngine {
   public setCameraMode(mode: CameraMode, silent = false): void {
     const prev = this.cameraMode;
     this.cameraMode = mode;
+    this.orbitFreeMoveInitialized = false;
     if (mode !== 'first_person') {
       this.adsHeldMouse = false;
       this.adsTouchToggled = false;
@@ -8352,6 +8402,7 @@ export class PapaPau3DEngine {
       const displayRot = this.isWeaponsUnlocked() ? this.player.aimAngle : this.player.facingAngle;
       this.fixedRearYaw = displayRot + Math.PI;
     }
+    this.camAnchor.set(this.player.x, this.player.y, this.player.z);
     const targetFov =
       mode === 'first_person'
         ? this.graphicsSettings.firstPersonFov
@@ -8419,6 +8470,18 @@ export class PapaPau3DEngine {
 
   private isSoloPaused(): boolean {
     return this.status === 'PLAYING' && this.gameMode === 'solo' && this.soloMenuPaused;
+  }
+
+  public setUiOverlayOpen(open: boolean): void {
+    const next = Boolean(open);
+    if (this.uiOverlayOpen === next) return;
+    this.uiOverlayOpen = next;
+    this.orbitFreeMoveInitialized = false;
+    this.fpFreeMoveInitialized = false;
+    if (next) {
+      this.keys = {};
+      this.clearInputHeldState();
+    }
   }
 
   public setSoloMenuPaused(paused: boolean): void {
@@ -9311,6 +9374,10 @@ export class PapaPau3DEngine {
       }
     }
 
+    if (hitCount > 0) {
+      this.triggerEnemyHitmarker(false);
+    }
+
     if (hitCount > 0 || fullCircle || kId === 'blade_of_olympus' || (kId === 'leviathan_axe' && level >= 2)) {
       const impactX = ox + fx * Math.min(reach * 0.55, 8.5);
       const impactZ = oz + fz * Math.min(reach * 0.55, 8.5);
@@ -9540,6 +9607,9 @@ export class PapaPau3DEngine {
         }
       }
     }
+    if (hitCount > 0) {
+      this.triggerEnemyHitmarker(false);
+    }
     return hitCount;
   }
 
@@ -9609,6 +9679,9 @@ export class PapaPau3DEngine {
           this.net.sendHit(rp.id, Math.round(dmg), 'weapon');
         }
       }
+    }
+    if (hitCount > 0) {
+      this.triggerEnemyHitmarker(false);
     }
     return hitCount;
   }
@@ -11119,12 +11192,17 @@ export class PapaPau3DEngine {
       checkSphere(this.boss.x, Math.max(3.5, this.boss.radius * 0.72), this.boss.z, this.boss.radius + 0.65, 'boss', 0);
     }
 
+    const wallHit = this.raycastBuildings(ox, oy, oz, dx, dy, dz, maxDist, 0.2);
+    const effectiveMaxDist = wallHit ? wallHit.dist + 0.25 : maxDist;
+
     hits.sort((a, b) => a.dist - b.dist);
-    const chosen = pierce ? hits : hits.slice(0, 1);
+    const unblockedHits = hits.filter((h) => h.dist <= effectiveMaxDist);
+    const chosen = pierce ? unblockedHits : unblockedHits.slice(0, 1);
 
     const deadHunters: number[] = [];
     const deadVehicles: number[] = [];
     const deadSponges: number[] = [];
+    let anyKill = false;
 
     for (const hit of chosen) {
       this.createParticles(
@@ -11151,22 +11229,47 @@ export class PapaPau3DEngine {
           h.vz = ((h.z - oz) / d) * knockback;
         }
         if (precisionShot) this.addFloatingText(h.x, 5.2, h.z, 'PRECISÃO!', '#34d399');
-        if (h.hp <= 0) deadHunters.push(hit.index);
+        if (h.hp <= 0) {
+          anyKill = true;
+          deadHunters.push(hit.index);
+        }
       } else if (hit.kind === 'vehicle') {
         const v = this.vehicles[hit.index];
         if (!v) continue;
         v.hp -= dmg * this.furyMultiplier;
         v.hitFlash = 0.12;
         if (precisionShot) this.addFloatingText(v.x, 5.5, v.z, 'PRECISÃO!', '#34d399');
-        if (v.hp <= 0) deadVehicles.push(hit.index);
+        if (v.hp <= 0) {
+          anyKill = true;
+          deadVehicles.push(hit.index);
+        }
       } else if (hit.kind === 'sponge') {
+        anyKill = true;
         deadSponges.push(hit.index);
       } else if (hit.kind === 'boss' && this.boss) {
         if (precisionShot) this.addFloatingText(this.boss.x, 8, this.boss.z, 'TIRO DE PRECISÃO!', '#34d399');
+        if (this.boss.hp - dmg <= 0) anyKill = true;
         this.damageBoss(dmg);
       } else if (hit.kind === 'remote' && hit.id) {
         this.net.sendHit(hit.id, Math.round(dmg), 'weapon');
       }
+    }
+
+    if (chosen.length > 0) {
+      this.triggerEnemyHitmarker(anyKill);
+    }
+
+    if (wallHit && (pierce || chosen.length === 0)) {
+      this.spawnWallImpactFx(
+        wallHit.hx,
+        wallHit.hy,
+        wallHit.hz,
+        wallHit.nx,
+        wallHit.ny,
+        wallHit.nz,
+        chosen.length === 0,
+      );
+      this.damageBuildingFromImpact(wallHit.building, dmg, false);
     }
 
     deadHunters.sort((a, b) => b - a).forEach((idx) => {
@@ -11193,6 +11296,14 @@ export class PapaPau3DEngine {
     if (!pierce && chosen.length > 0) {
       const first = chosen[0];
       return { hitDist: Math.max(2, first.dist), hitX: first.hx, hitY: first.hy, hitZ: first.hz };
+    }
+    if (wallHit) {
+      return {
+        hitDist: Math.max(1.5, wallHit.dist),
+        hitX: wallHit.hx,
+        hitY: wallHit.hy,
+        hitZ: wallHit.hz,
+      };
     }
     return {
       hitDist: maxDist,
@@ -11268,11 +11379,23 @@ export class PapaPau3DEngine {
       this.gameMode === 'solo' && this.soloOneHitKill
         ? 999999
         : w.damage * relicMult * precisionDmgMult;
-    const effectiveSpread = isSniper
-      ? 0
+    const baseSpread = isSniper
+      ? isAdsNow
+        ? 0
+        : 0.014
       : isScopedFps
         ? w.spread * 0.15
-        : w.spread;
+        : isAdsNow
+          ? w.spread * 0.42
+          : w.spread;
+    const effectiveSpread = baseSpread + this.recoilBloom * (isAdsNow ? 0.028 : 0.065);
+    const recoilKick = isSniper ? 0.34 : w.explosive ? 0.28 : w.cooldown >= 0.3 ? 0.2 : 0.11;
+    this.recoilBloom = Math.min(1.0, this.recoilBloom + recoilKick);
+    if (isFpsAim) {
+      this.fpPitch = Math.min(0.85, this.fpPitch + recoilKick * (isAdsNow ? 0.036 : 0.06));
+    } else if (!this.isFixedCameraMode() && !this.touchMove.aimActive) {
+      this.camPitch = Math.max(0.14, this.camPitch - recoilKick * (isAdsNow ? 0.018 : 0.03));
+    }
 
     const ballisticGravity = w.ballisticGravity ?? (w.firework ? 8 : 0);
     const isGrenadeArc = Boolean(w.ballisticGravity && w.ballisticGravity > 12);
@@ -11304,6 +11427,35 @@ export class PapaPau3DEngine {
           bx = this.player.x + dx * muzzleDist;
           bz = this.player.z + dz * muzzleDist;
         }
+      } else if (
+        this.thirdPersonAimPoint &&
+        !(this.gameMode === 'solo' && this.soloAutoAim) &&
+        !this.isFixedCameraMode()
+      ) {
+        bx = this.player.x + Math.sin(baseAng) * muzzleDist;
+        bz = this.player.z + Math.cos(baseAng) * muzzleDist;
+        const aimDx = this.thirdPersonAimPoint.x - bx;
+        const aimDy = this.thirdPersonAimPoint.y - by;
+        const aimDz = this.thirdPersonAimPoint.z - bz;
+        const aimHoriz = Math.hypot(aimDx, aimDz);
+        const baseDx = aimHoriz > 1.2 ? aimDx : Math.sin(baseAng);
+        const baseDy = aimHoriz > 1.2 ? aimDy : 0;
+        const baseDz = aimHoriz > 1.2 ? aimDz : Math.cos(baseAng);
+        const baseLen = Math.hypot(baseDx, baseDy, baseDz) || 1;
+        const ux = baseDx / baseLen;
+        const uy = baseDy / baseLen;
+        const uz = baseDz / baseLen;
+        const yawOff = effectiveSpread > 0 ? (Math.random() - 0.5) * effectiveSpread : 0;
+        const pitchOff = effectiveSpread > 0 ? (Math.random() - 0.5) * effectiveSpread * 0.45 : 0;
+        const sinY = Math.sin(yawOff);
+        const cosY = Math.cos(yawOff);
+        dx = ux * cosY + uz * sinY;
+        dz = -ux * sinY + uz * cosY;
+        dy = uy + pitchOff;
+        const dLen = Math.hypot(dx, dy, dz) || 1;
+        dx /= dLen;
+        dy /= dLen;
+        dz /= dLen;
       } else {
         const ang = baseAng + (effectiveSpread > 0 ? (Math.random() - 0.5) * effectiveSpread : 0);
         bx = this.player.x + Math.sin(ang) * muzzleDist;
@@ -11794,9 +11946,274 @@ export class PapaPau3DEngine {
     }
   }
 
-  private resolveBuildingCollision(entity: { x: number; z: number }, radius: number): void {
+  private triggerEnemyHitmarker(isKill: boolean): void {
+    const wasActive = this.hitmarkerTimer > 0.02;
+    this.hitmarkerTimer = isKill ? 0.22 : 0.14;
+    this.hitmarkerIsKill = isKill || (wasActive && this.hitmarkerIsKill);
+    this.sound.playHitmarker(isKill);
+  }
+
+  private spawnWallImpactFx(
+    hx: number,
+    hy: number,
+    hz: number,
+    nx: number,
+    ny: number,
+    nz: number,
+    playAudio = true,
+  ): void {
+    const px = hx + nx * 0.28;
+    const py = Math.max(0.35, hy + ny * 0.28);
+    const pz = hz + nz * 0.28;
+    this.createParticles(px, py, pz, 0xcbd5e1, 4, 11, {
+      gravity: 22,
+      upBoost: 3,
+      baseScale: 0.72,
+      minLife: 0.18,
+      maxLife: 0.35,
+    });
+    this.createParticles(px, py, pz, 0xfbbf24, 2, 13, {
+      gravity: 24,
+      upBoost: 2,
+      baseScale: 0.55,
+      minLife: 0.1,
+      maxLife: 0.22,
+    });
+    if (playAudio) {
+      const now = performance.now();
+      if (now - this.wallImpactSoundAt >= 55) {
+        this.wallImpactSoundAt = now;
+        this.sound.playWallImpact();
+      }
+    }
+  }
+
+  private damageBuildingFromImpact(b: BuildingEntity, dmg: number, explosive = false): void {
+    if (b.demolished || this.gameMode !== 'solo' || this.phase < 3) return;
+    if (typeof b.hp !== 'number') {
+      b.maxHp = Math.round(220 + b.h * 9 + (b.w + b.d) * 3);
+      b.hp = b.maxHp;
+    }
+    b.hp -= dmg * (explosive ? 2.4 : 0.68);
+    if (b.hp <= 0) {
+      this.demolishBuilding(b);
+    }
+  }
+
+  private raycastBuildings(
+    ox: number,
+    oy: number,
+    oz: number,
+    dx: number,
+    dy: number,
+    dz: number,
+    maxDist: number,
+    minDist = 0.05,
+  ): {
+    dist: number;
+    hx: number;
+    hy: number;
+    hz: number;
+    nx: number;
+    ny: number;
+    nz: number;
+    building: BuildingEntity;
+  } | null {
+    let bestT = maxDist;
+    let bestHit: {
+      dist: number;
+      hx: number;
+      hy: number;
+      hz: number;
+      nx: number;
+      ny: number;
+      nz: number;
+      building: BuildingEntity;
+    } | null = null;
+
+    const isCylTrees = this.phase === 1;
     for (const b of this.buildings) {
       if (b.demolished) continue;
+      if (isCylTrees) {
+        const r = Math.max(0.85, b.trunkRadius * 0.72);
+        const rx = ox - b.x;
+        const rz = oz - b.z;
+        const a = dx * dx + dz * dz;
+        if (a > 1e-8) {
+          const halfB = rx * dx + rz * dz;
+          const c = rx * rx + rz * rz - r * r;
+          const disc = halfB * halfB - a * c;
+          if (disc >= 0) {
+            const sqrtD = Math.sqrt(disc);
+            let t = (-halfB - sqrtD) / a;
+            if (t < minDist) {
+              const t2 = (-halfB + sqrtD) / a;
+              if (t2 >= minDist && t < 0 && c < 0) t = t2;
+            }
+            if (t >= minDist && t < bestT) {
+              const hy = oy + dy * t;
+              if (hy >= 0 && hy <= b.h) {
+                const hx = ox + dx * t;
+                const hz = oz + dz * t;
+                const nx = (hx - b.x) / r;
+                const nz = (hz - b.z) / r;
+                bestT = t;
+                bestHit = { dist: t, hx, hy, hz, nx, ny: 0, nz, building: b };
+              }
+            }
+          }
+        }
+        continue;
+      }
+
+      const minX = b.x - b.w * 0.5;
+      const maxX = b.x + b.w * 0.5;
+      const minY = 0;
+      const maxY = b.h;
+      const minZ = b.z - b.d * 0.5;
+      const maxZ = b.z + b.d * 0.5;
+
+      let tMin = -Infinity;
+      let tMax = Infinity;
+      let hitNx = 0;
+      let hitNy = 0;
+      let hitNz = 0;
+
+      // X slab
+      if (Math.abs(dx) < 1e-8) {
+        if (ox < minX || ox > maxX) continue;
+      } else {
+        const invX = 1 / dx;
+        let t1 = (minX - ox) * invX;
+        let t2 = (maxX - ox) * invX;
+        let nx = -1;
+        if (t1 > t2) {
+          const tmp = t1;
+          t1 = t2;
+          t2 = tmp;
+          nx = 1;
+        }
+        if (t1 > tMin) {
+          tMin = t1;
+          hitNx = nx;
+          hitNy = 0;
+          hitNz = 0;
+        }
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) continue;
+      }
+
+      // Y slab
+      if (Math.abs(dy) < 1e-8) {
+        if (oy < minY || oy > maxY) continue;
+      } else {
+        const invY = 1 / dy;
+        let t1 = (minY - oy) * invY;
+        let t2 = (maxY - oy) * invY;
+        let ny = -1;
+        if (t1 > t2) {
+          const tmp = t1;
+          t1 = t2;
+          t2 = tmp;
+          ny = 1;
+        }
+        if (t1 > tMin) {
+          tMin = t1;
+          hitNx = 0;
+          hitNy = ny;
+          hitNz = 0;
+        }
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) continue;
+      }
+
+      // Z slab
+      if (Math.abs(dz) < 1e-8) {
+        if (oz < minZ || oz > maxZ) continue;
+      } else {
+        const invZ = 1 / dz;
+        let t1 = (minZ - oz) * invZ;
+        let t2 = (maxZ - oz) * invZ;
+        let nz = -1;
+        if (t1 > t2) {
+          const tmp = t1;
+          t1 = t2;
+          t2 = tmp;
+          nz = 1;
+        }
+        if (t1 > tMin) {
+          tMin = t1;
+          hitNx = 0;
+          hitNy = 0;
+          hitNz = nz;
+        }
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) continue;
+      }
+
+      if (tMin >= minDist && tMin < bestT) {
+        bestT = tMin;
+        bestHit = {
+          dist: tMin,
+          hx: ox + dx * tMin,
+          hy: oy + dy * tMin,
+          hz: oz + dz * tMin,
+          nx: hitNx,
+          ny: hitNy,
+          nz: hitNz,
+          building: b,
+        };
+      }
+    }
+    return bestHit;
+  }
+
+  private hasLineOfSightToPlayer(ox: number, oy: number, oz: number): boolean {
+    const tx = this.player.x;
+    const ty = this.player.y + Math.max(1.5, this.getPlayerVisualScale() * 1.8);
+    const tz = this.player.z;
+    const dx = tx - ox;
+    const dy = ty - oy;
+    const dz = tz - oz;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist < 1.5) return true;
+    const hit = this.raycastBuildings(ox, oy, oz, dx / dist, dy / dist, dz / dist, dist - 0.8, 0.4);
+    return hit === null;
+  }
+
+  private getBuildingFloorHeightAt(x: number, z: number, curY: number, radius: number): number {
+    let highest = 0;
+    const canStandOnBuildings =
+      this.gameMode === 'multiplayer' || this.phase >= 2 || this.player.meters < 6.5;
+    if (!canStandOnBuildings) return 0;
+
+    for (const b of this.buildings) {
+      if (b.demolished || b.h <= highest) continue;
+      if (curY < b.h - 0.85) continue;
+      if (this.phase === 1) {
+        const r = Math.max(0.85, b.trunkRadius * 0.85) + radius * 0.5;
+        if (Math.hypot(x - b.x, z - b.z) <= r) {
+          highest = Math.max(highest, b.h);
+        }
+      } else {
+        const pad = radius * 0.55;
+        if (
+          x >= b.x - b.w * 0.5 - pad &&
+          x <= b.x + b.w * 0.5 + pad &&
+          z >= b.z - b.d * 0.5 - pad &&
+          z <= b.z + b.d * 0.5 + pad
+        ) {
+          highest = Math.max(highest, b.h);
+        }
+      }
+    }
+    return highest;
+  }
+
+  private resolveBuildingCollision(entity: { x: number; z: number }, radius: number, entityY = 0): void {
+    for (const b of this.buildings) {
+      if (b.demolished) continue;
+      if (entityY >= b.h - 0.85) continue;
       if (this.phase === 1) {
         const dx = entity.x - b.x;
         const dz = entity.z - b.z;
@@ -11954,25 +12371,43 @@ export class PapaPau3DEngine {
 
     if (!dealDamage || damage <= 0) return;
     const radius = 15;
+    let expHit = false;
+    let expKill = false;
     for (let k = this.hunters.length - 1; k >= 0; k--) {
       const other = this.hunters[k];
       if (Math.hypot(x - other.x, z - other.z) <= radius + other.radius) {
+        expHit = true;
         other.hp -= damage * 0.85;
         other.hitFlash = 0.12;
-        if (other.hp <= 0) this.registerPhase2Kill(other, k);
+        if (other.hp <= 0) {
+          expKill = true;
+          this.registerPhase2Kill(other, k);
+        }
       }
     }
     if (this.gameMode === 'solo' && this.phase >= 3) {
       for (let vi = this.vehicles.length - 1; vi >= 0; vi--) {
         const v = this.vehicles[vi];
         if (Math.hypot(x - v.x, z - v.z) <= radius + v.radius) {
+          expHit = true;
           v.hp -= damage * 0.85 * this.furyMultiplier;
           v.hitFlash = 0.12;
-          if (v.hp <= 0) this.destroyVehicle(v, vi);
+          if (v.hp <= 0) {
+            expKill = true;
+            this.destroyVehicle(v, vi);
+          }
+        }
+      }
+      for (const b of this.buildings) {
+        if (b.demolished) continue;
+        if (Math.hypot(x - b.x, z - b.z) <= radius + b.trunkRadius) {
+          this.damageBuildingFromImpact(b, damage * 0.7, true);
         }
       }
     }
     if (this.boss && Math.hypot(x - this.boss.x, z - this.boss.z) <= radius + this.boss.radius) {
+      expHit = true;
+      if (this.boss.hp - damage * 0.8 <= 0) expKill = true;
       this.damageBoss(damage * 0.8);
     }
     if (this.gameMode === 'multiplayer') {
@@ -11980,10 +12415,12 @@ export class PapaPau3DEngine {
         if (!rp.state.alive || rp.id === directHitId) continue;
         const rRad = this.getPlayerRadiusFor(1, rp.state.meters);
         if (Math.hypot(x - rp.x, z - rp.z) <= radius + rRad) {
+          expHit = true;
           this.net.sendHit(rp.id, Math.round(damage * 0.75), 'weapon');
         }
       }
     }
+    if (expHit) this.triggerEnemyHitmarker(expKill);
   }
 
   private triggerExplosion(
@@ -12052,17 +12489,23 @@ export class PapaPau3DEngine {
 
     if (opts?.dealDamage === false || damage <= 0) return;
 
+    let expHit = false;
+    let expKill = false;
     for (let k = this.hunters.length - 1; k >= 0; k--) {
       if (k === opts?.skipHunterIdx) continue;
       const other = this.hunters[k];
       const d = Math.hypot(x - other.x, z - other.z);
       if (d <= radius + other.radius) {
+        expHit = true;
         const falloff = Math.max(0.4, 1 - d / (radius + other.radius + 4));
         other.hp -= damage * falloff;
         other.hitFlash = 0.12;
         if (opts?.emp) other.stunTimer = Math.max(other.stunTimer, 2.4);
         if (opts?.frost) other.stunTimer = Math.max(other.stunTimer, 1.5);
-        if (other.hp <= 0) this.registerPhase2Kill(other, k);
+        if (other.hp <= 0) {
+          expKill = true;
+          this.registerPhase2Kill(other, k);
+        }
       }
     }
 
@@ -12072,15 +12515,27 @@ export class PapaPau3DEngine {
         const vy = v.type === 'jet' ? 14 : v.type === 'attack_heli' ? 11 : 2.5;
         const d = Math.hypot(x - v.x, y - vy, z - v.z);
         if (d <= radius + v.radius + 2.5) {
+          expHit = true;
           const falloff = Math.max(0.45, 1 - d / (radius + v.radius + 5));
           v.hp -= damage * falloff * this.furyMultiplier;
           v.hitFlash = 0.14;
-          if (v.hp <= 0) this.destroyVehicle(v, vi);
+          if (v.hp <= 0) {
+            expKill = true;
+            this.destroyVehicle(v, vi);
+          }
+        }
+      }
+      for (const b of this.buildings) {
+        if (b.demolished) continue;
+        if (Math.hypot(x - b.x, z - b.z) <= radius + b.trunkRadius) {
+          this.damageBuildingFromImpact(b, damage * 0.75, true);
         }
       }
     }
 
     if (this.boss && Math.hypot(x - this.boss.x, z - this.boss.z) <= radius + this.boss.radius) {
+      expHit = true;
+      if (this.boss.hp - damage * 0.78 <= 0) expKill = true;
       this.damageBoss(damage * 0.78);
     }
 
@@ -12089,10 +12544,12 @@ export class PapaPau3DEngine {
         if (!rp.state.alive || rp.id === opts?.directHitId) continue;
         const rRad = this.getPlayerRadiusFor(1, rp.state.meters);
         if (Math.hypot(x - rp.x, z - rp.z) <= radius + rRad) {
+          expHit = true;
           this.net.sendHit(rp.id, Math.round(damage * 0.72), 'weapon');
         }
       }
     }
+    if (expHit) this.triggerEnemyHitmarker(expKill);
   }
 
   private addFloatingText(x: number, y: number, z: number, text: string, color: string): void {
@@ -12123,15 +12580,99 @@ export class PapaPau3DEngine {
     this.emitHudSnapshot();
   }
 
+  private updateThirdPersonSniperLaser(): void {
+    if (
+      this.status === 'PLAYING' &&
+      this.cameraMode !== 'first_person' &&
+      this.isSniperEquipped() &&
+      (this.gameMode !== 'multiplayer' || this.netAlive)
+    ) {
+      const startDist = this.getPlayerRadius() * 1.15;
+      const sx = this.player.x + Math.sin(this.player.aimAngle) * startDist;
+      const sz = this.player.z + Math.cos(this.player.aimAngle) * startDist;
+      const ly = this.player.y + (this.gameMode === 'solo' && this.phase >= 3 ? 5.2 : 2.6);
+
+      let lx = Math.sin(this.player.aimAngle);
+      let lyDir = 0;
+      let lz = Math.cos(this.player.aimAngle);
+      if (this.thirdPersonAimPoint && !this.isFixedCameraMode()) {
+        const dx = this.thirdPersonAimPoint.x - sx;
+        const dy = this.thirdPersonAimPoint.y - ly;
+        const dz = this.thirdPersonAimPoint.z - sz;
+        const dLen = Math.hypot(dx, dy, dz) || 1;
+        if (Math.hypot(dx, dz) > 1.2) {
+          lx = dx / dLen;
+          lyDir = dy / dLen;
+          lz = dz / dLen;
+        }
+      }
+
+      let bestDist = 150;
+      const wallHit = this.raycastBuildings(sx, ly, sz, lx, lyDir, lz, bestDist, 0.25);
+      if (wallHit && wallHit.dist < bestDist) {
+        bestDist = wallHit.dist;
+      }
+      const checkRayHit = (tx: number, ty: number, tz: number, r: number) => {
+        const dx = tx - sx;
+        const dy = ty - ly;
+        const dz = tz - sz;
+        const proj = dx * lx + dy * lyDir + dz * lz;
+        if (proj <= 0 || proj >= bestDist) return;
+        const perp = Math.hypot(
+          tx - (sx + lx * proj),
+          ty - (ly + lyDir * proj),
+          tz - (sz + lz * proj),
+        );
+        if (perp <= r + 0.7) bestDist = proj;
+      };
+      if (this.boss) {
+        checkRayHit(this.boss.x, Math.max(3.5, this.boss.radius * 0.72), this.boss.z, this.boss.radius);
+      }
+      for (const h of this.hunters) {
+        checkRayHit(h.x, h.type === 'drone' ? 3.2 : Math.max(1.8, h.radius * 1.15), h.z, h.radius);
+      }
+      if (this.gameMode === 'solo' && this.phase >= 3) {
+        for (const v of this.vehicles) {
+          const vy = v.type === 'jet' ? 14 : v.type === 'attack_heli' ? 11 : v.type === 'mecha' ? 3.6 : 2.2;
+          checkRayHit(v.x, vy, v.z, v.radius);
+        }
+      }
+      if (this.gameMode === 'multiplayer') {
+        for (const rp of this.remotePlayers.values()) {
+          if (rp.state.alive) checkRayHit(rp.x, (rp.y || 0) + 2.0, rp.z, 2.2);
+        }
+      }
+
+      const ex = sx + lx * bestDist;
+      const ey = Math.max(0.3, ly + lyDir * bestDist);
+      const ez = sz + lz * bestDist;
+      const posAttr = this.sniperLaserLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+      posAttr.setXYZ(0, sx, ly, sz);
+      posAttr.setXYZ(1, ex, ey, ez);
+      posAttr.needsUpdate = true;
+      this.sniperLaserLine.visible = true;
+      this.sniperLaserDot.position.set(ex, ey, ez);
+      this.sniperLaserDot.visible = true;
+    } else {
+      this.sniperLaserLine.visible = false;
+      this.sniperLaserDot.visible = false;
+    }
+  }
+
   private updateAimAngle(): void {
+    this.thirdPersonAimPoint = null;
     if (!this.isWeaponsUnlocked()) {
       this.player.aimAngle = this.player.facingAngle;
+      this.sniperLaserLine.visible = false;
+      this.sniperLaserDot.visible = false;
       return;
     }
 
     const forceAutoAim = this.gameMode === 'solo' && this.soloAutoAim;
     if (!forceAutoAim && this.cameraMode === 'first_person') {
       this.player.aimAngle = Math.atan2(-Math.sin(this.camYaw), -Math.cos(this.camYaw));
+      this.sniperLaserLine.visible = false;
+      this.sniperLaserDot.visible = false;
       return;
     }
 
@@ -12151,21 +12692,155 @@ export class PapaPau3DEngine {
         0.16,
         this.player.z + Math.cos(this.player.aimAngle) * 26,
       );
+      this.updateThirdPersonSniperLaser();
       return;
     }
 
-    if (!forceAutoAim && this.pointerActive && !this.touchMove.active && !this.touchMove.aimActive) {
-      const rect = this.renderer.domElement.getBoundingClientRect();
-      _ndc.x = ((this.pointerClientX - rect.left) / rect.width) * 2 - 1;
-      _ndc.y = -((this.pointerClientY - rect.top) / rect.height) * 2 + 1;
-      _raycaster.setFromCamera(_ndc, this.camera);
-      if (_raycaster.ray.intersectPlane(_groundPlane, _intersectPt)) {
-        this.player.aimAngle = Math.atan2(
-          _intersectPt.x - this.player.x,
-          _intersectPt.z - this.player.z,
+    if (!forceAutoAim && !this.touchMove.active && !this.touchMove.aimActive) {
+      if (!this.isFixedCameraMode()) {
+        // 3rd-person GTA mouse-look: always aim through center crosshair in 3D space
+        this.camera.updateMatrixWorld();
+        _ndc.x = 0;
+        _ndc.y = 0;
+        _raycaster.setFromCamera(_ndc, this.camera);
+        const rayO = _raycaster.ray.origin;
+        const rayD = _raycaster.ray.direction;
+        const fwdX = -Math.sin(this.camYaw);
+        const fwdZ = -Math.cos(this.camYaw);
+        const camToPlayerT =
+          (this.player.x - rayO.x) * rayD.x +
+          (this.player.y + 1.5 - rayO.y) * rayD.y +
+          (this.player.z - rayO.z) * rayD.z;
+        const minEntityT = Math.max(1.0, camToPlayerT + 1.5);
+
+        let bestT = Infinity;
+        let hitX = 0;
+        let hitY = 2.0;
+        let hitZ = 0;
+
+        const wallAimHit = this.raycastBuildings(
+          rayO.x,
+          rayO.y,
+          rayO.z,
+          rayD.x,
+          rayD.y,
+          rayD.z,
+          240,
+          minEntityT,
         );
-        this.aimReticleMesh.position.set(_intersectPt.x, 0.16, _intersectPt.z);
+        if (wallAimHit) {
+          bestT = wallAimHit.dist;
+          hitX = wallAimHit.hx;
+          hitY = wallAimHit.hy;
+          hitZ = wallAimHit.hz;
+        }
+
+        const checkCenterRayEntity = (tx: number, ty: number, tz: number, r: number) => {
+          const rx = tx - rayO.x;
+          const ry = ty - rayO.y;
+          const rz = tz - rayO.z;
+          const proj = rx * rayD.x + ry * rayD.y + rz * rayD.z;
+          if (proj < minEntityT || proj >= bestT || proj > 240) return;
+          const px = rayO.x + rayD.x * proj;
+          const py = rayO.y + rayD.y * proj;
+          const pz = rayO.z + rayD.z * proj;
+          const perpSq = (tx - px) * (tx - px) + (ty - py) * (ty - py) + (tz - pz) * (tz - pz);
+          if (perpSq <= r * r) {
+            bestT = proj;
+            hitX = tx;
+            hitY = ty;
+            hitZ = tz;
+          }
+        };
+
+        if (this.boss) {
+          checkCenterRayEntity(
+            this.boss.x,
+            Math.max(3.5, this.boss.radius * 0.72),
+            this.boss.z,
+            this.boss.radius + 1.2,
+          );
+        }
+        for (const h of this.hunters) {
+          const hy = h.type === 'drone' ? 3.2 : Math.max(1.8, h.radius * 1.15);
+          checkCenterRayEntity(h.x, hy, h.z, h.radius + 1.0);
+        }
+        if (this.gameMode === 'solo' && this.phase >= 3) {
+          for (const v of this.vehicles) {
+            const vy = v.type === 'jet' ? 14 : v.type === 'attack_heli' ? 11 : v.type === 'mecha' ? 3.6 : 2.2;
+            checkCenterRayEntity(v.x, vy, v.z, v.radius + 1.25);
+          }
+          if (PHASE_META[this.phase].objectiveMode === 'devour_swarm') {
+            for (const s of this.sponges) {
+              checkCenterRayEntity(s.x, 2.2, s.z, s.radius + 0.9);
+            }
+          }
+        }
+        if (this.gameMode === 'multiplayer') {
+          for (const rp of this.remotePlayers.values()) {
+            if (!rp.state.alive) continue;
+            const rRad = this.getPlayerRadiusFor(1, rp.state.meters);
+            checkCenterRayEntity(rp.x, (rp.y || 0) + Math.max(1.8, rRad * 0.9), rp.z, rRad + 0.9);
+          }
+        }
+
+        if (bestT < Infinity) {
+          this.thirdPersonAimPointVec.set(hitX, hitY, hitZ);
+          this.thirdPersonAimPoint = this.thirdPersonAimPointVec;
+          this.player.aimAngle = Math.atan2(hitX - this.player.x, hitZ - this.player.z);
+          this.aimReticleMesh.position.set(hitX, 0.16, hitZ);
+          this.updateThirdPersonSniperLaser();
+          return;
+        }
+
+        const fallbackAimY = this.player.y + (this.gameMode === 'solo' && this.phase >= 3 ? 3.0 : 1.6);
+        if (_raycaster.ray.intersectPlane(_groundPlane, _intersectPt)) {
+          const forwardDot =
+            (_intersectPt.x - this.player.x) * fwdX + (_intersectPt.z - this.player.z) * fwdZ;
+          const gDist = Math.hypot(_intersectPt.x - this.player.x, _intersectPt.z - this.player.z);
+          if (forwardDot > 1.0 && gDist <= 220) {
+            this.thirdPersonAimPointVec.set(_intersectPt.x, fallbackAimY, _intersectPt.z);
+            this.thirdPersonAimPoint = this.thirdPersonAimPointVec;
+            this.player.aimAngle = Math.atan2(
+              _intersectPt.x - this.player.x,
+              _intersectPt.z - this.player.z,
+            );
+            this.aimReticleMesh.position.set(_intersectPt.x, 0.16, _intersectPt.z);
+            this.updateThirdPersonSniperLaser();
+            return;
+          }
+        }
+
+        const farT = Math.max(12, camToPlayerT) + 120;
+        const farX = rayO.x + rayD.x * farT;
+        const farY = Math.max(fallbackAimY, rayO.y + rayD.y * farT);
+        const farZ = rayO.z + rayD.z * farT;
+        this.thirdPersonAimPointVec.set(farX, farY, farZ);
+        this.thirdPersonAimPoint = this.thirdPersonAimPointVec;
+        this.player.aimAngle = Math.atan2(farX - this.player.x, farZ - this.player.z);
+        this.aimReticleMesh.position.set(
+          this.player.x + Math.sin(this.player.aimAngle) * 32,
+          0.16,
+          this.player.z + Math.cos(this.player.aimAngle) * 32,
+        );
+        this.updateThirdPersonSniperLaser();
         return;
+      }
+
+      if (this.pointerActive) {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        _ndc.x = ((this.pointerClientX - rect.left) / rect.width) * 2 - 1;
+        _ndc.y = -((this.pointerClientY - rect.top) / rect.height) * 2 + 1;
+        _raycaster.setFromCamera(_ndc, this.camera);
+        if (_raycaster.ray.intersectPlane(_groundPlane, _intersectPt)) {
+          this.player.aimAngle = Math.atan2(
+            _intersectPt.x - this.player.x,
+            _intersectPt.z - this.player.z,
+          );
+          this.aimReticleMesh.position.set(_intersectPt.x, 0.16, _intersectPt.z);
+          this.updateThirdPersonSniperLaser();
+          return;
+        }
       }
     }
 
@@ -12221,52 +12896,7 @@ export class PapaPau3DEngine {
     }
     this.player.aimAngle = Math.atan2(targetX - this.player.x, targetZ - this.player.z);
     this.aimReticleMesh.position.set(targetX, 0.16, targetZ);
-
-    // Precision 3rd-person sniper laser sight
-    if (
-      this.status === 'PLAYING' &&
-      this.cameraMode !== 'first_person' &&
-      this.isSniperEquipped() &&
-      (this.gameMode !== 'multiplayer' || this.netAlive)
-    ) {
-      const lx = Math.sin(this.player.aimAngle);
-      const lz = Math.cos(this.player.aimAngle);
-      const startDist = this.getPlayerRadius() * 1.15;
-      const sx = this.player.x + lx * startDist;
-      const sz = this.player.z + lz * startDist;
-      const ly = this.gameMode === 'solo' && this.phase >= 3 ? 5.2 : 2.6;
-
-      let bestDist = 150;
-      const checkRayHit = (tx: number, tz: number, r: number) => {
-        const dx = tx - sx;
-        const dz = tz - sz;
-        const proj = dx * lx + dz * lz;
-        if (proj <= 0 || proj >= bestDist) return;
-        const perp = Math.hypot(tx - (sx + lx * proj), tz - (sz + lz * proj));
-        if (perp <= r + 0.7) bestDist = proj;
-      };
-      if (this.boss) checkRayHit(this.boss.x, this.boss.z, this.boss.radius);
-      for (const h of this.hunters) checkRayHit(h.x, h.z, h.radius);
-      for (const v of this.vehicles) checkRayHit(v.x, v.z, v.radius);
-      if (this.gameMode === 'multiplayer') {
-        for (const rp of this.remotePlayers.values()) {
-          if (rp.state.alive) checkRayHit(rp.x, rp.z, 2.2);
-        }
-      }
-
-      const ex = sx + lx * bestDist;
-      const ez = sz + lz * bestDist;
-      const posAttr = this.sniperLaserLine.geometry.getAttribute('position') as THREE.BufferAttribute;
-      posAttr.setXYZ(0, sx, ly, sz);
-      posAttr.setXYZ(1, ex, ly * 0.68, ez);
-      posAttr.needsUpdate = true;
-      this.sniperLaserLine.visible = true;
-      this.sniperLaserDot.position.set(ex, ly * 0.68, ez);
-      this.sniperLaserDot.visible = true;
-    } else {
-      this.sniperLaserLine.visible = false;
-      this.sniperLaserDot.visible = false;
-    }
+    this.updateThirdPersonSniperLaser();
   }
 
   private updateSimulation(dt: number, realDt = dt): void {
@@ -12336,6 +12966,8 @@ export class PapaPau3DEngine {
 
     // Real-time cooldowns & status timers tick with realDt before hitstop return!
     const sk = this.player.skills;
+    if (this.hitmarkerTimer > 0) this.hitmarkerTimer = Math.max(0, this.hitmarkerTimer - realDt);
+    if (this.recoilBloom > 0) this.recoilBloom = Math.max(0, this.recoilBloom - realDt * 2.4);
     if (this.player.biteTimer > 0) this.player.biteTimer = Math.max(0, this.player.biteTimer - realDt);
     if (this.player.invulnTimer > 0) this.player.invulnTimer = Math.max(0, this.player.invulnTimer - realDt);
     if (this.player.dashTimer > 0) this.player.dashTimer = Math.max(0, this.player.dashTimer - realDt);
@@ -12716,31 +13348,38 @@ export class PapaPau3DEngine {
       this.player.x += this.player.vx * dt;
       this.player.z += this.player.vz * dt;
 
-      // Vertical jump physics (real gravity + ground landing)
+      // Vertical jump physics (real gravity + ground/roof landing)
       const grav = lowGrav ? 18 : 48;
+      const floorY = this.getBuildingFloorHeightAt(this.player.x, this.player.z, this.player.y, pRadius * 0.55);
+      if (this.player.grounded && this.player.y > floorY + 0.15) {
+        this.player.grounded = false;
+      }
       if (!this.player.grounded || this.player.vy !== 0) {
         this.player.vy -= grav * dt;
         this.player.y += this.player.vy * dt;
-        if (this.player.y <= 0) {
+        if (this.player.y <= floorY) {
           if (this.player.vy < -14) {
             this.sound.playLand(Math.min(1.5, Math.abs(this.player.vy) / 22));
-            this.createParticles(this.player.x, 0.25, this.player.z, 0x94a3b8, 7, 10);
+            this.createParticles(this.player.x, floorY + 0.25, this.player.z, 0x94a3b8, 7, 10);
           }
-          this.player.y = 0;
+          this.player.y = floorY;
           this.player.vy = 0;
           this.player.grounded = true;
         }
+      } else if (floorY > this.player.y) {
+        this.player.y = floorY;
       }
 
       if (this.gameMode === 'solo' && this.phase >= 3) {
         for (const b of this.buildings) {
           if (b.demolished) continue;
+          if (this.player.y >= b.h - 0.85) continue;
           if (Math.hypot(this.player.x - b.x, this.player.z - b.z) < pRadius + b.trunkRadius) {
             this.demolishBuilding(b);
           }
         }
       } else if (this.gameMode === 'multiplayer' || this.phase === 2 || this.player.meters < 6.5) {
-        this.resolveBuildingCollision(this.player, pRadius * 0.65);
+        this.resolveBuildingCollision(this.player, pRadius * 0.65, this.player.y);
       }
 
       this.player.x = Math.max(-HALF_WORLD + pRadius, Math.min(HALF_WORLD - pRadius, this.player.x));
@@ -13355,7 +13994,8 @@ export class PapaPau3DEngine {
         const maxShotRange = h.type === 'sniper' ? 72 : 52;
         if (!playerInvisible && h.type !== 'ranger_dog' && h.type !== 'lumberjack' && h.stunTimer <= 0 && dist < maxShotRange && dist > 0.1) {
           h.shootTimer -= enemyDt;
-          if (h.shootTimer <= 0) {
+          const shooterEyeY = h.type === 'drone' ? 3.0 : 1.9;
+          if (h.shootTimer <= 0 && this.hasLineOfSightToPlayer(h.x, shooterEyeY, h.z)) {
             const baseAng = Math.atan2(dx, dz);
             if (h.type === 'heavy_gunner') {
               h.shootTimer = 1.35;
@@ -13674,6 +14314,53 @@ export class PapaPau3DEngine {
         continue;
       }
 
+      if (stepDist > 0.001) {
+        const segDx = (pb.x - prevX) / stepDist;
+        const segDy = (pb.y - prevY) / stepDist;
+        const segDz = (pb.z - prevZ) / stepDist;
+        const wallHit = this.raycastBuildings(prevX, prevY, prevZ, segDx, segDy, segDz, stepDist, 0);
+        if (wallHit) {
+          if (pb.bounceLeft && pb.bounceLeft > 0) {
+            pb.bounceLeft -= 1;
+            const dotN = pb.vx * wallHit.nx + pb.vy * wallHit.ny + pb.vz * wallHit.nz;
+            pb.vx = (pb.vx - 2 * dotN * wallHit.nx) * 0.65;
+            pb.vy = (pb.vy - 2 * dotN * wallHit.ny) * 0.65;
+            pb.vz = (pb.vz - 2 * dotN * wallHit.nz) * 0.65;
+            pb.x = wallHit.hx + wallHit.nx * 0.32;
+            pb.y = Math.max(0.28, wallHit.hy + wallHit.ny * 0.32);
+            pb.z = wallHit.hz + wallHit.nz * 0.32;
+            pb.mesh.position.set(pb.x, pb.y, pb.z);
+            this.spawnWallImpactFx(wallHit.hx, wallHit.hy, wallHit.hz, wallHit.nx, wallHit.ny, wallHit.nz, true);
+            continue;
+          }
+          const expCol = (pb.mesh.material as THREE.MeshBasicMaterial).color.getHex();
+          this.spawnWallImpactFx(wallHit.hx, wallHit.hy, wallHit.hz, wallHit.nx, wallHit.ny, wallHit.nz, true);
+          if (pb.explosive || pb.firework) {
+            this.triggerExplosion(
+              wallHit.hx + wallHit.nx * 0.35,
+              Math.max(0.8, wallHit.hy),
+              wallHit.hz + wallHit.nz * 0.35,
+              pb.explosiveRadius ?? 14,
+              pb.damage * 0.85,
+              expCol,
+              {
+                emp: pb.emp,
+                firework: pb.firework,
+                frost: pb.kratosWeapon === 'leviathan_axe',
+                olympus: pb.kratosWeapon === 'blade_of_olympus',
+              },
+            );
+            this.damageBuildingFromImpact(wallHit.building, pb.damage, true);
+          } else {
+            this.damageBuildingFromImpact(wallHit.building, pb.damage, false);
+          }
+          this.fxGroup.remove(pb.mesh);
+          (pb.mesh.material as THREE.Material).dispose();
+          this.playerBullets.splice(i, 1);
+          continue;
+        }
+      }
+
       if (pb.life <= 0 || Math.abs(pb.x) > HALF_WORLD || Math.abs(pb.z) > HALF_WORLD) {
         if (pb.firework) {
           this.triggerFireworkExplosion(pb.x, Math.max(2.5, pb.y), pb.z, pb.damage, true);
@@ -13803,7 +14490,9 @@ export class PapaPau3DEngine {
           }
           triggerSpecialImpact(h.x, pb.y, h.z, { skipHunterIdx: j });
 
-          if (h.hp <= 0) this.registerPhase2Kill(h, j);
+          const killed = h.hp <= 0;
+          this.triggerEnemyHitmarker(killed);
+          if (killed) this.registerPhase2Kill(h, j);
           if (!pb.pierce) break;
         }
       }
@@ -13826,7 +14515,9 @@ export class PapaPau3DEngine {
               this.addFloatingText(v.x, 5.5, v.z, 'PRECISÃO!', '#34d399');
             }
             triggerSpecialImpact(v.x, pb.y, v.z);
-            if (v.hp <= 0) this.destroyVehicle(v, vi);
+            const vKilled = v.hp <= 0;
+            this.triggerEnemyHitmarker(vKilled);
+            if (vKilled) this.destroyVehicle(v, vi);
             if (!pb.pierce) break;
           }
         }
@@ -13847,6 +14538,7 @@ export class PapaPau3DEngine {
             this.player.kills++;
             this.furyMultiplier = Number((this.furyMultiplier + 0.08).toFixed(2));
             this.sound.playEat(6);
+            this.triggerEnemyHitmarker(true);
             this.advancePhaseObjective(1);
             if (!pb.pierce) break;
           }
@@ -13864,6 +14556,7 @@ export class PapaPau3DEngine {
             else hit = true;
             this.createParticles(rp.x, Math.max(1.5, pb.y), rp.z, pb.precisionShot ? 0x34d399 : 0xfacc15, 8, 14);
             triggerSpecialImpact(rp.x, pb.y, rp.z, { directHitId: rp.id });
+            this.triggerEnemyHitmarker(false);
             this.net.sendHit(rp.id, Math.round(pb.damage), 'weapon');
             if (!pb.pierce) break;
           }
@@ -13879,6 +14572,7 @@ export class PapaPau3DEngine {
             this.addFloatingText(this.boss.x, 8, this.boss.z, 'TIRO DE PRECISÃO!', '#34d399');
           }
           triggerSpecialImpact(this.boss.x, pb.y, this.boss.z);
+          this.triggerEnemyHitmarker(this.boss.hp - pb.damage <= 0);
           this.damageBoss(pb.damage);
         }
       }
@@ -13902,7 +14596,8 @@ export class PapaPau3DEngine {
       rb.x += rb.vx * dt;
       rb.y += rb.vy * dt;
       rb.z += rb.vz * dt;
-      rb.distTraveled = (rb.distTraveled ?? 0) + Math.hypot(rb.x - rPrevX, rb.y - rPrevY, rb.z - rPrevZ);
+      const rStep = Math.hypot(rb.x - rPrevX, rb.y - rPrevY, rb.z - rPrevZ);
+      rb.distTraveled = (rb.distTraveled ?? 0) + rStep;
       rb.life -= dt;
       rb.mesh.position.set(rb.x, rb.y, rb.z);
       if (rb.kratosWeapon === 'leviathan_axe') {
@@ -13919,12 +14614,30 @@ export class PapaPau3DEngine {
         continue;
       }
 
+      let hitWall = false;
+      if (!rb.hitscanTracer && rStep > 0.001) {
+        const wallHit = this.raycastBuildings(
+          rPrevX,
+          rPrevY,
+          rPrevZ,
+          (rb.x - rPrevX) / rStep,
+          (rb.y - rPrevY) / rStep,
+          (rb.z - rPrevZ) / rStep,
+          rStep,
+          0,
+        );
+        if (wallHit) {
+          hitWall = true;
+          this.spawnWallImpactFx(wallHit.hx, wallHit.hy, wallHit.hz, wallHit.nx, wallHit.ny, wallHit.nz, false);
+        }
+      }
+
       const hitSelf = !rb.hitscanTracer && this.netAlive && Math.hypot(this.player.x - rb.x, this.player.z - rb.z) < pRadius + rb.radius;
       const hitFloor = !rb.hitscanTracer && rb.y <= 0.25 && rb.vy < 0;
-      if (hitSelf || hitFloor || rb.life <= 0 || Math.abs(rb.x) > HALF_WORLD || Math.abs(rb.z) > HALF_WORLD) {
+      if (hitWall || hitSelf || hitFloor || rb.life <= 0 || Math.abs(rb.x) > HALF_WORLD || Math.abs(rb.z) > HALF_WORLD) {
         if (rb.firework) {
           this.triggerFireworkExplosion(rb.x, Math.max(2.5, rb.y), rb.z, 0, false);
-        } else if (rb.explosive && (hitSelf || hitFloor)) {
+        } else if (rb.explosive && (hitWall || hitSelf || hitFloor)) {
           const expCol = (rb.mesh.material as THREE.MeshBasicMaterial).color.getHex();
           this.triggerExplosion(rb.x, Math.max(0.6, rb.y), rb.z, 12, 0, expCol, {
             dealDamage: false,
@@ -13943,11 +14656,35 @@ export class PapaPau3DEngine {
     // Update Enemy Bullets
     for (let i = this.enemyBullets.length - 1; i >= 0; i--) {
       const b = this.enemyBullets[i];
+      const ePrevX = b.x;
+      const ePrevY = b.y;
+      const ePrevZ = b.z;
       b.x += b.vx * enemyDt;
       b.y = Math.max(1.2, b.y + b.vy * enemyDt);
       b.z += b.vz * enemyDt;
       b.life -= enemyDt;
       b.mesh.position.set(b.x, b.y, b.z);
+
+      const eStep = Math.hypot(b.x - ePrevX, b.y - ePrevY, b.z - ePrevZ);
+      if (eStep > 0.001) {
+        const wallHit = this.raycastBuildings(
+          ePrevX,
+          ePrevY,
+          ePrevZ,
+          (b.x - ePrevX) / eStep,
+          (b.y - ePrevY) / eStep,
+          (b.z - ePrevZ) / eStep,
+          eStep,
+          0,
+        );
+        if (wallHit) {
+          this.spawnWallImpactFx(wallHit.hx, wallHit.hy, wallHit.hz, wallHit.nx, wallHit.ny, wallHit.nz, false);
+          this.fxGroup.remove(b.mesh);
+          (b.mesh.material as THREE.Material).dispose();
+          this.enemyBullets.splice(i, 1);
+          continue;
+        }
+      }
 
       if (b.life <= 0 || Math.abs(b.x) > HALF_WORLD || Math.abs(b.z) > HALF_WORLD) {
         this.fxGroup.remove(b.mesh);
@@ -14424,7 +15161,7 @@ export class PapaPau3DEngine {
       pointerLocked: this.pointerLocked,
       adsActive: this.isAdsActive(),
       adsZoomMult: Number(
-        (this.cameraMode === 'first_person'
+        (this.cameraMode === 'first_person' || (!this.isFixedCameraMode() && this.isWeaponsUnlocked() && !this.isKratosActive())
           ? THREE.MathUtils.lerp(1, this.getDesiredAdsZoom(), Math.max(this.adsBlend, this.isAdsActive() ? 1 : 0))
           : 1
         ).toFixed(1),
@@ -14435,6 +15172,19 @@ export class PapaPau3DEngine {
         this.isSniperEquipped() &&
         (this.isAdsActive() || this.adsBlend > 0.45),
       sniperRangeMeters: this.computeSniperRangeMeters(),
+      hitmarker: {
+        active: this.hitmarkerTimer > 0,
+        kill: this.hitmarkerIsKill,
+      },
+      crosshairBloom: Number(
+        Math.min(
+          1,
+          (this.recoilBloom * 0.72 +
+            Math.min(0.45, Math.hypot(p.vx, p.vz) / 85) +
+            (!p.grounded ? 0.35 : 0)) *
+            (this.isAdsActive() ? 0.35 : 1),
+        ).toFixed(2),
+      ),
       frozenCursor: this.orbitPointerLockActive
         ? { active: true, x: this.orbitLockOriginX, y: this.orbitLockOriginY }
         : null,
@@ -14595,6 +15345,7 @@ export class PapaPau3DEngine {
             return;
           }
           this.tabWheelOpened = true;
+          this.orbitFreeMoveInitialized = false;
           this.clearInputHeldState();
           if (this.cameraMode !== 'first_person') {
             this.exitPointerLock(true);
@@ -14696,8 +15447,13 @@ export class PapaPau3DEngine {
 
   private onPointerLockChange = (): void => {
     const locked = document.pointerLockElement === this.renderer.domElement;
-    if (!locked && this.orbitPointerLockActive) {
-      this.pointerLockReason = 'none';
+    this.orbitFreeMoveInitialized = false;
+    if (!locked) {
+      this.orbitPointerLockActive = false;
+      this.orbitDragActive = false;
+      if (this.pointerLockReason === 'roblox_orbit') {
+        this.pointerLockReason = 'none';
+      }
     }
     if (
       !locked &&
@@ -14714,8 +15470,14 @@ export class PapaPau3DEngine {
       if (this.cameraMode !== 'first_person' || !this.fpLockDesired) {
         this.renderer.domElement.style.cursor = '';
       }
-    } else if (this.cameraMode === 'first_person') {
+    } else {
       this.renderer.domElement.style.cursor = 'none';
+      if (this.cameraMode !== 'first_person') {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        this.pointerClientX = rect.left + rect.width * 0.5;
+        this.pointerClientY = rect.top + rect.height * 0.5;
+        this.pointerActive = true;
+      }
     }
     if (this.pointerLocked !== locked) {
       this.pointerLocked = locked;
@@ -14740,32 +15502,29 @@ export class PapaPau3DEngine {
     if (this.isSyntheticMouseAfterTouch(e)) return;
     if (!this.pointerLocked && typeof e.buttons === 'number') {
       if ((e.buttons & 1) === 0 && this.pointerDown) this.pointerDown = false;
-      if ((e.buttons & 2) === 0) {
-        if (this.adsHeldMouse) {
-          this.adsHeldMouse = false;
-          this.emitHudSnapshot();
-        }
-        if (this.orbitPointerLockActive) {
-          this.endRobloxOrbitDrag();
-        }
+      if ((e.buttons & 2) === 0 && this.adsHeldMouse) {
+        this.adsHeldMouse = false;
+        this.emitHudSnapshot();
       }
     }
-    if (this.orbitPointerLockActive) {
-      // Roblox-style: keep cursor frozen at the exact point where RMB was held
-      this.pointerClientX = this.orbitLockOriginX;
-      this.pointerClientY = this.orbitLockOriginY;
+    if (this.pointerLocked && this.cameraMode !== 'first_person') {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      this.pointerClientX = rect.left + rect.width * 0.5;
+      this.pointerClientY = rect.top + rect.height * 0.5;
     } else {
       this.pointerClientX = e.clientX;
       this.pointerClientY = e.clientY;
     }
     this.pointerActive = true;
-    if (this.status !== 'PLAYING' || this.isSoloPaused()) return;
+    if (this.status !== 'PLAYING' || this.isSoloPaused() || this.uiOverlayOpen || this.tabWheelOpened) {
+      this.orbitFreeMoveInitialized = false;
+      return;
+    }
 
     const mouseSens = this.graphicsSettings.mouseSensitivity;
     const ySign = this.graphicsSettings.invertLookY ? -1 : 1;
 
     if (this.cameraMode === 'first_person') {
-      if (this.tabWheelOpened) return;
       const zoomLookMult = Math.max(
         0.18,
         this.camera.fov / Math.max(20, this.graphicsSettings.firstPersonFov),
@@ -14804,20 +15563,39 @@ export class PapaPau3DEngine {
       return;
     }
 
-    if ((this.orbitPointerLockActive || this.orbitDragActive) && !this.isFixedCameraMode()) {
-      let dx: number;
-      let dy: number;
+    if (!this.isFixedCameraMode()) {
+      const tpsZoomMult = Math.max(0.45, 1 - this.adsBlend * 0.42);
       if (this.pointerLocked) {
-        dx = Math.max(-120, Math.min(120, e.movementX || 0));
-        dy = Math.max(-120, Math.min(120, e.movementY || 0)) * ySign;
-      } else {
-        dx = e.clientX - this.orbitDragLastX;
-        dy = (e.clientY - this.orbitDragLastY) * ySign;
+        const dx = Math.max(-120, Math.min(120, e.movementX || 0));
+        const dy = Math.max(-120, Math.min(120, e.movementY || 0)) * ySign;
+        this.camYaw -= dx * 0.0058 * mouseSens * tpsZoomMult;
+        this.camPitch = Math.max(0.14, Math.min(1.42, this.camPitch + dy * 0.0048 * mouseSens * tpsZoomMult));
+        return;
+      }
+      const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
+      if (
+        e.target !== this.renderer.domElement ||
+        activeTag === 'INPUT' ||
+        activeTag === 'TEXTAREA' ||
+        activeTag === 'SELECT'
+      ) {
+        this.orbitFreeMoveInitialized = false;
+        return;
+      }
+      if (!this.orbitFreeMoveInitialized) {
         this.orbitDragLastX = e.clientX;
         this.orbitDragLastY = e.clientY;
+        this.orbitFreeMoveInitialized = true;
+        return;
       }
-      this.camYaw -= dx * 0.0065 * mouseSens;
-      this.camPitch = Math.max(0.14, Math.min(1.42, this.camPitch + dy * 0.0055 * mouseSens));
+      const rawDx = e.movementX ? e.movementX : e.clientX - this.orbitDragLastX;
+      const rawDy = e.movementY ? e.movementY : e.clientY - this.orbitDragLastY;
+      this.orbitDragLastX = e.clientX;
+      this.orbitDragLastY = e.clientY;
+      const dx = Math.max(-120, Math.min(120, rawDx));
+      const dy = Math.max(-120, Math.min(120, rawDy)) * ySign;
+      this.camYaw -= dx * 0.0058 * mouseSens * tpsZoomMult;
+      this.camPitch = Math.max(0.14, Math.min(1.42, this.camPitch + dy * 0.0048 * mouseSens * tpsZoomMult));
     }
   };
 
@@ -14844,39 +15622,26 @@ export class PapaPau3DEngine {
         this.emitHudSnapshot();
         return;
       }
-      if (!this.isFixedCameraMode()) {
-        this.orbitDragActive = true;
-        this.orbitPointerLockActive = true;
-        this.orbitLockOriginX = e.clientX;
-        this.orbitLockOriginY = e.clientY;
-        this.orbitDragLastX = e.clientX;
-        this.orbitDragLastY = e.clientY;
-        this.pointerClientX = e.clientX;
-        this.pointerClientY = e.clientY;
-        this.pointerActive = true;
-        this.renderer.domElement.style.cursor = 'none';
-        if (!this.pointerLocked) {
-          this.requestCanvasPointerLock('roblox_orbit');
-        }
+      if (!this.isFixedCameraMode() && this.isWeaponsUnlocked() && !this.isKratosActive()) {
+        this.adsHeldMouse = true;
         this.emitHudSnapshot();
-      }
-      return;
-    }
-    if (e.button === 1 || (e.button === 0 && e.altKey)) {
-      if (!this.isFixedCameraMode()) {
-        this.orbitDragActive = true;
-        this.orbitDragLastX = e.clientX;
-        this.orbitDragLastY = e.clientY;
       }
       return;
     }
     if (e.button === 0) {
       if (this.cameraMode === 'first_person' && !this.pointerLocked) {
         this.requestCanvasPointerLock('fps');
+      } else if (
+        !this.isFixedCameraMode() &&
+        !this.pointerLocked &&
+        !this.uiOverlayOpen &&
+        !this.tabWheelOpened
+      ) {
+        this.requestCanvasPointerLock('roblox_orbit');
       }
       this.pointerDown = true;
       this.pointerActive = true;
-      if (!this.orbitPointerLockActive) {
+      if (!this.pointerLocked) {
         this.pointerClientX = e.clientX;
         this.pointerClientY = e.clientY;
       }
@@ -15113,42 +15878,56 @@ export class PapaPau3DEngine {
       this.keyLight.position.set(this.player.x + 65, 130, this.player.z + 45);
       this.keyLight.target.position.set(this.player.x, 0, this.player.z);
     } else {
-      if (this.adsBlend > 0) {
-        this.adsBlend = 0;
-        const baseThirdFov = this.graphicsSettings.thirdPersonFov;
-        if (Math.abs(this.camera.fov - baseThirdFov) > 0.04) {
-          this.camera.fov = baseThirdFov;
-          this.camera.updateProjectionMatrix();
-        }
+      const targetTpsAds =
+        !this.isFixedCameraMode() && this.isWeaponsUnlocked() && !this.isKratosActive() && this.isAdsActive()
+          ? 1
+          : 0;
+      this.adsBlend = THREE.MathUtils.damp(this.adsBlend, targetTpsAds, 14, dt);
+      if (this.adsBlend < 0.002 && targetTpsAds === 0) this.adsBlend = 0;
+
+      const baseThirdFov = this.graphicsSettings.thirdPersonFov;
+      const desiredThirdFov = baseThirdFov / THREE.MathUtils.lerp(1, this.getDesiredAdsZoom(), this.adsBlend);
+      if (Math.abs(this.camera.fov - desiredThirdFov) > 0.04) {
+        this.camera.fov = desiredThirdFov;
+        this.camera.updateProjectionMatrix();
       }
       let targetYaw = this.camYaw;
       let targetPitch = this.camPitch;
-      let baseDist = (25 + visualScale * 7.2) * this.camZoom;
+      let baseDist = (23 + visualScale * 6.5) * this.camZoom;
       let shoulderRight = 0;
       let lookAhead = 0;
-      let lookY = hoverCamY + visualScale * 1.5;
+      let lookYOffset = visualScale * 1.5;
 
       if (this.cameraMode === 'gta_very_close') {
         baseDist = (8.8 + visualScale * 3.1) * this.camZoom;
-        targetPitch = Math.max(0.1, Math.min(0.95, this.camPitch * 0.62));
-        shoulderRight = visualScale * 1.35;
-        lookAhead = visualScale * 2.8;
-        lookY = visualScale * 2.45;
+        targetPitch = Math.max(0.06, Math.min(0.95, this.camPitch * 0.62));
+        shoulderRight = visualScale * 1.65;
+        lookAhead = visualScale * 6.0;
+        lookYOffset = visualScale * 2.55;
       } else if (this.cameraMode === 'gta_close') {
         baseDist = (13.5 + visualScale * 4.4) * this.camZoom;
-        targetPitch = Math.max(0.14, Math.min(1.15, this.camPitch * 0.72));
-        shoulderRight = visualScale * 1.1;
-        lookAhead = visualScale * 2.2;
-        lookY = visualScale * 2.2;
+        targetPitch = Math.max(0.08, Math.min(1.12, this.camPitch * 0.72));
+        shoulderRight = visualScale * 1.45;
+        lookAhead = visualScale * 6.5;
+        lookYOffset = visualScale * 2.45;
       } else if (this.cameraMode === 'gta_medium') {
-        baseDist = (24 + visualScale * 6.8) * this.camZoom;
+        baseDist = (23 + visualScale * 6.5) * this.camZoom;
+        targetPitch = Math.max(0.1, Math.min(1.28, this.camPitch * 0.88));
+        shoulderRight = visualScale * 1.35;
+        lookAhead = visualScale * 7.0;
+        lookYOffset = visualScale * 2.35;
       } else if (this.cameraMode === 'gta_far') {
-        baseDist = (39 + visualScale * 10.5) * this.camZoom;
-        targetPitch = Math.max(0.28, Math.min(1.38, this.camPitch * 1.08));
+        baseDist = (37 + visualScale * 10.0) * this.camZoom;
+        targetPitch = Math.max(0.16, Math.min(1.36, this.camPitch * 1.02));
+        shoulderRight = visualScale * 1.25;
+        lookAhead = visualScale * 7.5;
+        lookYOffset = visualScale * 2.2;
       } else if (this.cameraMode === 'gta_ultra_far') {
-        baseDist = (58 + visualScale * 14.5) * this.camZoom;
-        targetPitch = Math.max(0.36, Math.min(1.42, this.camPitch * 1.16));
-        lookY = visualScale * 1.2;
+        baseDist = (55 + visualScale * 14.0) * this.camZoom;
+        targetPitch = Math.max(0.24, Math.min(1.42, this.camPitch * 1.12));
+        shoulderRight = visualScale * 1.1;
+        lookAhead = visualScale * 8.0;
+        lookYOffset = visualScale * 2.0;
       } else if (this.cameraMode === 'fixed_rear') {
         const displayRot = this.isWeaponsUnlocked() ? this.player.aimAngle : this.player.facingAngle;
         const desiredYaw = displayRot + Math.PI;
@@ -15160,7 +15939,7 @@ export class PapaPau3DEngine {
         targetPitch = 0.36;
         baseDist = (19 + visualScale * 5.8) * this.camZoom;
         lookAhead = visualScale * 1.8;
-        lookY = visualScale * 2.0;
+        lookYOffset = visualScale * 2.0;
       } else if (this.cameraMode === 'fixed_iso') {
         targetYaw = Math.PI * 0.25;
         targetPitch = 0.78;
@@ -15171,24 +15950,84 @@ export class PapaPau3DEngine {
         baseDist = (46 + visualScale * 11.5) * this.camZoom;
       }
 
-      const horizDist = Math.cos(targetPitch) * baseDist;
-      const camHeight = hoverCamY + Math.max(2.5, Math.sin(targetPitch) * baseDist + visualScale * 1.5);
-      const offsetX = Math.sin(targetYaw) * horizDist + Math.cos(targetYaw) * shoulderRight;
-      const offsetZ = Math.cos(targetYaw) * horizDist - Math.sin(targetYaw) * shoulderRight;
-      const lookX = this.player.x - Math.sin(targetYaw) * lookAhead + Math.cos(targetYaw) * (shoulderRight * 0.65);
-      const lookZ = this.player.z - Math.cos(targetYaw) * lookAhead - Math.sin(targetYaw) * (shoulderRight * 0.65);
+      if (!this.isFixedCameraMode()) {
+        // Pull camera slightly tighter over the shoulder when holding RMB ADS
+        if (this.adsBlend > 0.001) {
+          baseDist *= THREE.MathUtils.lerp(1, 0.72, this.adsBlend);
+          shoulderRight *= THREE.MathUtils.lerp(1, 1.18, this.adsBlend);
+        }
+        // Smoothly follow player position while keeping mouse rotation instantaneous and parallax-accurate
+        if (Math.hypot(this.camAnchor.x - this.player.x, this.camAnchor.z - this.player.z) > 40) {
+          this.camAnchor.set(this.player.x, hoverCamY, this.player.z);
+        } else {
+          this.camAnchor.x = THREE.MathUtils.damp(this.camAnchor.x, this.player.x, 18.0, dt);
+          this.camAnchor.y = THREE.MathUtils.damp(this.camAnchor.y, hoverCamY, 18.0, dt);
+          this.camAnchor.z = THREE.MathUtils.damp(this.camAnchor.z, this.player.z, 18.0, dt);
+        }
 
-      const dampSpeed = this.isFixedCameraMode() ? 10.0 : 8.0;
-      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, this.player.x + offsetX + shakeX, dampSpeed, dt);
-      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, camHeight, dampSpeed, dt);
-      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, this.player.z + offsetZ + shakeZ, dampSpeed, dt);
+        const horizDist = Math.cos(targetPitch) * baseDist;
+        const camHeight = this.camAnchor.y + Math.max(1.8, Math.sin(targetPitch) * baseDist + visualScale * 1.5);
+        const pitchLift = Math.max(0, 0.48 - targetPitch) * Math.min(28, baseDist * 0.55);
+        const lookY = this.camAnchor.y + lookYOffset + pitchLift;
+        const offsetX = Math.sin(targetYaw) * horizDist + Math.cos(targetYaw) * shoulderRight;
+        const offsetZ = Math.cos(targetYaw) * horizDist - Math.sin(targetYaw) * shoulderRight;
+        const lookX =
+          this.camAnchor.x - Math.sin(targetYaw) * lookAhead + Math.cos(targetYaw) * (shoulderRight * 0.88);
+        const lookZ =
+          this.camAnchor.z - Math.cos(targetYaw) * lookAhead - Math.sin(targetYaw) * (shoulderRight * 0.88);
 
-      this.camLook.x = THREE.MathUtils.damp(this.camLook.x, lookX, 11.0, dt);
-      this.camLook.y = THREE.MathUtils.damp(this.camLook.y, lookY, 11.0, dt);
-      this.camLook.z = THREE.MathUtils.damp(this.camLook.z, lookZ, 11.0, dt);
+        let desiredCamX = this.camAnchor.x + offsetX + shakeX;
+        let desiredCamY = camHeight;
+        let desiredCamZ = this.camAnchor.z + offsetZ + shakeZ;
+
+        // Real TPS camera collision against buildings so camera never clips inside walls
+        const pivotY = this.camAnchor.y + Math.max(1.8, visualScale * 2.1);
+        const camRayDx = desiredCamX - this.camAnchor.x;
+        const camRayDy = desiredCamY - pivotY;
+        const camRayDz = desiredCamZ - this.camAnchor.z;
+        const camRayLen = Math.hypot(camRayDx, camRayDy, camRayDz);
+        if (camRayLen > 2.4) {
+          const camWallHit = this.raycastBuildings(
+            this.camAnchor.x,
+            pivotY,
+            this.camAnchor.z,
+            camRayDx / camRayLen,
+            camRayDy / camRayLen,
+            camRayDz / camRayLen,
+            camRayLen,
+            0.35,
+          );
+          if (camWallHit) {
+            const safeT = Math.max(2.2, camWallHit.dist - 0.85) / camRayLen;
+            desiredCamX = this.camAnchor.x + camRayDx * safeT;
+            desiredCamY = Math.max(pivotY + 0.3, pivotY + camRayDy * safeT);
+            desiredCamZ = this.camAnchor.z + camRayDz * safeT;
+          }
+        }
+
+        this.camPos.set(desiredCamX, desiredCamY, desiredCamZ);
+        this.camLook.set(lookX, lookY, lookZ);
+      } else {
+        const horizDist = Math.cos(targetPitch) * baseDist;
+        const camHeight = hoverCamY + Math.max(2.5, Math.sin(targetPitch) * baseDist + visualScale * 1.5);
+        const lookY = hoverCamY + lookYOffset;
+        const offsetX = Math.sin(targetYaw) * horizDist + Math.cos(targetYaw) * shoulderRight;
+        const offsetZ = Math.cos(targetYaw) * horizDist - Math.sin(targetYaw) * shoulderRight;
+        const lookX = this.player.x - Math.sin(targetYaw) * lookAhead + Math.cos(targetYaw) * (shoulderRight * 0.65);
+        const lookZ = this.player.z - Math.cos(targetYaw) * lookAhead - Math.sin(targetYaw) * (shoulderRight * 0.65);
+
+        this.camPos.x = THREE.MathUtils.damp(this.camPos.x, this.player.x + offsetX + shakeX, 10.0, dt);
+        this.camPos.y = THREE.MathUtils.damp(this.camPos.y, camHeight, 10.0, dt);
+        this.camPos.z = THREE.MathUtils.damp(this.camPos.z, this.player.z + offsetZ + shakeZ, 10.0, dt);
+
+        this.camLook.x = THREE.MathUtils.damp(this.camLook.x, lookX, 11.0, dt);
+        this.camLook.y = THREE.MathUtils.damp(this.camLook.y, lookY, 11.0, dt);
+        this.camLook.z = THREE.MathUtils.damp(this.camLook.z, lookZ, 11.0, dt);
+      }
 
       this.camera.position.copy(this.camPos);
       this.camera.lookAt(this.camLook);
+      this.camera.updateMatrixWorld();
 
       this.keyLight.position.set(this.player.x + 65, 130, this.player.z + 45);
       this.keyLight.target.position.set(this.player.x, 0, this.player.z);

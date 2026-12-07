@@ -721,6 +721,25 @@ export class SoundEngine {
     this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.05, 'bandpass', 2400, 900, 1.5, 0.2);
   }
 
+  public playHitmarker(isKill = false): void {
+    const out = this.getOutputBus();
+    if (!out || !this.ctx || !this.whiteNoiseBuf) return;
+    const now = this.ctx.currentTime;
+    this.playToneBurst(out, 'triangle', now, 0.045, isKill ? 2100 : 1750, isKill ? 980 : 1200, isKill ? 0.22 : 0.14, 0.001);
+    this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.032, 'bandpass', 3200, 1600, 1.8, isKill ? 0.14 : 0.08);
+    if (isKill) {
+      this.playToneBurst(out, 'sine', now + 0.02, 0.08, 420, 210, 0.18, 0.002);
+    }
+  }
+
+  public playWallImpact(): void {
+    const out = this.getOutputBus();
+    if (!out || !this.ctx || !this.whiteNoiseBuf) return;
+    const now = this.ctx.currentTime;
+    this.playFilteredNoise(out, this.whiteNoiseBuf, now, 0.045, 'bandpass', 1900, 750, 1.4, 0.065);
+    this.playToneBurst(out, 'triangle', now, 0.035, 320, 110, 0.04, 0.001);
+  }
+
   public playMilestone(): void {
     const out = this.getOutputBus();
     if (!out || !this.ctx) return;

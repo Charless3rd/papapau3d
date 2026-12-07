@@ -29,6 +29,7 @@ import {
 } from './game/settings';
 import {
   ActiveGlobalThemeState,
+  ALL_SKINS_WITH_OWNER,
   AuthUser,
   ChatBubbleLabel,
   createDefaultKratosEquippedRunics,
@@ -40,6 +41,7 @@ import {
   GlobalAnnouncementBanner,
   GlobalThemeId,
   HudSnapshot,
+  isKratosSkin,
   loadCustomSkinConfig,
   OWNER_KRATOS_SKINS,
   PhaseBannerInfo,
@@ -153,6 +155,8 @@ const INITIAL_HUD: HudSnapshot = {
     adsZoomMult: 1,
     isSniperScoped: false,
     sniperRangeMeters: null,
+    hitmarker: { active: false, kill: false },
+    crosshairBloom: 0,
     frozenCursor: null,
     fps: 60,
     globalTheme: null,
@@ -236,6 +240,8 @@ export default function App() {
     return 'papa_pau';
   });
   const initialSkinRef = useRef({ skinId: selectedSkin, customSkinConfig });
+  const selectedSkinRef = useRef(selectedSkin);
+  selectedSkinRef.current = selectedSkin;
 
   const [authChecked, setAuthChecked] = useState(false);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
@@ -292,21 +298,23 @@ export default function App() {
   useEffect(() => {
     document.body.dataset.gameStatus = hud.status;
     const releaseForWheel = weaponWheelOpen && hud.cameraMode !== 'first_person';
-    if (
+    const overlayOpen = Boolean(
       showInventory ||
-      showSkins ||
-      showAdmin ||
-      showOwner ||
-      showAdminAbuse ||
-      showSettings ||
-      showChangelog ||
-      showRanking ||
-      showPublicRooms ||
-      mobileMenuOpen ||
-      releaseForWheel ||
-      hud.phasePromptOpen ||
-      hud.status !== 'PLAYING'
-    ) {
+        showSkins ||
+        showAdmin ||
+        showOwner ||
+        showAdminAbuse ||
+        showSettings ||
+        showChangelog ||
+        showRanking ||
+        showPublicRooms ||
+        mobileMenuOpen ||
+        releaseForWheel ||
+        hud.phasePromptOpen ||
+        hud.status !== 'PLAYING',
+    );
+    engineRef.current?.setUiOverlayOpen(overlayOpen);
+    if (overlayOpen) {
       engineRef.current?.exitPointerLock(true);
     }
   }, [
@@ -402,10 +410,15 @@ export default function App() {
       const user = (data?.user as AuthUser | null) ?? null;
       setAuthUser(user);
       if (user) {
-        setAdminUnlocked(Boolean(user.isAdmin));
-        setOwnerUnlocked(Boolean(user.isOwner));
-        engineRef.current?.setAdminUnlocked(Boolean(user.isAdmin));
-        engineRef.current?.setOwnerUnlocked(Boolean(user.isOwner));
+        const isAdmin = Boolean(user.isAdmin);
+        const isOwner = Boolean(user.isOwner);
+        setAdminUnlocked(isAdmin);
+        setOwnerUnlocked(isOwner);
+        engineRef.current?.setAdminUnlocked(isAdmin);
+        engineRef.current?.setOwnerUnlocked(isOwner);
+        if (isOwner && isKratosSkin(selectedSkinRef.current)) {
+          engineRef.current?.setSkin(selectedSkinRef.current);
+        }
       } else {
         setStoredSessionToken(null);
         engineRef.current?.setAuthToken('');
@@ -542,11 +555,27 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    engineRef.current?.setAdminUnlocked(Boolean(authUser?.isAdmin));
-    engineRef.current?.setOwnerUnlocked(Boolean(authUser?.isOwner));
-    setAdminUnlocked(Boolean(authUser?.isAdmin));
-    setOwnerUnlocked(Boolean(authUser?.isOwner));
+    const isAdmin = Boolean(authUser?.isAdmin);
+    const isOwner = Boolean(authUser?.isOwner);
+    engineRef.current?.setAdminUnlocked(isAdmin);
+    engineRef.current?.setOwnerUnlocked(isOwner);
+    setAdminUnlocked(isAdmin);
+    setOwnerUnlocked(isOwner);
   }, [authUser]);
+
+  useEffect(() => {
+    const canUseOwner = ownerUnlocked || hud.ownerUnlocked;
+    if (canUseOwner && isKratosSkin(selectedSkin)) {
+      engineRef.current?.setSkin(selectedSkin);
+    } else if (authChecked && !canUseOwner && isKratosSkin(selectedSkin)) {
+      setSelectedSkin('papa_pau');
+      try {
+        localStorage.setItem(SKIN_STORAGE_KEY, 'papa_pau');
+      } catch {
+        // Ignore storage error
+      }
+    }
+  }, [ownerUnlocked, hud.ownerUnlocked, authChecked, selectedSkin]);
 
   useEffect(() => {
     if (hud.status !== 'PLAYING') {
@@ -1465,7 +1494,7 @@ export default function App() {
                         <span className="font-bold text-amber-300 truncate text-[11px]">
                           {selectedSkin === CUSTOM_SKIN_ID
                             ? 'Skin Personalizada'
-                            : (SKIN_CATALOG.find((s) => s.id === selectedSkin)?.name ?? 'Papa-Pau')}
+                            : (ALL_SKINS_WITH_OWNER.find((s) => s.id === selectedSkin)?.name ?? 'Papa-Pau')}
                         </span>
                       </button>
                     </div>

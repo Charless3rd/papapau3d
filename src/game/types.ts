@@ -521,6 +521,8 @@ export interface HudSnapshot {
   adsZoomMult: number;
   isSniperScoped: boolean;
   sniperRangeMeters: number | null;
+  hitmarker: { active: boolean; kill: boolean };
+  crosshairBloom: number;
   frozenCursor: { active: boolean; x: number; y: number } | null;
   fps: number;
   globalTheme: ActiveGlobalThemeState | null;
