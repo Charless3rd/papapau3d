@@ -4,6 +4,7 @@ import {
   checkCanLinkUidToUser,
   extractLinkedProvidersSummary,
   normalizeUserLinkedProviders,
+  resolveProviderForAccountLink,
   resolveProviderFromFirebaseSignIn,
 } from './accountLinks';
 
@@ -12,6 +13,25 @@ test('resolveProviderFromFirebaseSignIn maps firebase provider IDs accurately', 
   assert.equal(resolveProviderFromFirebaseSignIn('facebook.com'), 'facebook');
   assert.equal(resolveProviderFromFirebaseSignIn('google.com'), 'google');
   assert.equal(resolveProviderFromFirebaseSignIn(undefined), 'google');
+});
+
+test('resolveProviderForAccountLink honors linked Firebase identities when requestedProvider matches', () => {
+  assert.equal(
+    resolveProviderForAccountLink({
+      signInProvider: 'google.com',
+      identities: { 'google.com': ['g-1'], 'github.com': ['gh-1'] },
+      requestedProvider: 'github',
+    }),
+    'github',
+  );
+  assert.equal(
+    resolveProviderForAccountLink({
+      signInProvider: 'google.com',
+      identities: { 'google.com': ['g-1'] },
+      requestedProvider: 'github',
+    }),
+    'google',
+  );
 });
 
 test('normalizeUserLinkedProviders preserves legacy googleUid and merges multi-provider links', () => {

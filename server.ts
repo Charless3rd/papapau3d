@@ -43,6 +43,7 @@ import {
   checkCanLinkUidToUser,
   extractLinkedProvidersSummary,
   normalizeUserLinkedProviders,
+  resolveProviderForAccountLink,
   resolveProviderFromFirebaseSignIn,
   sanitizeLinkLabel,
   type LinkedProviderRecord,
@@ -1622,7 +1623,11 @@ async function startServer(): Promise<void> {
         return;
       }
       verifiedUid = decoded.uid;
-      provider = resolveProviderFromFirebaseSignIn(decoded.firebase?.sign_in_provider);
+      provider = resolveProviderForAccountLink({
+        signInProvider: decoded.firebase?.sign_in_provider,
+        identities: decoded.firebase?.identities,
+        requestedProvider: req.body?.provider,
+      });
       label = decoded.email || (typeof decoded.name === 'string' ? decoded.name : '');
     }
 
@@ -1693,7 +1698,13 @@ async function startServer(): Promise<void> {
     const removed = normalized[providerToUnlink];
     if (removed) {
       delete normalized[providerToUnlink];
-      if (accountStore.googleLinks[removed.uid] === storedUser.nickKey) {
+      const stillUsedByAnotherProvider = Object.values(normalized).some(
+        (entry) => entry?.uid === removed.uid,
+      );
+      if (
+        !stillUsedByAnotherProvider &&
+        accountStore.googleLinks[removed.uid] === storedUser.nickKey
+      ) {
         delete accountStore.googleLinks[removed.uid];
       }
       if (storedUser.googleUid === removed.uid) {

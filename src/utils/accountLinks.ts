@@ -24,6 +24,34 @@ export function resolveProviderFromFirebaseSignIn(
   return 'google';
 }
 
+const FIREBASE_PROVIDER_KEY_BY_ID: Record<Exclude<AccountProviderId, 'discord'>, string> = {
+  google: 'google.com',
+  github: 'github.com',
+  facebook: 'facebook.com',
+};
+
+export function resolveProviderForAccountLink(opts: {
+  signInProvider?: string;
+  identities?: Record<string, unknown>;
+  requestedProvider?: unknown;
+}): Exclude<AccountProviderId, 'discord'> {
+  if (
+    opts.requestedProvider === 'google' ||
+    opts.requestedProvider === 'github' ||
+    opts.requestedProvider === 'facebook'
+  ) {
+    const firebaseKey = FIREBASE_PROVIDER_KEY_BY_ID[opts.requestedProvider];
+    const identityEntries = opts.identities?.[firebaseKey];
+    if (
+      opts.signInProvider === firebaseKey ||
+      (Array.isArray(identityEntries) && identityEntries.length > 0)
+    ) {
+      return opts.requestedProvider;
+    }
+  }
+  return resolveProviderFromFirebaseSignIn(opts.signInProvider);
+}
+
 export function sanitizeLinkLabel(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   return raw.replace(/[\r\n\t<>]/g, '').trim().slice(0, 120);

@@ -909,6 +909,7 @@ export default function App() {
             'X-Requested-With': 'XMLHttpRequest',
           }),
           body: JSON.stringify({
+            provider: providerHint,
             ...(payload.discordToken
               ? { discordToken: payload.discordToken }
               : { idToken: payload.idToken }),
@@ -1403,7 +1404,7 @@ export default function App() {
         );
       } else if (code === 'auth/account-exists-with-different-credential') {
         setAuthError(
-          'Já existe uma conta cadastrada com este e-mail usando outro método de login. Entre por ele.',
+          `Este e-mail já está conectado com outro método (ex.: Google). Entre pelo método original ou por Nick + Senha e vincule o ${label} em Configurações → Conta (ou habilite várias contas por e-mail no Firebase Console).`,
         );
       } else if (code === 'auth/popup-blocked') {
         if (isEmbeddedAppShell()) {
@@ -1481,7 +1482,9 @@ export default function App() {
         keepSpinnerActive = await startExternalBrowserGoogleHandoff(provider, 'link');
         return;
       }
-      const { user: fbUser, idToken } = await signInWithOAuthPopup(provider);
+      const { user: fbUser, idToken } = await signInWithOAuthPopup(provider, {
+        linkCurrentUserOnConflict: true,
+      });
       await submitAccountLink(provider, {
         idToken,
         fbUid: fbUser.uid,

@@ -6,6 +6,7 @@ import {
   getRedirectResult,
   GithubAuthProvider,
   GoogleAuthProvider,
+  linkWithCredential,
   signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
@@ -157,12 +158,45 @@ function getFirebaseAuthProvider(provider: Exclude<SocialOAuthProvider, 'discord
   }
 }
 
+function extractCredentialFromOAuthError(
+  provider: Exclude<SocialOAuthProvider, 'discord'>,
+  err: unknown,
+) {
+  if (provider === 'github') return GithubAuthProvider.credentialFromError(err as never);
+  if (provider === 'facebook') return FacebookAuthProvider.credentialFromError(err as never);
+  return GoogleAuthProvider.credentialFromError(err as never);
+}
+
 export async function signInWithOAuthPopup(
   provider: Exclude<SocialOAuthProvider, 'discord'>,
+  options?: { linkCurrentUserOnConflict?: boolean },
 ): Promise<{ user: User; idToken: string }> {
-  const cred = await signInWithPopup(auth, getFirebaseAuthProvider(provider));
-  const idToken = await cred.user.getIdToken();
-  return { user: cred.user, idToken };
+  try {
+    const cred = await signInWithPopup(auth, getFirebaseAuthProvider(provider));
+    const idToken = await cred.user.getIdToken();
+    return { user: cred.user, idToken };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (
+      options?.linkCurrentUserOnConflict &&
+      code === 'auth/account-exists-with-different-credential' &&
+      auth.currentUser
+    ) {
+      const pendingCred = extractCredentialFromOAuthError(provider, err);
+      const conflictEmail = (
+        (err as { customData?: { email?: string } })?.customData?.email || ''
+      )
+        .trim()
+        .toLowerCase();
+      const currentEmail = (auth.currentUser.email || '').trim().toLowerCase();
+      if (pendingCred && (!conflictEmail || !currentEmail || conflictEmail === currentEmail)) {
+        const linkedCred = await linkWithCredential(auth.currentUser, pendingCred);
+        const idToken = await linkedCred.user.getIdToken(true);
+        return { user: linkedCred.user, idToken };
+      }
+    }
+    throw err;
+  }
 }
 
 export async function signInWithOAuthRedirect(
