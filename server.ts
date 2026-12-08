@@ -31,6 +31,14 @@ import { SKIN_CATALOG } from './src/game/skins.ts';
 import { KRATOS_WEAPON_ORDER, isKratosSkin, type KratosWeaponId } from './src/game/kratos.ts';
 import type { BossVisualKind, NetBossState } from './src/game/types.ts';
 import { ADMIN_WEAPON_INDEX, REGULAR_WEAPON_MAX_INDEX, WEAPONS } from './src/game/weapons.ts';
+import {
+  DISCORD_TOKEN_URL,
+  DISCORD_USER_URL,
+  buildDiscordAuthorizeUrl,
+  formatDiscordProfile,
+  resolveDiscordRedirectUri,
+  sanitizeDiscordState,
+} from './src/utils/discordOAuth.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -78,12 +86,11 @@ const firebaseAdminApp = FIREBASE_PROJECT_ID
   : null;
 const firebaseAdminAuth = firebaseAdminApp ? getFirebaseAdminAuth(firebaseAdminApp) : null;
 
-type ServerOAuthProvider = 'google' | 'github' | 'facebook' | 'twitter';
+type ServerOAuthProvider = 'google' | 'github' | 'facebook' | 'discord';
 
 function mapFirebaseSignInProvider(signInProvider?: string): ServerOAuthProvider {
   if (signInProvider === 'github.com') return 'github';
   if (signInProvider === 'facebook.com') return 'facebook';
-  if (signInProvider === 'twitter.com') return 'twitter';
   return 'google';
 }
 
@@ -98,9 +105,7 @@ async function verifyGoogleIdToken(idToken: unknown): Promise<DecodedIdToken | n
     }
     const signInProvider = decoded.firebase?.sign_in_provider;
     const isSocialProvider =
-      signInProvider === 'github.com' ||
-      signInProvider === 'facebook.com' ||
-      signInProvider === 'twitter.com';
+      signInProvider === 'github.com' || signInProvider === 'facebook.com';
     if (!isSocialProvider) {
       if (typeof decoded.email !== 'string' || !decoded.email.trim() || decoded.email_verified !== true) {
         return null;
@@ -1444,15 +1449,35 @@ async function startServer(): Promise<void> {
       res.status(403).json({ error: 'Requisição bloqueada.' });
       return;
     }
-    const decoded = await verifyGoogleIdToken(req.body?.idToken);
-    if (!decoded) {
-      res.status(401).json({ error: 'Sessão Google inválida ou expirada. Faça login novamente.' });
-      return;
+    const rawDiscordToken =
+      typeof req.body?.discordToken === 'string' ? req.body.discordToken.trim() : '';
+    let verifiedUid = '';
+    let verifiedEmail = '';
+
+    if (rawDiscordToken) {
+      pruneDiscordMaps();
+      const discordRec = pendingDiscordProfiles.get(rawDiscordToken);
+      if (!discordRec || discordRec.expiresAt <= Date.now()) {
+        pendingDiscordProfiles.delete(rawDiscordToken);
+        res.status(401).json({ error: 'Sessão Discord expirada. Entre novamente pelo Discord.' });
+        return;
+      }
+      verifiedUid = discordRec.uid;
+      verifiedEmail = discordRec.email;
+    } else {
+      const decoded = await verifyGoogleIdToken(req.body?.idToken);
+      if (!decoded) {
+        res.status(401).json({ error: 'Sessão Google inválida ou expirada. Faça login novamente.' });
+        return;
+      }
+      verifiedUid = decoded.uid;
+      verifiedEmail = decoded.email || '';
     }
 
-    const existingLinkedKey = accountStore.googleLinks[decoded.uid];
+    const existingLinkedKey = accountStore.googleLinks[verifiedUid];
     if (existingLinkedKey && accountStore.users[existingLinkedKey]) {
       const existingLinkedUser = accountStore.users[existingLinkedKey];
+      if (rawDiscordToken) pendingDiscordProfiles.delete(rawDiscordToken);
       const rawToken = crypto.randomBytes(32).toString('hex');
       accountStore.sessions[sha256Hex(rawToken)] = {
         tokenHash: sha256Hex(rawToken),
@@ -1467,7 +1492,7 @@ async function startServer(): Promise<void> {
           isAdmin: isNickAdmin(existingLinkedUser.nickKey),
           isOwner: isNickOwner(existingLinkedUser.nickKey),
           isSuperOwner: isSuperOwner(existingLinkedUser.nickKey),
-          googleEmail: existingLinkedUser.googleEmail ?? decoded.email ?? null,
+          googleEmail: existingLinkedUser.googleEmail ?? (verifiedEmail || null),
           hasGoogle: true,
         },
         sessionToken: rawToken,
@@ -1489,8 +1514,8 @@ async function startServer(): Promise<void> {
     const nickKey = normalizeNickKey(nick);
     const existingNickUser = accountStore.users[nickKey];
     if (existingNickUser) {
-      if (existingNickUser.googleUid && existingNickUser.googleUid !== decoded.uid) {
-        res.status(409).json({ error: 'Este nick já está vinculado a outra conta Google.' });
+      if (existingNickUser.googleUid && existingNickUser.googleUid !== verifiedUid) {
+        res.status(409).json({ error: 'Este nick já está vinculado a outra conta social.' });
         return;
       }
       if (!verifyPassword(password, existingNickUser.salt, existingNickUser.hash)) {
@@ -1499,9 +1524,11 @@ async function startServer(): Promise<void> {
         });
         return;
       }
-      existingNickUser.googleUid = decoded.uid;
-      existingNickUser.googleEmail = decoded.email || undefined;
-      accountStore.googleLinks[decoded.uid] = nickKey;
+      existingNickUser.googleUid = verifiedUid;
+      if (verifiedEmail) {
+        existingNickUser.googleEmail = verifiedEmail;
+      }
+      accountStore.googleLinks[verifiedUid] = nickKey;
     } else {
       const salt = crypto.randomBytes(16).toString('hex');
       const hash = hashPassword(password, salt);
@@ -1510,11 +1537,15 @@ async function startServer(): Promise<void> {
         nickKey,
         salt,
         hash,
-        googleUid: decoded.uid,
-        googleEmail: decoded.email || undefined,
+        googleUid: verifiedUid,
+        googleEmail: verifiedEmail || undefined,
         createdAt: Date.now(),
       };
-      accountStore.googleLinks[decoded.uid] = nickKey;
+      accountStore.googleLinks[verifiedUid] = nickKey;
+    }
+
+    if (rawDiscordToken) {
+      pendingDiscordProfiles.delete(rawDiscordToken);
     }
 
     const savedUser = accountStore.users[nickKey];
@@ -1537,10 +1568,465 @@ async function startServer(): Promise<void> {
         isAdmin: isNickAdmin(nickKey),
         isOwner: isNickOwner(nickKey),
         isSuperOwner: isSuperOwner(nickKey),
-        googleEmail: savedUser.googleEmail ?? decoded.email ?? null,
+        googleEmail: savedUser.googleEmail ?? (verifiedEmail || null),
         hasGoogle: true,
       },
       sessionToken: rawToken,
+    });
+  });
+
+  // Discord OAuth2 state/result stores
+  interface DiscordStateRecord {
+    state: string;
+    pollKey: string;
+    redirectUri: string;
+    handoffId?: string;
+    createdAt: number;
+    expiresAt: number;
+  }
+  type DiscordResultPayload =
+    | {
+        status: 'authenticated';
+        user: {
+          nick: string;
+          isAdmin: boolean;
+          isOwner: boolean;
+          isSuperOwner: boolean;
+          googleEmail: string | null;
+          hasGoogle: boolean;
+        };
+        sessionToken: string;
+      }
+    | {
+        status: 'needs_profile';
+        discordToken: string;
+        email: string;
+        displayName: string;
+      }
+    | {
+        status: 'error';
+        message: string;
+      };
+  interface DiscordResultRecord {
+    resultCode: string;
+    pollKey: string;
+    expiresAt: number;
+    payload: DiscordResultPayload;
+  }
+  interface DiscordProfileRecord {
+    uid: string;
+    email: string;
+    displayName: string;
+    expiresAt: number;
+  }
+
+  const DISCORD_STATE_TTL_MS = 10 * 60 * 1000;
+  const DISCORD_RESULT_TTL_MS = 5 * 60 * 1000;
+  const pendingDiscordStates = new Map<string, DiscordStateRecord>();
+  const pendingDiscordResults = new Map<string, DiscordResultRecord>();
+  const pendingDiscordProfiles = new Map<string, DiscordProfileRecord>();
+
+  function pruneDiscordMaps(now = Date.now()): void {
+    for (const [k, rec] of pendingDiscordStates.entries()) {
+      if (rec.expiresAt <= now) pendingDiscordStates.delete(k);
+    }
+    for (const [k, rec] of pendingDiscordResults.entries()) {
+      if (rec.expiresAt <= now) pendingDiscordResults.delete(k);
+    }
+    for (const [k, rec] of pendingDiscordProfiles.entries()) {
+      if (rec.expiresAt <= now) pendingDiscordProfiles.delete(k);
+    }
+    while (pendingDiscordStates.size >= 500) {
+      const oldest = pendingDiscordStates.keys().next().value;
+      if (!oldest) break;
+      pendingDiscordStates.delete(oldest);
+    }
+    while (pendingDiscordResults.size >= 500) {
+      const oldest = pendingDiscordResults.keys().next().value;
+      if (!oldest) break;
+      pendingDiscordResults.delete(oldest);
+    }
+    while (pendingDiscordProfiles.size >= 500) {
+      const oldest = pendingDiscordProfiles.keys().next().value;
+      if (!oldest) break;
+      pendingDiscordProfiles.delete(oldest);
+    }
+  }
+
+  function renderDiscordCallbackHtml(opts: {
+    title: string;
+    message: string;
+    isError?: boolean;
+    openerPayload?: Record<string, unknown>;
+  }): string {
+    const safeTitle = opts.title.replace(/[<>&"]/g, '');
+    const safeMessage = opts.message.replace(/[<>&"]/g, '');
+    const serializedPayload = opts.openerPayload
+      ? JSON.stringify(opts.openerPayload).replace(/</g, '\\u003c')
+      : 'null';
+    return `<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${safeTitle}</title>
+  <style>
+    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #09090b; color: #f4f4f5; font-family: system-ui, -apple-system, sans-serif; padding: 16px; }
+    .card { max-width: 380px; width: 100%; background: #18181b; border: 1px solid ${opts.isError ? 'rgba(248,113,113,0.4)' : 'rgba(88,101,242,0.5)'}; border-radius: 16px; padding: 24px; text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,0.5); }
+    h1 { margin: 0 0 8px; font-size: 18px; color: ${opts.isError ? '#fca5a5' : '#a5b4fc'}; }
+    p { margin: 0 0 18px; font-size: 14px; color: #d4d4d8; line-height: 1.5; }
+    button { background: #5865F2; color: #fff; border: 0; border-radius: 10px; padding: 10px 18px; font-size: 13px; font-weight: 600; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>${safeTitle}</h1>
+    <p>${safeMessage}</p>
+    <button type="button" onclick="window.close()">Fechar esta janela</button>
+  </div>
+  <script>
+    (function () {
+      var payload = ${serializedPayload};
+      if (payload && window.opener && !window.opener.closed) {
+        try {
+          window.opener.postMessage(payload, '*');
+        } catch (e) {}
+        setTimeout(function () {
+          try { window.close(); } catch (e) {}
+        }, 180);
+      }
+    })();
+  </script>
+</body>
+</html>`;
+  }
+
+  app.get('/api/auth/discord/url', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const clientId = (process.env.DISCORD_CLIENT_ID || '').trim();
+    const clientSecret = (process.env.DISCORD_CLIENT_SECRET || '').trim();
+    if (!clientId || !clientSecret) {
+      res.status(503).json({
+        error:
+          'Login com Discord ainda não foi configurado no servidor (DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET).',
+      });
+      return;
+    }
+
+    const requestOrigin = typeof req.query?.origin === 'string' ? req.query.origin : '';
+    const redirectUri = resolveDiscordRedirectUri({
+      explicitRedirectUri: process.env.DISCORD_REDIRECT_URI,
+      requestOrigin,
+      appUrl: process.env.APP_URL,
+    });
+    if (!redirectUri) {
+      res.status(400).json({ error: 'Origem inválida para autenticação com Discord.' });
+      return;
+    }
+
+    const handoffId = sanitizeHandoffId(req.query?.handoffId);
+    if (handoffId) {
+      pruneExpiredHandoffs();
+      const handoff = googleHandoffs.get(handoffId);
+      if (!handoff || handoff.status !== 'pending') {
+        res.status(404).json({ error: 'Solicitação de login expirada. Tente novamente no aplicativo.' });
+        return;
+      }
+    }
+
+    const now = Date.now();
+    pruneDiscordMaps(now);
+    const state = crypto.randomBytes(24).toString('base64url');
+    const pollKey = crypto.randomBytes(24).toString('base64url');
+    pendingDiscordStates.set(state, {
+      state,
+      pollKey,
+      redirectUri,
+      ...(handoffId ? { handoffId } : {}),
+      createdAt: now,
+      expiresAt: now + DISCORD_STATE_TTL_MS,
+    });
+
+    res.json({
+      url: buildDiscordAuthorizeUrl({ clientId, redirectUri, state }),
+      pollKey,
+      redirectUri,
+    });
+  });
+
+  app.get(['/api/auth/discord/callback', '/api/auth/discord/callback/'], async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const now = Date.now();
+    pruneDiscordMaps(now);
+    pruneExpiredHandoffs(now);
+
+    const stateParam = sanitizeDiscordState(req.query?.state);
+    const stateRec = stateParam ? pendingDiscordStates.get(stateParam) : undefined;
+    if (stateParam) pendingDiscordStates.delete(stateParam);
+
+    const rawError = typeof req.query?.error === 'string' ? req.query.error.trim() : '';
+    const rawCode = typeof req.query?.code === 'string' ? req.query.code.trim() : '';
+
+    const failCallback = (message: string) => {
+      const resultCode = crypto.randomBytes(24).toString('base64url');
+      if (stateRec) {
+        pendingDiscordResults.set(resultCode, {
+          resultCode,
+          pollKey: stateRec.pollKey,
+          expiresAt: Date.now() + DISCORD_RESULT_TTL_MS,
+          payload: { status: 'error', message },
+        });
+      }
+      res.status(400).send(
+        renderDiscordCallbackHtml({
+          title: 'Login com Discord',
+          message,
+          isError: true,
+          openerPayload: stateRec ? { type: 'DISCORD_OAUTH_RESULT', resultCode } : undefined,
+        }),
+      );
+    };
+
+    if (rawError) {
+      failCallback(
+        rawError === 'access_denied'
+          ? 'Login com Discord cancelado.'
+          : 'Não foi possível autorizar o acesso no Discord.',
+      );
+      return;
+    }
+
+    if (!stateRec || stateRec.expiresAt <= now || !rawCode) {
+      failCallback('Sessão do Discord inválida ou expirada. Tente novamente.');
+      return;
+    }
+
+    const clientId = (process.env.DISCORD_CLIENT_ID || '').trim();
+    const clientSecret = (process.env.DISCORD_CLIENT_SECRET || '').trim();
+    if (!clientId || !clientSecret) {
+      failCallback('Configuração do Discord ausente no servidor.');
+      return;
+    }
+
+    try {
+      const tokenRes = await fetch(DISCORD_TOKEN_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Accept: 'application/json',
+        },
+        body: new URLSearchParams({
+          client_id: clientId,
+          client_secret: clientSecret,
+          grant_type: 'authorization_code',
+          code: rawCode,
+          redirect_uri: stateRec.redirectUri,
+        }).toString(),
+      });
+      const tokenData = (await tokenRes.json().catch(() => ({}))) as {
+        access_token?: string;
+        token_type?: string;
+      };
+      if (!tokenRes.ok || !tokenData.access_token) {
+        failCallback('O Discord não confirmou o código de acesso. Tente novamente.');
+        return;
+      }
+
+      const userRes = await fetch(DISCORD_USER_URL, {
+        headers: {
+          Authorization: `Bearer ${tokenData.access_token}`,
+          Accept: 'application/json',
+        },
+      });
+      const userData = await userRes.json().catch(() => null);
+      const profile = formatDiscordProfile(userData);
+      if (!userRes.ok || !profile) {
+        failCallback('Não foi possível obter os dados da sua conta Discord.');
+        return;
+      }
+
+      const uidKey = `discord:${profile.id}`;
+      const linkedNickKey = accountStore.googleLinks[uidKey];
+      const existingUser = linkedNickKey ? accountStore.users[linkedNickKey] : undefined;
+
+      if (existingUser) {
+        if (profile.email && existingUser.googleEmail !== profile.email) {
+          existingUser.googleEmail = profile.email;
+        }
+        if (isNickStaff(existingUser.nickKey)) {
+          purgeAdminFromRanking(existingUser.nickKey);
+        }
+        const rawToken = crypto.randomBytes(32).toString('hex');
+        accountStore.sessions[sha256Hex(rawToken)] = {
+          tokenHash: sha256Hex(rawToken),
+          nickKey: existingUser.nickKey,
+          expiresAt: Date.now() + SESSION_TTL_MS,
+        };
+        saveStore();
+
+        const userPayload = {
+          nick: existingUser.nick,
+          isAdmin: isNickAdmin(existingUser.nickKey),
+          isOwner: isNickOwner(existingUser.nickKey),
+          isSuperOwner: isSuperOwner(existingUser.nickKey),
+          googleEmail: existingUser.googleEmail ?? (profile.email || null),
+          hasGoogle: true,
+        };
+
+        if (stateRec.handoffId) {
+          const handoff = googleHandoffs.get(stateRec.handoffId);
+          if (handoff && handoff.status === 'pending') {
+            handoff.status = 'authenticated';
+            handoff.sessionToken = rawToken;
+            handoff.user = userPayload;
+          }
+          res.send(
+            renderDiscordCallbackHtml({
+              title: 'Discord conectado!',
+              message: `Você entrou como ${existingUser.nick}. Volte para o aplicativo Papa-Pau 3D — ele já vai entrar automaticamente.`,
+            }),
+          );
+          return;
+        }
+
+        const resultCode = crypto.randomBytes(24).toString('base64url');
+        pendingDiscordResults.set(resultCode, {
+          resultCode,
+          pollKey: stateRec.pollKey,
+          expiresAt: Date.now() + DISCORD_RESULT_TTL_MS,
+          payload: {
+            status: 'authenticated',
+            user: userPayload,
+            sessionToken: rawToken,
+          },
+        });
+
+        res.send(
+          renderDiscordCallbackHtml({
+            title: 'Discord conectado!',
+            message: 'Login concluído. Você já pode voltar para o Papa-Pau 3D.',
+            openerPayload: { type: 'DISCORD_OAUTH_RESULT', resultCode },
+          }),
+        );
+        return;
+      }
+
+      const discordToken = crypto.randomBytes(24).toString('base64url');
+      pendingDiscordProfiles.set(discordToken, {
+        uid: uidKey,
+        email: profile.email,
+        displayName: profile.displayName,
+        expiresAt: Date.now() + DISCORD_STATE_TTL_MS,
+      });
+
+      if (stateRec.handoffId) {
+        const handoff = googleHandoffs.get(stateRec.handoffId);
+        if (handoff && handoff.status === 'pending') {
+          handoff.status = 'needs_profile';
+          handoff.idToken = `discord:${discordToken}`;
+          handoff.google = {
+            uid: uidKey,
+            email: profile.email,
+            displayName: profile.displayName,
+            firestoreNick: null,
+            provider: 'discord',
+          };
+        }
+        res.send(
+          renderDiscordCallbackHtml({
+            title: 'Discord verificado!',
+            message: 'Volte para o Papa-Pau 3D para escolher seu Nick e Senha e entrar na arena.',
+          }),
+        );
+        return;
+      }
+
+      const resultCode = crypto.randomBytes(24).toString('base64url');
+      pendingDiscordResults.set(resultCode, {
+        resultCode,
+        pollKey: stateRec.pollKey,
+        expiresAt: Date.now() + DISCORD_RESULT_TTL_MS,
+        payload: {
+          status: 'needs_profile',
+          discordToken,
+          email: profile.email,
+          displayName: profile.displayName,
+        },
+      });
+
+      res.send(
+        renderDiscordCallbackHtml({
+          title: 'Discord conectado!',
+          message: 'Conta verificada. Volte para o Papa-Pau 3D para escolher seu Nick e Senha.',
+          openerPayload: { type: 'DISCORD_OAUTH_RESULT', resultCode },
+        }),
+      );
+    } catch {
+      failCallback('Erro ao se comunicar com o Discord. Tente novamente.');
+    }
+  });
+
+  app.post('/api/auth/discord/exchange', (req, res) => {
+    if (!verifyMutationRequest(req)) {
+      res.status(403).json({ error: 'Requisição bloqueada.' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    pruneDiscordMaps();
+
+    const resultCode = typeof req.body?.resultCode === 'string' ? req.body.resultCode.trim() : '';
+    const pollKey = typeof req.body?.pollKey === 'string' ? req.body.pollKey.trim() : '';
+
+    let matchedKey = '';
+    let matchedRec: DiscordResultRecord | undefined;
+    if (resultCode && pendingDiscordResults.has(resultCode)) {
+      matchedKey = resultCode;
+      matchedRec = pendingDiscordResults.get(resultCode);
+    } else if (pollKey) {
+      for (const [k, rec] of pendingDiscordResults.entries()) {
+        if (rec.pollKey === pollKey) {
+          matchedKey = k;
+          matchedRec = rec;
+          break;
+        }
+      }
+    }
+
+    if (!matchedRec) {
+      const stillPending =
+        Boolean(pollKey) &&
+        Array.from(pendingDiscordStates.values()).some((rec) => rec.pollKey === pollKey);
+      if (stillPending) {
+        res.json({ status: 'pending' });
+        return;
+      }
+      res.status(404).json({ error: 'Sessão de login com Discord expirada. Tente novamente.' });
+      return;
+    }
+
+    pendingDiscordResults.delete(matchedKey);
+    const payload = matchedRec.payload;
+    if (payload.status === 'error') {
+      res.status(400).json({ status: 'error', error: payload.message });
+      return;
+    }
+    if (payload.status === 'authenticated') {
+      setSessionCookie(req, res, payload.sessionToken);
+      res.json({
+        status: 'authenticated',
+        user: payload.user,
+        sessionToken: payload.sessionToken,
+      });
+      return;
+    }
+    res.json({
+      status: 'needs_profile',
+      discordToken: payload.discordToken,
+      discord: {
+        email: payload.email,
+        displayName: payload.displayName,
+        provider: 'discord',
+      },
     });
   });
 
@@ -1603,7 +2089,7 @@ async function startServer(): Promise<void> {
     const handoffId = crypto.randomBytes(24).toString('base64url');
     const rawProvider = req.body?.provider;
     const provider: ServerOAuthProvider =
-      rawProvider === 'github' || rawProvider === 'facebook' || rawProvider === 'twitter'
+      rawProvider === 'github' || rawProvider === 'facebook' || rawProvider === 'discord'
         ? rawProvider
         : 'google';
     const expiresAt = now + HANDOFF_TTL_MS;

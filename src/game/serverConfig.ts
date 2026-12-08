@@ -42,7 +42,7 @@ export function getServerBase(): string {
   return '';
 }
 
-export type OAuthProviderId = 'google' | 'github' | 'facebook' | 'twitter';
+export type OAuthProviderId = 'google' | 'github' | 'facebook' | 'discord';
 
 export function getGoogleHandoffLaunchUrl(
   handoffId: string,

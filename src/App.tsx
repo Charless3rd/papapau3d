@@ -41,6 +41,7 @@ import {
   type SocialOAuthProvider,
 } from './firebase';
 import { GoogleHandoffScreen } from './components/GoogleHandoffScreen';
+import { isTrustedOAuthMessageOrigin } from './utils/discordOAuth';
 import {
   GraphicsSettings,
   loadGraphicsSettings,
@@ -275,7 +276,7 @@ export default function App() {
   const [oauthHandoffProvider] = useState<SocialOAuthProvider>(() => {
     if (typeof window === 'undefined') return 'google';
     const raw = new URLSearchParams(window.location.search).get('provider');
-    return raw === 'github' || raw === 'facebook' || raw === 'twitter' ? raw : 'google';
+    return raw === 'github' || raw === 'facebook' || raw === 'discord' ? raw : 'google';
   });
   const [authChecked, setAuthChecked] = useState(false);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
@@ -286,6 +287,7 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [activeOAuthProvider, setActiveOAuthProvider] = useState<SocialOAuthProvider | null>(null);
+  const discordFlowCleanupRef = useRef<(() => void) | null>(null);
   const [googleHandoffSession, setGoogleHandoffSession] = useState<{
     handoffId: string;
     launchUrl: string;
@@ -295,6 +297,7 @@ export default function App() {
   const [pendingGoogleAuth, setPendingGoogleAuth] = useState<{
     uid: string;
     idToken: string;
+    discordToken?: string;
     email: string;
     displayName: string;
     provider: SocialOAuthProvider;
@@ -861,7 +864,7 @@ export default function App() {
           .slice(0, 18);
         const rawProvider = data.google?.provider;
         const resolvedProvider: SocialOAuthProvider =
-          rawProvider === 'github' || rawProvider === 'facebook' || rawProvider === 'twitter'
+          rawProvider === 'github' || rawProvider === 'facebook' || rawProvider === 'discord'
             ? rawProvider
             : 'google';
         setAuthNick((prev) => savedFirestoreNick || prev.trim() || rawDisplay);
@@ -986,15 +989,18 @@ export default function App() {
             .trim()
             .slice(0, 18);
           const resolvedProvider: SocialOAuthProvider =
-            g.provider === 'github' || g.provider === 'facebook' || g.provider === 'twitter'
+            g.provider === 'github' || g.provider === 'facebook' || g.provider === 'discord'
               ? g.provider
               : 'google';
+          const isDiscordHandoff =
+            resolvedProvider === 'discord' && data.idToken.startsWith('discord:');
           setGoogleHandoffSession(null);
           setAuthNick((prev) => fsNick || prev.trim() || rawDisplay);
           setAuthPassword('');
           setPendingGoogleAuth({
             uid: g.uid || '',
-            idToken: data.idToken,
+            idToken: isDiscordHandoff ? '' : data.idToken,
+            ...(isDiscordHandoff ? { discordToken: data.idToken.slice('discord:'.length) } : {}),
             email: g.email || '',
             displayName: rawDisplay,
             provider: resolvedProvider,
@@ -1027,11 +1033,152 @@ export default function App() {
     };
   }, [googleHandoffSession, applyAuthenticatedUser]);
 
+  useEffect(() => {
+    return () => {
+      discordFlowCleanupRef.current?.();
+      discordFlowCleanupRef.current = null;
+    };
+  }, []);
+
   const OAUTH_LABELS: Record<SocialOAuthProvider, string> = {
     google: 'Google',
     github: 'GitHub',
     facebook: 'Facebook',
-    twitter: 'X (Twitter)',
+    discord: 'Discord',
+  };
+
+  const startDiscordPopupSignIn = async () => {
+    discordFlowCleanupRef.current?.();
+    discordFlowCleanupRef.current = null;
+
+    const urlRes = await fetch(
+      `${getServerBase()}/api/auth/discord/url?origin=${encodeURIComponent(window.location.origin)}`,
+      { cache: 'no-store' },
+    );
+    const urlData = await urlRes.json().catch(() => ({}));
+    if (!urlRes.ok || typeof urlData.url !== 'string' || !urlData.url) {
+      setAuthError(urlData.error || 'Não foi possível iniciar o login com Discord.');
+      setActiveOAuthProvider(null);
+      return;
+    }
+
+    const popup = window.open(
+      urlData.url,
+      'discord_oauth_popup',
+      'width=540,height=720,scrollbars=yes',
+    );
+    if (!popup) {
+      setAuthError('O navegador bloqueou o pop-up (Discord). Permita pop-ups para continuar.');
+      setActiveOAuthProvider(null);
+      return;
+    }
+
+    const pollKey = typeof urlData.pollKey === 'string' ? urlData.pollKey : '';
+    let settled = false;
+    let inFlight = false;
+    let closedAt: number | null = null;
+    let pollTimer = 0;
+
+    const cleanup = () => {
+      window.removeEventListener('message', onMessage);
+      if (pollTimer) {
+        window.clearInterval(pollTimer);
+        pollTimer = 0;
+      }
+      if (discordFlowCleanupRef.current === cleanup) {
+        discordFlowCleanupRef.current = null;
+      }
+    };
+    discordFlowCleanupRef.current = cleanup;
+
+    const tryExchange = async (params: { resultCode?: string; pollKey?: string }) => {
+      if (settled || inFlight) return;
+      inFlight = true;
+      try {
+        const res = await fetch(`${getServerBase()}/api/auth/discord/exchange`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          body: JSON.stringify(params),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (settled) return;
+
+        if (data.status === 'pending') {
+          return;
+        }
+
+        settled = true;
+        cleanup();
+        setActiveOAuthProvider(null);
+
+        if (!res.ok || data.status === 'error') {
+          setAuthError(data.error || 'Não foi possível conectar com a conta Discord.');
+          return;
+        }
+
+        if (data.status === 'authenticated' && data.user) {
+          applyAuthenticatedUser(data.user as AuthUser, data.sessionToken);
+          return;
+        }
+
+        if (data.status === 'needs_profile' && data.discordToken) {
+          const rawDisplay = (data.discord?.displayName || '')
+            .replace(/[\r\n\t<>]/g, '')
+            .trim()
+            .slice(0, 18);
+          setAuthNick((prev) => prev.trim() || rawDisplay);
+          setAuthPassword('');
+          setPendingGoogleAuth({
+            uid: '',
+            idToken: '',
+            discordToken: data.discordToken,
+            email: data.discord?.email || '',
+            displayName: rawDisplay,
+            provider: 'discord',
+          });
+        }
+      } catch {
+        // Retry on next poll tick if transient
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const onMessage = (event: MessageEvent) => {
+      if (settled) return;
+      if (!isTrustedOAuthMessageOrigin(event.origin, window.location.origin, getServerBase())) {
+        return;
+      }
+      if (event.data?.type === 'DISCORD_OAUTH_RESULT' && typeof event.data.resultCode === 'string') {
+        void tryExchange({ resultCode: event.data.resultCode });
+      }
+    };
+
+    window.addEventListener('message', onMessage);
+    pollTimer = window.setInterval(() => {
+      if (settled) return;
+      if (popup.closed) {
+        if (closedAt === null) {
+          closedAt = Date.now();
+          if (pollKey) void tryExchange({ pollKey });
+          return;
+        }
+        if (Date.now() - closedAt > 1400 && !inFlight) {
+          settled = true;
+          cleanup();
+          setActiveOAuthProvider(null);
+          setAuthError('Login com Discord cancelado.');
+          return;
+        }
+      }
+      if (pollKey) {
+        void tryExchange({ pollKey });
+      }
+    }, 850);
   };
 
   const handleOAuthSignIn = async (provider: SocialOAuthProvider) => {
@@ -1039,7 +1186,17 @@ export default function App() {
     const label = OAUTH_LABELS[provider];
     setActiveOAuthProvider(provider);
     setAuthError(null);
+    let keepSpinnerActive = false;
     try {
+      if (provider === 'discord') {
+        if (isEmbeddedAppShell()) {
+          await startExternalBrowserGoogleHandoff('discord');
+          return;
+        }
+        keepSpinnerActive = true;
+        await startDiscordPopupSignIn();
+        return;
+      }
       if (provider === 'google' && isNativeAndroidGoogleAuthAvailable()) {
         try {
           const { user: fbUser, idToken } = await signInWithNativeAndroidGoogle();
@@ -1069,6 +1226,7 @@ export default function App() {
       const { user: fbUser, idToken } = await signInWithOAuthPopup(provider);
       await completeGoogleServerAuth(fbUser, idToken);
     } catch (err) {
+      keepSpinnerActive = false;
       const code = (err as { code?: string })?.code || '';
       const message = err instanceof Error ? err.message : '';
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
@@ -1094,7 +1252,7 @@ export default function App() {
           } catch {
             setAuthError(`Não foi possível abrir o navegador para o login com ${label}.`);
           }
-        } else {
+        } else if (provider !== 'discord') {
           try {
             await signInWithOAuthRedirect(provider);
             return;
@@ -1111,7 +1269,9 @@ export default function App() {
         );
       }
     } finally {
-      setActiveOAuthProvider(null);
+      if (!keepSpinnerActive) {
+        setActiveOAuthProvider(null);
+      }
     }
   };
 
@@ -1139,7 +1299,9 @@ export default function App() {
           'X-Requested-With': 'XMLHttpRequest',
         },
         body: JSON.stringify({
-          idToken: pendingGoogleAuth.idToken,
+          ...(pendingGoogleAuth.discordToken
+            ? { discordToken: pendingGoogleAuth.discordToken }
+            : { idToken: pendingGoogleAuth.idToken }),
           nick,
           password: authPassword,
         }),
@@ -1779,9 +1941,9 @@ export default function App() {
                         <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0 fill-[#1877F2]" aria-hidden="true">
                           <path d="M22.675 0H1.325C.593 0 0 .593 0 1.325v21.351C0 23.407.593 24 1.325 24H12.82v-9.294H9.692v-3.622h3.128V8.413c0-3.1 1.893-4.788 4.659-4.788 1.325 0 2.463.099 2.795.143v3.24l-1.918.001c-1.504 0-1.795.715-1.795 1.763v2.313h3.587l-.467 3.622h-3.12V24h6.116c.73 0 1.323-.593 1.323-1.325V1.325C24 .593 23.407 0 22.675 0Z" />
                         </svg>
-                      ) : pendingGoogleAuth.provider === 'twitter' ? (
-                        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 shrink-0 fill-white" aria-hidden="true">
-                          <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                      ) : pendingGoogleAuth.provider === 'discord' ? (
+                        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0 fill-[#5865F2]" aria-hidden="true">
+                          <path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.1 13.1 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.3 12.3 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03ZM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418Zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418Z" />
                         </svg>
                       ) : (
                         <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
@@ -1986,19 +2148,19 @@ export default function App() {
 
                       <button
                         type="button"
-                        onClick={() => handleOAuthSignIn('twitter')}
+                        onClick={() => handleOAuthSignIn('discord')}
                         disabled={
                           activeOAuthProvider !== null || authBusy || !hasRemoteServerConfigured()
                         }
-                        aria-label="Entrar com X (Twitter)"
-                        title="Entrar com X (Twitter)"
-                        className="w-full h-10 [@media(max-height:520px)]:h-9 bg-black hover:bg-zinc-900 border border-white/20 text-white rounded-xl shadow transition active:scale-[0.97] cursor-pointer disabled:opacity-60 flex items-center justify-center"
+                        aria-label="Entrar com Discord"
+                        title="Entrar com Discord"
+                        className="w-full h-10 [@media(max-height:520px)]:h-9 bg-[#5865F2] hover:bg-[#4752C4] text-white rounded-xl shadow transition active:scale-[0.97] cursor-pointer disabled:opacity-60 flex items-center justify-center"
                       >
-                        {activeOAuthProvider === 'twitter' ? (
+                        {activeOAuthProvider === 'discord' ? (
                           <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
                         ) : (
-                          <svg viewBox="0 0 24 24" className="w-[18px] h-[18px] shrink-0 fill-current" aria-hidden="true">
-                            <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                          <svg viewBox="0 0 24 24" className="w-5 h-5 shrink-0 fill-current" aria-hidden="true">
+                            <path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.1 13.1 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.3 12.3 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03ZM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418Zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418Z" />
                           </svg>
                         )}
                       </button>

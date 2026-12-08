@@ -10,7 +10,6 @@ import {
   signInWithPopup,
   signInWithRedirect,
   signOut,
-  TwitterAuthProvider,
   type AuthProvider,
   type User,
 } from 'firebase/auth';
@@ -34,7 +33,6 @@ export const githubProvider = new GithubAuthProvider();
 githubProvider.addScope('user:email');
 export const facebookProvider = new FacebookAuthProvider();
 facebookProvider.addScope('email');
-export const twitterProvider = new TwitterAuthProvider();
 
 export enum OperationType {
   CREATE = 'create',
@@ -145,16 +143,14 @@ export async function signInWithNativeAndroidGoogle(): Promise<{ user: User; idT
   return { user: cred.user, idToken };
 }
 
-export type SocialOAuthProvider = 'google' | 'github' | 'facebook' | 'twitter';
+export type SocialOAuthProvider = 'google' | 'github' | 'facebook' | 'discord';
 
-function getFirebaseAuthProvider(provider: SocialOAuthProvider): AuthProvider {
+function getFirebaseAuthProvider(provider: Exclude<SocialOAuthProvider, 'discord'>): AuthProvider {
   switch (provider) {
     case 'github':
       return githubProvider;
     case 'facebook':
       return facebookProvider;
-    case 'twitter':
-      return twitterProvider;
     case 'google':
     default:
       return googleProvider;
@@ -162,14 +158,16 @@ function getFirebaseAuthProvider(provider: SocialOAuthProvider): AuthProvider {
 }
 
 export async function signInWithOAuthPopup(
-  provider: SocialOAuthProvider,
+  provider: Exclude<SocialOAuthProvider, 'discord'>,
 ): Promise<{ user: User; idToken: string }> {
   const cred = await signInWithPopup(auth, getFirebaseAuthProvider(provider));
   const idToken = await cred.user.getIdToken();
   return { user: cred.user, idToken };
 }
 
-export async function signInWithOAuthRedirect(provider: SocialOAuthProvider): Promise<void> {
+export async function signInWithOAuthRedirect(
+  provider: Exclude<SocialOAuthProvider, 'discord'>,
+): Promise<void> {
   await signInWithRedirect(auth, getFirebaseAuthProvider(provider));
 }
 
