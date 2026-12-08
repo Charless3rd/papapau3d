@@ -24,12 +24,14 @@ import {
   ChevronRight,
   Crosshair,
   Crown,
+  ExternalLink,
   Eye,
   Flame,
   Gamepad2,
   Gauge,
   Globe,
   Keyboard,
+  Loader2,
   Lock,
   Megaphone,
   Monitor,
@@ -48,6 +50,7 @@ import {
   Sparkles,
   Sun,
   Trophy,
+  UserCheck,
   UserPlus,
   Users,
   Volume2,
@@ -73,7 +76,13 @@ import {
   RenderDistancePreset,
   TouchControlsMode,
 } from '../game/settings';
-import { getServerBase, isDesktopElectronApp, isNativeCapacitorApp } from '../game/serverConfig';
+import {
+  getServerBase,
+  hasRemoteServerConfigured,
+  isDesktopElectronApp,
+  isNativeCapacitorApp,
+  type OAuthProviderId,
+} from '../game/serverConfig';
 import {
   ADMIN_MP_OPTIONS,
   ADMIN_SOLO_OPTIONS,
@@ -88,6 +97,7 @@ import {
   ADMIN_ABUSE_CATEGORIES,
   ADMIN_ABUSE_EVENTS,
   ALL_SKINS_WITH_OWNER,
+  type AuthUser,
   buildCustomSkinDef,
   CAMERA_MODE_META,
   CAMERA_MODE_ORDER,
@@ -5127,13 +5137,27 @@ export const AdminAbuseModal: React.FC<AdminAbuseModalProps> = ({
   );
 };
 
-type SettingsTab = 'graphics' | 'camera' | 'controls' | 'keybinds' | 'audio' | 'hud';
+type SettingsTab = 'graphics' | 'camera' | 'controls' | 'keybinds' | 'audio' | 'hud' | 'account';
 
 interface SettingsModalProps {
   settings: GraphicsSettings;
   cameraMode?: CameraMode;
   muted: boolean;
   musicOn: boolean;
+  authUser?: AuthUser | null;
+  initialTab?: SettingsTab;
+  linkingProvider?: OAuthProviderId | null;
+  accountLinkFeedback?: { type: 'ok' | 'error'; text: string } | null;
+  linkHandoffSession?: {
+    handoffId: string;
+    launchUrl: string;
+    isDesktop: boolean;
+    provider: OAuthProviderId;
+  } | null;
+  onOpenLinkHandoff?: (launchUrl: string, isDesktop: boolean) => void;
+  onCancelLinkHandoff?: () => void;
+  onLinkProvider?: (provider: OAuthProviderId) => void;
+  onUnlinkProvider?: (provider: OAuthProviderId) => void;
   onUpdateSettings: (next: GraphicsSettings) => void;
   onSelectCameraMode?: (mode: CameraMode) => void;
   onToggleMute: () => void;
@@ -5141,11 +5165,96 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
+const ACCOUNT_PROVIDER_CARDS: Array<{
+  id: OAuthProviderId;
+  label: string;
+  btnClass: string;
+  badgeClass: string;
+}> = [
+  {
+    id: 'google',
+    label: 'Google',
+    btnClass: 'bg-white hover:bg-zinc-100 text-zinc-900 border-white/20',
+    badgeClass: 'bg-white text-zinc-900',
+  },
+  {
+    id: 'github',
+    label: 'GitHub',
+    btnClass: 'bg-zinc-800 hover:bg-zinc-700 text-white border-white/15',
+    badgeClass: 'bg-zinc-800 text-white border border-white/15',
+  },
+  {
+    id: 'facebook',
+    label: 'Facebook',
+    btnClass: 'bg-[#1877F2] hover:bg-[#166fe5] text-white border-[#1877F2]/60',
+    badgeClass: 'bg-[#1877F2] text-white',
+  },
+  {
+    id: 'discord',
+    label: 'Discord',
+    btnClass: 'bg-[#5865F2] hover:bg-[#4752C4] text-white border-[#5865F2]/60',
+    badgeClass: 'bg-[#5865F2] text-white',
+  },
+];
+
+function AccountProviderIcon({ provider }: { provider: OAuthProviderId }) {
+  if (provider === 'github') {
+    return (
+      <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0 fill-current" aria-hidden="true">
+        <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.19-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
+      </svg>
+    );
+  }
+  if (provider === 'facebook') {
+    return (
+      <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0 fill-current" aria-hidden="true">
+        <path d="M22.675 0H1.325C.593 0 0 .593 0 1.325v21.351C0 23.407.593 24 1.325 24H12.82v-9.294H9.692v-3.622h3.128V8.413c0-3.1 1.893-4.788 4.659-4.788 1.325 0 2.463.099 2.795.143v3.24l-1.918.001c-1.504 0-1.795.715-1.795 1.763v2.313h3.587l-.467 3.622h-3.12V24h6.116c.73 0 1.323-.593 1.323-1.325V1.325C24 .593 23.407 0 22.675 0Z" />
+      </svg>
+    );
+  }
+  if (provider === 'discord') {
+    return (
+      <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0 fill-current" aria-hidden="true">
+        <path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.1 13.1 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.3 12.3 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03ZM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418Zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418Z" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+      />
+    </svg>
+  );
+}
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   cameraMode = 'gta_medium',
   muted,
   musicOn,
+  authUser = null,
+  initialTab = 'graphics',
+  linkingProvider = null,
+  accountLinkFeedback = null,
+  linkHandoffSession = null,
+  onOpenLinkHandoff,
+  onCancelLinkHandoff,
+  onLinkProvider,
+  onUnlinkProvider,
   onUpdateSettings,
   onSelectCameraMode,
   onToggleMute,
@@ -5153,10 +5262,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
 }) => {
   const isMobile = isMobileHardware();
-  const [activeTab, setActiveTab] = useState<SettingsTab>('graphics');
+  const [activeTab, setActiveTab] = useState<SettingsTab>(
+    initialTab === 'account' && authUser ? 'account' : initialTab,
+  );
   const [updateCheckStatus, setUpdateCheckStatus] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [listeningKeybind, setListeningKeybind] = useState<KeybindActionId | null>(null);
+
+  useEffect(() => {
+    if (!authUser && activeTab === 'account') {
+      setActiveTab('graphics');
+    }
+  }, [authUser, activeTab]);
+
+  useEffect(() => {
+    if (initialTab === 'account' && authUser) {
+      setActiveTab('account');
+    }
+  }, [initialTab, authUser]);
 
   useEffect(() => {
     if (!listeningKeybind) return;
@@ -5283,7 +5406,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     { id: 'keybinds', label: 'Teclas', icon: <Keyboard className="w-3.5 h-3.5" /> },
     { id: 'audio', label: 'Áudio', icon: <Volume2 className="w-3.5 h-3.5" /> },
     { id: 'hud', label: 'HUD & Sistema', icon: <Eye className="w-3.5 h-3.5" /> },
+    ...(authUser
+      ? [{ id: 'account' as SettingsTab, label: 'Conta', icon: <UserCheck className="w-3.5 h-3.5" /> }]
+      : []),
   ];
+
+  const linkedProviders = authUser?.linkedProviders ?? {};
+  const linkedCount = ACCOUNT_PROVIDER_CARDS.filter((p) => Boolean(linkedProviders[p.id])).length;
 
   const previewCrosshairColor =
     settings.crosshairColor === 'weapon' ? '#facc15' : settings.crosshairColor;
@@ -5292,7 +5421,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div className="fixed inset-0 bg-zinc-950/76 backdrop-blur-md flex items-center justify-center p-2.5 [@media(min-width:640px)_and_(min-height:521px)]:p-4 [@media(max-height:520px)]:p-1.5 z-40">
-      <div className="max-w-2xl [@media(max-height:520px)]:max-w-3xl w-full max-h-[92dvh] [@media(max-height:520px)]:max-h-[96dvh] flex flex-col theme-surface backdrop-blur-2xl border border-emerald-400/45 rounded-2xl p-4 [@media(min-width:640px)_and_(min-height:521px)]:p-6 [@media(max-height:520px)]:p-2.5 text-white shadow-2xl">
+      <div className="max-w-3xl w-full max-h-[92dvh] [@media(max-height:520px)]:max-h-[96dvh] flex flex-col theme-surface backdrop-blur-2xl border border-emerald-400/45 rounded-2xl p-4 [@media(min-width:640px)_and_(min-height:521px)]:p-6 [@media(max-height:520px)]:p-2.5 text-white shadow-2xl">
         {/* Header */}
         <div className="flex justify-between items-center gap-3 mb-3 [@media(max-height:520px)]:mb-1.5 shrink-0">
           <div className="flex items-center gap-2.5 [@media(max-height:520px)]:gap-2 min-w-0">
@@ -5328,7 +5457,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Category Tabs */}
-        <div className="flex flex-nowrap [@media(max-height:520px)]:flex-wrap gap-1.5 [@media(max-height:520px)]:gap-1 overflow-x-auto [@media(max-height:520px)]:overflow-visible pb-2 [@media(max-height:520px)]:pb-1.5 mb-3 [@media(max-height:520px)]:mb-2 border-b border-zinc-800 shrink-0">
+        <div className="flex flex-nowrap [@media(min-width:640px)]:flex-wrap [@media(max-height:520px)]:flex-wrap gap-1.5 [@media(max-height:520px)]:gap-1 overflow-x-auto [@media(min-width:640px)]:overflow-visible [@media(max-height:520px)]:overflow-visible pb-2 [@media(max-height:520px)]:pb-1.5 mb-3 [@media(max-height:520px)]:mb-2 border-b border-zinc-800 shrink-0">
           {tabItems.map((tab) => {
             const active = activeTab === tab.id;
             return (
@@ -5336,7 +5465,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-3 py-1.5 [@media(max-height:520px)]:px-2 [@media(max-height:520px)]:py-1 rounded-xl [@media(max-height:520px)]:rounded-lg text-xs [@media(max-height:520px)]:text-[11px] font-game flex items-center gap-1.5 [@media(max-height:520px)]:gap-1 whitespace-nowrap border transition cursor-pointer ${
+                className={`px-2.5 py-1.5 [@media(max-height:520px)]:px-2 [@media(max-height:520px)]:py-1 rounded-xl [@media(max-height:520px)]:rounded-lg text-xs [@media(max-height:520px)]:text-[11px] font-game flex items-center gap-1.5 [@media(max-height:520px)]:gap-1 whitespace-nowrap border transition cursor-pointer ${
                   active
                     ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 shadow-sm'
                     : 'bg-zinc-900/75 border-zinc-700/70 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800'
@@ -6749,6 +6878,164 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
               </div>
             </>
+          )}
+
+          {activeTab === 'account' && authUser && (
+            <div className="space-y-3 [@media(max-height:520px)]:space-y-2">
+              <div className="theme-card border border-emerald-400/35 rounded-2xl p-3.5 [@media(max-height:520px)]:p-2 flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 [@media(max-height:520px)]:w-8 [@media(max-height:520px)]:h-8 rounded-xl bg-emerald-500/15 border border-emerald-400/45 flex items-center justify-center text-emerald-300 shrink-0">
+                    <UserCheck className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs sm:text-sm font-game text-white truncate">
+                      Conta: <span className="text-amber-300">{authUser.nick}</span>
+                    </div>
+                    <div className="text-[11px] [@media(max-height:520px)]:text-[10px] text-zinc-400 leading-snug truncate">
+                      Nick e Senha ativos · Entre com qualquer método vinculado abaixo
+                    </div>
+                  </div>
+                </div>
+                <span
+                  className={`shrink-0 px-2.5 py-1 rounded-xl text-[11px] font-game font-bold border whitespace-nowrap ${
+                    linkedCount > 0
+                      ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                      : 'bg-zinc-900 border-zinc-700 text-zinc-300'
+                  }`}
+                >
+                  {linkedCount} / 4 vinculados
+                </span>
+              </div>
+
+              {accountLinkFeedback && (
+                <div
+                  className={`rounded-xl border px-3 py-2 [@media(max-height:520px)]:py-1.5 text-xs font-semibold flex items-center gap-2 ${
+                    accountLinkFeedback.type === 'ok'
+                      ? 'bg-emerald-950/60 border-emerald-400/60 text-emerald-200'
+                      : 'bg-red-950/60 border-red-400/60 text-red-200'
+                  }`}
+                >
+                  {accountLinkFeedback.type === 'ok' ? (
+                    <Check className="w-4 h-4 text-emerald-300 shrink-0" />
+                  ) : (
+                    <X className="w-4 h-4 text-red-300 shrink-0" />
+                  )}
+                  <span className="min-w-0">{accountLinkFeedback.text}</span>
+                </div>
+              )}
+
+              {linkHandoffSession && (
+                <div className="bg-zinc-950/90 border border-amber-400/45 rounded-xl p-3 space-y-2 text-center">
+                  <div className="flex items-center justify-center gap-2 text-amber-300 font-game text-xs sm:text-sm">
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    <span>
+                      Aguardando vinculação com{' '}
+                      {ACCOUNT_PROVIDER_CARDS.find((p) => p.id === linkHandoffSession.provider)?.label ||
+                        linkHandoffSession.provider}{' '}
+                      no navegador...
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-zinc-300 leading-snug">
+                    Autorize no navegador que abriu e volte para esta tela para concluir automaticamente.
+                  </p>
+                  <div className="flex items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenLinkHandoff?.(linkHandoffSession.launchUrl, linkHandoffSession.isDesktop)
+                      }
+                      className="inline-flex items-center gap-1.5 bg-white hover:bg-zinc-100 text-zinc-900 font-semibold text-xs py-1.5 px-3 rounded-lg shadow transition cursor-pointer"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Abrir navegador</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onCancelLinkHandoff?.()}
+                      className="bg-zinc-800 hover:bg-zinc-700 border border-white/10 text-zinc-300 text-xs font-semibold py-1.5 px-3 rounded-lg cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {!hasRemoteServerConfigured() && (
+                <div className="bg-amber-950/50 border border-amber-400/50 rounded-xl px-3 py-2 text-[11px] text-amber-200">
+                  Conecte-se ao servidor online para vincular ou desvincular outros modos de login.
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 [@media(max-height:520px)]:gap-2">
+                {ACCOUNT_PROVIDER_CARDS.map((card) => {
+                  const linkedLabel = linkedProviders[card.id];
+                  const isLinked = Boolean(linkedLabel);
+                  const isBusy = linkingProvider === card.id;
+                  const disabled = linkingProvider !== null || !hasRemoteServerConfigured();
+
+                  return (
+                    <div
+                      key={card.id}
+                      className={`theme-card border rounded-2xl p-3 [@media(max-height:520px)]:p-2 flex items-center justify-between gap-2.5 transition ${
+                        isLinked ? 'border-emerald-400/50 bg-emerald-950/20' : 'border-zinc-800'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div
+                          className={`w-9 h-9 [@media(max-height:520px)]:w-8 [@media(max-height:520px)]:h-8 rounded-xl flex items-center justify-center shrink-0 shadow-sm ${card.badgeClass}`}
+                        >
+                          <AccountProviderIcon provider={card.id} />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-game text-sm text-white">{card.label}</span>
+                            <span
+                              className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md border ${
+                                isLinked
+                                  ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                                  : 'bg-zinc-900 border-zinc-700 text-zinc-400'
+                              }`}
+                            >
+                              {isLinked ? 'Vinculada' : 'Livre'}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-zinc-400 truncate mt-0.5">
+                            {isLinked ? linkedLabel : `Login via ${card.label}`}
+                          </div>
+                        </div>
+                      </div>
+
+                      {isLinked ? (
+                        <button
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => onUnlinkProvider?.(card.id)}
+                          className="shrink-0 px-2.5 py-1.5 rounded-xl bg-zinc-900 hover:bg-red-950/60 border border-zinc-700 hover:border-red-400/60 text-zinc-300 hover:text-red-200 font-game text-[11px] font-bold transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          {isBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          <span>Desvincular</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => onLinkProvider?.(card.id)}
+                          className={`shrink-0 px-3 py-1.5 rounded-xl border font-game text-[11px] font-bold transition active:scale-95 cursor-pointer disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap shadow-sm ${card.btnClass}`}
+                        >
+                          {isBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          <span>Vincular</span>
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="text-[10px] text-zinc-400 leading-relaxed px-1">
+                Seu login principal por <span className="text-zinc-200 font-semibold">Nick + Senha</span>{' '}
+                continua funcionando normalmente mesmo se você desvincular qualquer método social.
+              </div>
+            </div>
           )}
         </div>
 

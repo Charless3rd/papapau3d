@@ -92,6 +92,13 @@ import {
 
 const SKIN_STORAGE_KEY = 'papapau3d_skin_v1';
 
+const OAUTH_LABELS: Record<SocialOAuthProvider, string> = {
+  google: 'Google',
+  github: 'GitHub',
+  facebook: 'Facebook',
+  discord: 'Discord',
+};
+
 const INITIAL_HUD: HudSnapshot = {
   status: 'MENU',
   phase: 1,
@@ -287,12 +294,19 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [activeOAuthProvider, setActiveOAuthProvider] = useState<SocialOAuthProvider | null>(null);
+  const [linkingProvider, setLinkingProvider] = useState<SocialOAuthProvider | null>(null);
+  const [accountLinkFeedback, setAccountLinkFeedback] = useState<{
+    type: 'ok' | 'error';
+    text: string;
+  } | null>(null);
+  const [settingsOpenOnAccountTab, setSettingsOpenOnAccountTab] = useState(false);
   const discordFlowCleanupRef = useRef<(() => void) | null>(null);
   const [googleHandoffSession, setGoogleHandoffSession] = useState<{
     handoffId: string;
     launchUrl: string;
     isDesktop: boolean;
     provider: SocialOAuthProvider;
+    mode: 'login' | 'link';
   } | null>(null);
   const [pendingGoogleAuth, setPendingGoogleAuth] = useState<{
     uid: string;
@@ -881,12 +895,95 @@ export default function App() {
     [applyAuthenticatedUser],
   );
 
+  const submitAccountLink = useCallback(
+    async (
+      providerHint: SocialOAuthProvider,
+      payload: { idToken?: string; discordToken?: string; fbUid?: string; fbEmail?: string | null },
+    ): Promise<boolean> => {
+      try {
+        const res = await fetch(`${getServerBase()}/api/auth/link`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: getAuthHeaders({
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          }),
+          body: JSON.stringify({
+            ...(payload.discordToken
+              ? { discordToken: payload.discordToken }
+              : { idToken: payload.idToken }),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.user) {
+          setAccountLinkFeedback({
+            type: 'error',
+            text: data.error || `Não foi possível vincular sua conta ${OAUTH_LABELS[providerHint]}.`,
+          });
+          return false;
+        }
+        const updatedUser = data.user as AuthUser;
+        const resolvedProvider: SocialOAuthProvider =
+          data.provider === 'github' ||
+          data.provider === 'facebook' ||
+          data.provider === 'discord' ||
+          data.provider === 'google'
+            ? data.provider
+            : providerHint;
+        if (payload.fbUid && payload.fbEmail && isCurrentVerifiedFirebaseUser(payload.fbUid)) {
+          void upsertUserAccountDoc(payload.fbUid, updatedUser.nick, payload.fbEmail).catch(
+            () => {},
+          );
+        }
+        setAuthUser(updatedUser);
+        setAccountLinkFeedback({
+          type: 'ok',
+          text: `Conta ${OAUTH_LABELS[resolvedProvider]} vinculada ao nick ${updatedUser.nick}!`,
+        });
+        return true;
+      } catch {
+        setAccountLinkFeedback({
+          type: 'error',
+          text: 'Erro de conexão com o servidor ao vincular a conta.',
+        });
+        return false;
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     if (googleHandoffParam || isEmbeddedAppShell() || !hasRemoteServerConfigured()) return;
     let cancelled = false;
     void getGoogleRedirectResult()
       .then(async (res) => {
         if (!res || cancelled) return;
+        let pendingLinkProvider: SocialOAuthProvider | null = null;
+        try {
+          const raw = window.sessionStorage.getItem('papapau_pending_link_provider');
+          window.sessionStorage.removeItem('papapau_pending_link_provider');
+          if (raw === 'google' || raw === 'github' || raw === 'facebook') {
+            pendingLinkProvider = raw;
+          }
+        } catch {
+          // Ignore storage issues
+        }
+        if (pendingLinkProvider) {
+          setSettingsOpenOnAccountTab(true);
+          setShowSettings(true);
+          setLinkingProvider(pendingLinkProvider);
+          setAccountLinkFeedback(null);
+          try {
+            await submitAccountLink(pendingLinkProvider, {
+              idToken: res.idToken,
+              fbUid: res.user.uid,
+              fbEmail: res.user.email,
+            });
+          } finally {
+            if (!cancelled) setLinkingProvider(null);
+          }
+          return;
+        }
         setActiveOAuthProvider('google');
         setAuthError(null);
         try {
@@ -901,7 +998,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [googleHandoffParam, completeGoogleServerAuth]);
+  }, [googleHandoffParam, completeGoogleServerAuth, submitAccountLink]);
 
   const openExternalHandoffBrowser = useCallback((launchUrl: string, isDesktop: boolean) => {
     if (isDesktop) {
@@ -912,7 +1009,7 @@ export default function App() {
   }, []);
 
   const startExternalBrowserGoogleHandoff = useCallback(
-    async (provider: SocialOAuthProvider = 'google') => {
+    async (provider: SocialOAuthProvider = 'google', mode: 'login' | 'link' = 'login') => {
       const res = await fetch(`${getServerBase()}/api/auth/google/handoff/start`, {
         method: 'POST',
         credentials: 'include',
@@ -920,12 +1017,21 @@ export default function App() {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
         },
-        body: JSON.stringify({ provider }),
+        body: JSON.stringify({ provider, mode }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || typeof data.handoffId !== 'string' || !data.handoffId) {
-        setAuthError(data.error || 'Não foi possível iniciar o login no navegador.');
-        return;
+        const msg =
+          data.error ||
+          (mode === 'link'
+            ? 'Não foi possível iniciar a vinculação no navegador.'
+            : 'Não foi possível iniciar o login no navegador.');
+        if (mode === 'link') {
+          setAccountLinkFeedback({ type: 'error', text: msg });
+        } else {
+          setAuthError(msg);
+        }
+        return false;
       }
       const launchUrl = getGoogleHandoffLaunchUrl(data.handoffId, provider);
       const isDesktop = isDesktopElectronApp();
@@ -934,8 +1040,10 @@ export default function App() {
         launchUrl,
         isDesktop,
         provider,
+        mode,
       });
       openExternalHandoffBrowser(launchUrl, isDesktop);
+      return true;
     },
     [openExternalHandoffBrowser],
   );
@@ -962,12 +1070,21 @@ export default function App() {
         if (cancelled) return;
 
         if (res.status === 404 || data.status === 'expired') {
+          const wasLinkMode = googleHandoffSession.mode === 'link';
           setGoogleHandoffSession(null);
-          setAuthError(data.error || 'Tempo esgotado no navegador. Tente entrar novamente.');
+          if (wasLinkMode) {
+            setLinkingProvider(null);
+            setAccountLinkFeedback({
+              type: 'error',
+              text: data.error || 'Tempo esgotado no navegador. Tente vincular novamente.',
+            });
+          } else {
+            setAuthError(data.error || 'Tempo esgotado no navegador. Tente entrar novamente.');
+          }
           return;
         }
 
-        if (data.status === 'authenticated' && data.user) {
+        if (data.status === 'authenticated' && data.user && googleHandoffSession.mode !== 'link') {
           applyAuthenticatedUser(data.user as AuthUser, data.sessionToken);
           return;
         }
@@ -994,6 +1111,23 @@ export default function App() {
               : 'google';
           const isDiscordHandoff =
             resolvedProvider === 'discord' && data.idToken.startsWith('discord:');
+
+          if (googleHandoffSession.mode === 'link') {
+            setGoogleHandoffSession(null);
+            try {
+              await submitAccountLink(resolvedProvider, {
+                ...(isDiscordHandoff
+                  ? { discordToken: data.idToken.slice('discord:'.length) }
+                  : { idToken: data.idToken }),
+                fbUid: g.uid || '',
+                fbEmail: g.email || '',
+              });
+            } finally {
+              if (!cancelled) setLinkingProvider(null);
+            }
+            return;
+          }
+
           setGoogleHandoffSession(null);
           setAuthNick((prev) => fsNick || prev.trim() || rawDisplay);
           setAuthPassword('');
@@ -1031,7 +1165,7 @@ export default function App() {
       window.removeEventListener('focus', onFocusOrVisible);
       document.removeEventListener('visibilitychange', onFocusOrVisible);
     };
-  }, [googleHandoffSession, applyAuthenticatedUser]);
+  }, [googleHandoffSession, applyAuthenticatedUser, submitAccountLink]);
 
   useEffect(() => {
     return () => {
@@ -1040,26 +1174,39 @@ export default function App() {
     };
   }, []);
 
-  const OAUTH_LABELS: Record<SocialOAuthProvider, string> = {
-    google: 'Google',
-    github: 'GitHub',
-    facebook: 'Facebook',
-    discord: 'Discord',
-  };
-
-  const startDiscordPopupSignIn = async () => {
+  const startDiscordPopupSignIn = async (mode: 'login' | 'link' = 'login'): Promise<boolean> => {
     discordFlowCleanupRef.current?.();
     discordFlowCleanupRef.current = null;
 
+    const finishBusy = () => {
+      if (mode === 'link') {
+        setLinkingProvider(null);
+      } else {
+        setActiveOAuthProvider(null);
+      }
+    };
+    const reportError = (text: string) => {
+      if (mode === 'link') {
+        setAccountLinkFeedback({ type: 'error', text });
+      } else {
+        setAuthError(text);
+      }
+    };
+
     const urlRes = await fetch(
-      `${getServerBase()}/api/auth/discord/url?origin=${encodeURIComponent(window.location.origin)}`,
+      `${getServerBase()}/api/auth/discord/url?mode=${encodeURIComponent(mode)}&origin=${encodeURIComponent(window.location.origin)}`,
       { cache: 'no-store' },
     );
     const urlData = await urlRes.json().catch(() => ({}));
     if (!urlRes.ok || typeof urlData.url !== 'string' || !urlData.url) {
-      setAuthError(urlData.error || 'Não foi possível iniciar o login com Discord.');
-      setActiveOAuthProvider(null);
-      return;
+      reportError(
+        urlData.error ||
+          (mode === 'link'
+            ? 'Não foi possível iniciar a vinculação com Discord.'
+            : 'Não foi possível iniciar o login com Discord.'),
+      );
+      finishBusy();
+      return false;
     }
 
     const popup = window.open(
@@ -1068,9 +1215,9 @@ export default function App() {
       'width=540,height=720,scrollbars=yes',
     );
     if (!popup) {
-      setAuthError('O navegador bloqueou o pop-up (Discord). Permita pop-ups para continuar.');
-      setActiveOAuthProvider(null);
-      return;
+      reportError('O navegador bloqueou o pop-up (Discord). Permita pop-ups para continuar.');
+      finishBusy();
+      return false;
     }
 
     const pollKey = typeof urlData.pollKey === 'string' ? urlData.pollKey : '';
@@ -1113,12 +1260,24 @@ export default function App() {
 
         settled = true;
         cleanup();
-        setActiveOAuthProvider(null);
 
         if (!res.ok || data.status === 'error') {
-          setAuthError(data.error || 'Não foi possível conectar com a conta Discord.');
+          finishBusy();
+          reportError(data.error || 'Não foi possível conectar com a conta Discord.');
           return;
         }
+
+        if (mode === 'link') {
+          if (data.status === 'needs_profile' && data.discordToken) {
+            await submitAccountLink('discord', { discordToken: data.discordToken });
+          } else {
+            reportError('Não foi possível confirmar a conta Discord para vincular.');
+          }
+          finishBusy();
+          return;
+        }
+
+        finishBusy();
 
         if (data.status === 'authenticated' && data.user) {
           applyAuthenticatedUser(data.user as AuthUser, data.sessionToken);
@@ -1170,8 +1329,10 @@ export default function App() {
         if (Date.now() - closedAt > 1400 && !inFlight) {
           settled = true;
           cleanup();
-          setActiveOAuthProvider(null);
-          setAuthError('Login com Discord cancelado.');
+          finishBusy();
+          reportError(
+            mode === 'link' ? 'Vinculação com Discord cancelada.' : 'Login com Discord cancelado.',
+          );
           return;
         }
       }
@@ -1179,6 +1340,7 @@ export default function App() {
         void tryExchange({ pollKey });
       }
     }, 850);
+    return true;
   };
 
   const handleOAuthSignIn = async (provider: SocialOAuthProvider) => {
@@ -1190,11 +1352,10 @@ export default function App() {
     try {
       if (provider === 'discord') {
         if (isEmbeddedAppShell()) {
-          await startExternalBrowserGoogleHandoff('discord');
+          await startExternalBrowserGoogleHandoff('discord', 'login');
           return;
         }
-        keepSpinnerActive = true;
-        await startDiscordPopupSignIn();
+        keepSpinnerActive = await startDiscordPopupSignIn('login');
         return;
       }
       if (provider === 'google' && isNativeAndroidGoogleAuthAvailable()) {
@@ -1213,14 +1374,14 @@ export default function App() {
             nativeCode === 'NO_CREDENTIAL' &&
             !/whitelist|developer|sha|10:|16:|config/i.test(nativeMsg)
           ) {
-            await startExternalBrowserGoogleHandoff('google');
+            await startExternalBrowserGoogleHandoff('google', 'login');
             return;
           }
           throw nativeErr;
         }
       }
       if (isEmbeddedAppShell()) {
-        await startExternalBrowserGoogleHandoff(provider);
+        await startExternalBrowserGoogleHandoff(provider, 'login');
         return;
       }
       const { user: fbUser, idToken } = await signInWithOAuthPopup(provider);
@@ -1247,7 +1408,7 @@ export default function App() {
       } else if (code === 'auth/popup-blocked') {
         if (isEmbeddedAppShell()) {
           try {
-            await startExternalBrowserGoogleHandoff(provider);
+            await startExternalBrowserGoogleHandoff(provider, 'login');
             return;
           } catch {
             setAuthError(`Não foi possível abrir o navegador para o login com ${label}.`);
@@ -1272,6 +1433,162 @@ export default function App() {
       if (!keepSpinnerActive) {
         setActiveOAuthProvider(null);
       }
+    }
+  };
+
+  const handleLinkProviderFromSettings = async (provider: SocialOAuthProvider) => {
+    if (!authUser || !hasRemoteServerConfigured()) return;
+    const label = OAUTH_LABELS[provider];
+    setLinkingProvider(provider);
+    setAccountLinkFeedback(null);
+    let keepSpinnerActive = false;
+    try {
+      if (provider === 'discord') {
+        if (isEmbeddedAppShell()) {
+          keepSpinnerActive = await startExternalBrowserGoogleHandoff('discord', 'link');
+          return;
+        }
+        keepSpinnerActive = await startDiscordPopupSignIn('link');
+        return;
+      }
+      if (provider === 'google' && isNativeAndroidGoogleAuthAvailable()) {
+        try {
+          const { user: fbUser, idToken } = await signInWithNativeAndroidGoogle();
+          await submitAccountLink('google', {
+            idToken,
+            fbUid: fbUser.uid,
+            fbEmail: fbUser.email,
+          });
+          return;
+        } catch (nativeErr) {
+          const nativeCode = (nativeErr as { code?: string })?.code || '';
+          const nativeMsg = nativeErr instanceof Error ? nativeErr.message : String(nativeErr || '');
+          if (nativeCode === 'CANCELLED' || /cancel/i.test(nativeMsg)) {
+            setAccountLinkFeedback({ type: 'error', text: 'Vinculação com Google cancelada.' });
+            return;
+          }
+          if (
+            nativeCode === 'NO_CREDENTIAL' &&
+            !/whitelist|developer|sha|10:|16:|config/i.test(nativeMsg)
+          ) {
+            keepSpinnerActive = await startExternalBrowserGoogleHandoff('google', 'link');
+            return;
+          }
+          throw nativeErr;
+        }
+      }
+      if (isEmbeddedAppShell()) {
+        keepSpinnerActive = await startExternalBrowserGoogleHandoff(provider, 'link');
+        return;
+      }
+      const { user: fbUser, idToken } = await signInWithOAuthPopup(provider);
+      await submitAccountLink(provider, {
+        idToken,
+        fbUid: fbUser.uid,
+        fbEmail: fbUser.email,
+      });
+    } catch (err) {
+      keepSpinnerActive = false;
+      const code = (err as { code?: string })?.code || '';
+      const message = err instanceof Error ? err.message : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setAccountLinkFeedback({ type: 'error', text: `Vinculação com ${label} cancelada.` });
+      } else if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        setAccountLinkFeedback({
+          type: 'error',
+          text: `Domínio não autorizado no Firebase Auth (${host}). Adicione-o em Authentication → Domínios autorizados.`,
+        });
+      } else if (code === 'auth/operation-not-allowed') {
+        setAccountLinkFeedback({
+          type: 'error',
+          text: `O provedor ${label} ainda não está ativado no Firebase Console (Authentication → Sign-in method).`,
+        });
+      } else if (code === 'auth/account-exists-with-different-credential') {
+        setAccountLinkFeedback({
+          type: 'error',
+          text: `Este e-mail do ${label} já está em uso por outro provedor no Firebase. Use outra conta ou libere múltiplas contas por e-mail no Firebase Console.`,
+        });
+      } else if (code === 'auth/popup-blocked') {
+        if (isEmbeddedAppShell()) {
+          try {
+            keepSpinnerActive = await startExternalBrowserGoogleHandoff(provider, 'link');
+            return;
+          } catch {
+            keepSpinnerActive = false;
+            setAccountLinkFeedback({
+              type: 'error',
+              text: `Não foi possível abrir o navegador para vincular com ${label}.`,
+            });
+          }
+        } else if (provider !== 'discord') {
+          try {
+            window.sessionStorage.setItem('papapau_pending_link_provider', provider);
+            await signInWithOAuthRedirect(provider);
+            return;
+          } catch {
+            try {
+              window.sessionStorage.removeItem('papapau_pending_link_provider');
+            } catch {
+              // Ignore storage error
+            }
+            setAccountLinkFeedback({
+              type: 'error',
+              text: `O navegador bloqueou o pop-up (${label}). Permita pop-ups para continuar.`,
+            });
+          }
+        }
+      } else {
+        const detail = code || message;
+        setAccountLinkFeedback({
+          type: 'error',
+          text: detail
+            ? `Não foi possível vincular a conta ${label} (${detail}).`
+            : `Não foi possível vincular a conta ${label}.`,
+        });
+      }
+    } finally {
+      if (!keepSpinnerActive) {
+        setLinkingProvider(null);
+      }
+    }
+  };
+
+  const handleUnlinkProviderFromSettings = async (provider: SocialOAuthProvider) => {
+    if (!authUser || !hasRemoteServerConfigured()) return;
+    const label = OAUTH_LABELS[provider];
+    setLinkingProvider(provider);
+    setAccountLinkFeedback(null);
+    try {
+      const res = await fetch(`${getServerBase()}/api/auth/unlink`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: getAuthHeaders({
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        }),
+        body: JSON.stringify({ provider }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.user) {
+        setAccountLinkFeedback({
+          type: 'error',
+          text: data.error || `Não foi possível desvincular a conta ${label}.`,
+        });
+        return;
+      }
+      setAuthUser(data.user as AuthUser);
+      setAccountLinkFeedback({
+        type: 'ok',
+        text: `Conta ${label} desvinculada de ${authUser.nick}.`,
+      });
+    } catch {
+      setAccountLinkFeedback({
+        type: 'error',
+        text: 'Erro de conexão com o servidor ao desvincular a conta.',
+      });
+    } finally {
+      setLinkingProvider(null);
     }
   };
 
@@ -1357,6 +1674,12 @@ export default function App() {
     engineRef.current?.setAdminKey('');
     engineRef.current?.setOwnerKey('');
     setAuthUser(null);
+    setLinkingProvider(null);
+    setAccountLinkFeedback(null);
+    setSettingsOpenOnAccountTab(false);
+    setGoogleHandoffSession((prev) => (prev?.mode === 'link' ? null : prev));
+    discordFlowCleanupRef.current?.();
+    discordFlowCleanupRef.current = null;
     setAdminUnlocked(false);
     setOwnerUnlocked(false);
     setShowAdmin(false);
@@ -2702,6 +3025,20 @@ export default function App() {
           cameraMode={hud.cameraMode}
           muted={muted}
           musicOn={musicOn}
+          authUser={authUser}
+          initialTab={settingsOpenOnAccountTab && authUser ? 'account' : 'graphics'}
+          linkingProvider={linkingProvider}
+          accountLinkFeedback={accountLinkFeedback}
+          linkHandoffSession={
+            googleHandoffSession?.mode === 'link' ? googleHandoffSession : null
+          }
+          onOpenLinkHandoff={(url, isDesktop) => openExternalHandoffBrowser(url, isDesktop)}
+          onCancelLinkHandoff={() => {
+            setGoogleHandoffSession(null);
+            setLinkingProvider(null);
+          }}
+          onLinkProvider={(provider) => void handleLinkProviderFromSettings(provider)}
+          onUnlinkProvider={(provider) => void handleUnlinkProviderFromSettings(provider)}
           onUpdateSettings={handleUpdateGraphicsSettings}
           onSelectCameraMode={(mode) => engineRef.current?.setCameraMode(mode)}
           onToggleMute={() => {
@@ -2716,7 +3053,11 @@ export default function App() {
             eng.sound.init();
             setMusicOn(eng.sound.toggleMusic());
           }}
-          onClose={() => setShowSettings(false)}
+          onClose={() => {
+            setShowSettings(false);
+            setSettingsOpenOnAccountTab(false);
+            setAccountLinkFeedback(null);
+          }}
         />
       )}
     </div>

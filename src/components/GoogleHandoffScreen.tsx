@@ -79,6 +79,7 @@ export function GoogleHandoffScreen({
   initialProvider = 'google',
 }: GoogleHandoffScreenProps) {
   const [provider, setProvider] = useState<SocialOAuthProvider>(initialProvider);
+  const [handoffMode, setHandoffMode] = useState<'login' | 'link'>('login');
   const [state, setState] = useState<HandoffUiState>({ phase: 'checking' });
 
   const providerLabel = PROVIDER_LABELS[provider];
@@ -166,6 +167,9 @@ export function GoogleHandoffScreen({
         ) {
           setProvider(data.provider);
         }
+        if (data.mode === 'link') {
+          setHandoffMode('link');
+        }
         if (!res.ok || !data.valid) {
           setState({
             phase: 'error',
@@ -204,7 +208,7 @@ export function GoogleHandoffScreen({
     if (provider === 'discord') {
       try {
         const res = await fetch(
-          `${getServerBase()}/api/auth/discord/url?handoffId=${encodeURIComponent(handoffId)}&origin=${encodeURIComponent(window.location.origin)}`,
+          `${getServerBase()}/api/auth/discord/url?handoffId=${encodeURIComponent(handoffId)}&mode=${encodeURIComponent(handoffMode)}&origin=${encodeURIComponent(window.location.origin)}`,
           { cache: 'no-store' },
         );
         const data = await res.json().catch(() => ({}));
@@ -308,8 +312,9 @@ export function GoogleHandoffScreen({
         {state.phase === 'ready' && (
           <div className="space-y-4">
             <p className="text-sm text-zinc-200 leading-relaxed">
-              Toque no botão abaixo para escolher sua conta {providerLabel} neste navegador e
-              liberar seu acesso automaticamente no jogo.
+              {handoffMode === 'link'
+                ? `Toque no botão abaixo para autorizar sua conta ${providerLabel} neste navegador e vincular à sua conta no Papa-Pau 3D.`
+                : `Toque no botão abaixo para escolher sua conta ${providerLabel} neste navegador e liberar seu acesso automaticamente no jogo.`}
             </p>
             <button type="button" onClick={handleStartOAuth} className={buttonClass}>
               <ProviderLogo provider={provider} />
@@ -340,9 +345,13 @@ export function GoogleHandoffScreen({
                 ? state.detail
                   ? `Você entrou como ${state.detail}. Agora volte para o aplicativo Papa-Pau 3D — ele já vai entrar automaticamente.`
                   : 'Agora volte para o aplicativo Papa-Pau 3D — ele já vai entrar automaticamente.'
-                : state.detail
-                  ? `Conta ${state.detail} conectada! Volte para o Papa-Pau 3D para escolher seu Nick e Senha.`
-                  : 'Volte para o Papa-Pau 3D para concluir seu Nick e Senha.'}
+                : handoffMode === 'link'
+                  ? state.detail
+                    ? `Conta ${state.detail} autorizada! Volte para o Papa-Pau 3D para concluir a vinculação nas Configurações.`
+                    : 'Volte para o Papa-Pau 3D para concluir a vinculação nas Configurações.'
+                  : state.detail
+                    ? `Conta ${state.detail} conectada! Volte para o Papa-Pau 3D para escolher seu Nick e Senha.`
+                    : 'Volte para o Papa-Pau 3D para concluir seu Nick e Senha.'}
             </p>
             <button
               type="button"

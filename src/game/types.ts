@@ -111,6 +111,7 @@ export interface AuthUser {
   isSuperOwner?: boolean;
   googleEmail?: string | null;
   hasGoogle?: boolean;
+  linkedProviders?: Partial<Record<'google' | 'github' | 'facebook' | 'discord', string>>;
 }
 
 export interface FloatingLabel {

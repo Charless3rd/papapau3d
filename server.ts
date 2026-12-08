@@ -39,6 +39,15 @@ import {
   resolveDiscordRedirectUri,
   sanitizeDiscordState,
 } from './src/utils/discordOAuth.ts';
+import {
+  checkCanLinkUidToUser,
+  extractLinkedProvidersSummary,
+  normalizeUserLinkedProviders,
+  resolveProviderFromFirebaseSignIn,
+  sanitizeLinkLabel,
+  type LinkedProviderRecord,
+  type LinkedProvidersSummary,
+} from './src/utils/accountLinks.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -167,6 +176,7 @@ interface StoredUser {
   hash: string;
   googleUid?: string;
   googleEmail?: string;
+  linkedProviders?: Partial<Record<ServerOAuthProvider, LinkedProviderRecord>>;
   createdAt: number;
 }
 
@@ -350,8 +360,15 @@ let accountStore: AccountStore = createEmptyStore();
 function backfillGoogleLinks(users: Record<string, StoredUser>, links: Record<string, string>): Record<string, string> {
   const out = { ...links };
   for (const [nickKey, u] of Object.entries(users)) {
-    if (u && typeof u.googleUid === 'string' && u.googleUid && !out[u.googleUid]) {
+    if (!u) continue;
+    if (typeof u.googleUid === 'string' && u.googleUid && !out[u.googleUid]) {
       out[u.googleUid] = nickKey;
+    }
+    const normalized = normalizeUserLinkedProviders(u);
+    for (const rec of Object.values(normalized)) {
+      if (rec?.uid && !out[rec.uid]) {
+        out[rec.uid] = nickKey;
+      }
     }
   }
   return out;
@@ -651,15 +668,54 @@ function parseCookies(cookieHeader: string | undefined): Record<string, string> 
   return out;
 }
 
-function getSessionUserFromToken(token: unknown): {
+interface PublicAuthUser {
   nick: string;
-  nickKey: string;
   isAdmin: boolean;
   isOwner: boolean;
   isSuperOwner: boolean;
   googleEmail: string | null;
   hasGoogle: boolean;
-} | null {
+  linkedProviders: LinkedProvidersSummary;
+}
+
+function buildPublicAuthUser(user: StoredUser, fallbackEmail?: string | null): PublicAuthUser {
+  const linkedProviders = extractLinkedProvidersSummary(user);
+  const hasAnySocial = Object.keys(linkedProviders).length > 0 || Boolean(user.googleUid);
+  return {
+    nick: user.nick,
+    isAdmin: isNickAdmin(user.nickKey),
+    isOwner: isNickOwner(user.nickKey),
+    isSuperOwner: isSuperOwner(user.nickKey),
+    googleEmail: user.googleEmail ?? fallbackEmail ?? null,
+    hasGoogle: hasAnySocial,
+    linkedProviders,
+  };
+}
+
+function attachProviderLinkToUser(
+  user: StoredUser,
+  provider: ServerOAuthProvider,
+  uid: string,
+  label?: string,
+): void {
+  const normalized = normalizeUserLinkedProviders(user);
+  const cleanLabel = sanitizeLinkLabel(label);
+  normalized[provider] = {
+    uid,
+    ...(cleanLabel ? { label: cleanLabel } : {}),
+    linkedAt: Date.now(),
+  };
+  user.linkedProviders = normalized;
+  accountStore.googleLinks[uid] = user.nickKey;
+  if (!user.googleUid) {
+    user.googleUid = uid;
+  }
+  if (cleanLabel && cleanLabel.includes('@') && !user.googleEmail) {
+    user.googleEmail = cleanLabel;
+  }
+}
+
+function getSessionUserFromToken(token: unknown): (PublicAuthUser & { nickKey: string }) | null {
   if (typeof token !== 'string' || token.length < 16) return null;
   const tokenHash = sha256Hex(token);
   const sess = accountStore.sessions[tokenHash];
@@ -672,15 +728,9 @@ function getSessionUserFromToken(token: unknown): {
   }
   const user = accountStore.users[sess.nickKey];
   if (!user) return null;
-  const isOwner = isNickOwner(user.nickKey);
   return {
-    nick: user.nick,
+    ...buildPublicAuthUser(user),
     nickKey: user.nickKey,
-    isAdmin: isOwner || isNickAdmin(user.nickKey),
-    isOwner,
-    isSuperOwner: isSuperOwner(user.nickKey),
-    googleEmail: user.googleEmail ?? null,
-    hasGoogle: Boolean(user.googleUid),
   };
 }
 
@@ -690,28 +740,14 @@ function getBearerTokenFromHeader(authHeader: string | undefined): string | null
   return m ? m[1].trim() : null;
 }
 
-function getSessionUserFromCookieHeader(cookieHeader: string | undefined): {
-  nick: string;
-  nickKey: string;
-  isAdmin: boolean;
-  isOwner: boolean;
-  isSuperOwner: boolean;
-  googleEmail: string | null;
-  hasGoogle: boolean;
-} | null {
+function getSessionUserFromCookieHeader(
+  cookieHeader: string | undefined,
+): (PublicAuthUser & { nickKey: string }) | null {
   const cookies = parseCookies(cookieHeader);
   return getSessionUserFromToken(cookies[SESSION_COOKIE]);
 }
 
-function getSessionUserFromRequest(req: Request): {
-  nick: string;
-  nickKey: string;
-  isAdmin: boolean;
-  isOwner: boolean;
-  isSuperOwner: boolean;
-  googleEmail: string | null;
-  hasGoogle: boolean;
-} | null {
+function getSessionUserFromRequest(req: Request): (PublicAuthUser & { nickKey: string }) | null {
   const bearer = getBearerTokenFromHeader(req.headers.authorization);
   if (bearer) {
     const byBearer = getSessionUserFromToken(bearer);
@@ -1286,6 +1322,7 @@ async function startServer(): Promise<void> {
         isSuperOwner: user.isSuperOwner,
         googleEmail: user.googleEmail,
         hasGoogle: user.hasGoogle,
+        linkedProviders: user.linkedProviders,
       },
       hasAnyAdmin,
       hasAnyOwner,
@@ -1316,13 +1353,14 @@ async function startServer(): Promise<void> {
 
     const salt = crypto.randomBytes(16).toString('hex');
     const hash = hashPassword(password, salt);
-    accountStore.users[nickKey] = {
+    const createdUser: StoredUser = {
       nick,
       nickKey,
       salt,
       hash,
       createdAt: Date.now(),
     };
+    accountStore.users[nickKey] = createdUser;
 
     if (isNickStaff(nickKey)) {
       purgeAdminFromRanking(nickKey);
@@ -1338,14 +1376,7 @@ async function startServer(): Promise<void> {
     setSessionCookie(req, res, rawToken);
 
     res.status(201).json({
-      user: {
-        nick,
-        isAdmin: isNickAdmin(nickKey),
-        isOwner: isNickOwner(nickKey),
-        isSuperOwner: isSuperOwner(nickKey),
-        googleEmail: null,
-        hasGoogle: false,
-      },
+      user: buildPublicAuthUser(createdUser),
       sessionToken: rawToken,
     });
   });
@@ -1378,14 +1409,7 @@ async function startServer(): Promise<void> {
     setSessionCookie(req, res, rawToken);
 
     res.json({
-      user: {
-        nick: user.nick,
-        isAdmin: isNickAdmin(user.nickKey),
-        isOwner: isNickOwner(user.nickKey),
-        isSuperOwner: isSuperOwner(user.nickKey),
-        googleEmail: user.googleEmail ?? null,
-        hasGoogle: Boolean(user.googleUid),
-      },
+      user: buildPublicAuthUser(user),
       sessionToken: rawToken,
     });
   });
@@ -1404,9 +1428,9 @@ async function startServer(): Promise<void> {
     const linkedNickKey = accountStore.googleLinks[decoded.uid];
     const existingUser = linkedNickKey ? accountStore.users[linkedNickKey] : undefined;
     if (existingUser) {
-      if (decoded.email && existingUser.googleEmail !== decoded.email) {
-        existingUser.googleEmail = decoded.email;
-      }
+      const provider = resolveProviderFromFirebaseSignIn(decoded.firebase?.sign_in_provider);
+      const label = decoded.email || (typeof decoded.name === 'string' ? decoded.name : '');
+      attachProviderLinkToUser(existingUser, provider, decoded.uid, label);
       if (isNickStaff(existingUser.nickKey)) {
         purgeAdminFromRanking(existingUser.nickKey);
       }
@@ -1421,14 +1445,7 @@ async function startServer(): Promise<void> {
 
       res.json({
         status: 'authenticated',
-        user: {
-          nick: existingUser.nick,
-          isAdmin: isNickAdmin(existingUser.nickKey),
-          isOwner: isNickOwner(existingUser.nickKey),
-          isSuperOwner: isSuperOwner(existingUser.nickKey),
-          googleEmail: existingUser.googleEmail ?? decoded.email ?? null,
-          hasGoogle: true,
-        },
+        user: buildPublicAuthUser(existingUser, decoded.email ?? null),
         sessionToken: rawToken,
       });
       return;
@@ -1453,6 +1470,8 @@ async function startServer(): Promise<void> {
       typeof req.body?.discordToken === 'string' ? req.body.discordToken.trim() : '';
     let verifiedUid = '';
     let verifiedEmail = '';
+    let verifiedProvider: ServerOAuthProvider = 'google';
+    let verifiedLabel = '';
 
     if (rawDiscordToken) {
       pruneDiscordMaps();
@@ -1464,6 +1483,8 @@ async function startServer(): Promise<void> {
       }
       verifiedUid = discordRec.uid;
       verifiedEmail = discordRec.email;
+      verifiedProvider = 'discord';
+      verifiedLabel = discordRec.email || discordRec.displayName;
     } else {
       const decoded = await verifyGoogleIdToken(req.body?.idToken);
       if (!decoded) {
@@ -1472,11 +1493,14 @@ async function startServer(): Promise<void> {
       }
       verifiedUid = decoded.uid;
       verifiedEmail = decoded.email || '';
+      verifiedProvider = resolveProviderFromFirebaseSignIn(decoded.firebase?.sign_in_provider);
+      verifiedLabel = verifiedEmail || (typeof decoded.name === 'string' ? decoded.name : '');
     }
 
     const existingLinkedKey = accountStore.googleLinks[verifiedUid];
     if (existingLinkedKey && accountStore.users[existingLinkedKey]) {
       const existingLinkedUser = accountStore.users[existingLinkedKey];
+      attachProviderLinkToUser(existingLinkedUser, verifiedProvider, verifiedUid, verifiedLabel);
       if (rawDiscordToken) pendingDiscordProfiles.delete(rawDiscordToken);
       const rawToken = crypto.randomBytes(32).toString('hex');
       accountStore.sessions[sha256Hex(rawToken)] = {
@@ -1487,14 +1511,7 @@ async function startServer(): Promise<void> {
       saveStore();
       setSessionCookie(req, res, rawToken);
       res.json({
-        user: {
-          nick: existingLinkedUser.nick,
-          isAdmin: isNickAdmin(existingLinkedUser.nickKey),
-          isOwner: isNickOwner(existingLinkedUser.nickKey),
-          isSuperOwner: isSuperOwner(existingLinkedUser.nickKey),
-          googleEmail: existingLinkedUser.googleEmail ?? (verifiedEmail || null),
-          hasGoogle: true,
-        },
+        user: buildPublicAuthUser(existingLinkedUser, verifiedEmail || null),
         sessionToken: rawToken,
       });
       return;
@@ -1514,8 +1531,10 @@ async function startServer(): Promise<void> {
     const nickKey = normalizeNickKey(nick);
     const existingNickUser = accountStore.users[nickKey];
     if (existingNickUser) {
-      if (existingNickUser.googleUid && existingNickUser.googleUid !== verifiedUid) {
-        res.status(409).json({ error: 'Este nick já está vinculado a outra conta social.' });
+      const normalizedLinks = normalizeUserLinkedProviders(existingNickUser);
+      const existingSameProviderUid = normalizedLinks[verifiedProvider]?.uid;
+      if (existingSameProviderUid && existingSameProviderUid !== verifiedUid) {
+        res.status(409).json({ error: 'Este nick já está vinculado a outra conta desse provedor.' });
         return;
       }
       if (!verifyPassword(password, existingNickUser.salt, existingNickUser.hash)) {
@@ -1524,24 +1543,19 @@ async function startServer(): Promise<void> {
         });
         return;
       }
-      existingNickUser.googleUid = verifiedUid;
-      if (verifiedEmail) {
-        existingNickUser.googleEmail = verifiedEmail;
-      }
-      accountStore.googleLinks[verifiedUid] = nickKey;
+      attachProviderLinkToUser(existingNickUser, verifiedProvider, verifiedUid, verifiedLabel);
     } else {
       const salt = crypto.randomBytes(16).toString('hex');
       const hash = hashPassword(password, salt);
-      accountStore.users[nickKey] = {
+      const newUser: StoredUser = {
         nick,
         nickKey,
         salt,
         hash,
-        googleUid: verifiedUid,
-        googleEmail: verifiedEmail || undefined,
         createdAt: Date.now(),
       };
-      accountStore.googleLinks[verifiedUid] = nickKey;
+      accountStore.users[nickKey] = newUser;
+      attachProviderLinkToUser(newUser, verifiedProvider, verifiedUid, verifiedLabel);
     }
 
     if (rawDiscordToken) {
@@ -1563,15 +1577,139 @@ async function startServer(): Promise<void> {
     setSessionCookie(req, res, rawToken);
 
     res.status(201).json({
-      user: {
-        nick: savedUser.nick,
-        isAdmin: isNickAdmin(nickKey),
-        isOwner: isNickOwner(nickKey),
-        isSuperOwner: isSuperOwner(nickKey),
-        googleEmail: savedUser.googleEmail ?? (verifiedEmail || null),
-        hasGoogle: true,
-      },
+      user: buildPublicAuthUser(savedUser, verifiedEmail || null),
       sessionToken: rawToken,
+    });
+  });
+
+  app.post('/api/auth/link', async (req, res) => {
+    if (!verifyMutationRequest(req)) {
+      res.status(403).json({ error: 'Requisição bloqueada.' });
+      return;
+    }
+    const sessionUser = getSessionUserFromRequest(req);
+    if (!sessionUser) {
+      res.status(401).json({ error: 'Faça login na sua conta para vincular outro provedor.' });
+      return;
+    }
+    const storedUser = accountStore.users[sessionUser.nickKey];
+    if (!storedUser) {
+      res.status(401).json({ error: 'Conta não encontrada.' });
+      return;
+    }
+
+    const rawDiscordToken =
+      typeof req.body?.discordToken === 'string' ? req.body.discordToken.trim() : '';
+    let verifiedUid = '';
+    let provider: ServerOAuthProvider = 'google';
+    let label = '';
+
+    if (rawDiscordToken) {
+      pruneDiscordMaps();
+      const discordRec = pendingDiscordProfiles.get(rawDiscordToken);
+      if (!discordRec || discordRec.expiresAt <= Date.now()) {
+        pendingDiscordProfiles.delete(rawDiscordToken);
+        res.status(401).json({ error: 'Sessão do Discord expirada. Tente vincular novamente.' });
+        return;
+      }
+      verifiedUid = discordRec.uid;
+      provider = 'discord';
+      label = discordRec.email || discordRec.displayName;
+    } else {
+      const decoded = await verifyGoogleIdToken(req.body?.idToken);
+      if (!decoded) {
+        res.status(401).json({ error: 'Sessão de autenticação inválida ou expirada.' });
+        return;
+      }
+      verifiedUid = decoded.uid;
+      provider = resolveProviderFromFirebaseSignIn(decoded.firebase?.sign_in_provider);
+      label = decoded.email || (typeof decoded.name === 'string' ? decoded.name : '');
+    }
+
+    const existingOwnerNickKey = accountStore.googleLinks[verifiedUid];
+    const check = checkCanLinkUidToUser({
+      existingLinkedNickKey: existingOwnerNickKey,
+      currentNickKey: storedUser.nickKey,
+    });
+    if (!check.ok) {
+      const otherNick = accountStore.users[existingOwnerNickKey]?.nick || existingOwnerNickKey;
+      res.status(409).json({
+        error: `Esta conta já está vinculada ao nick "${otherNick}".`,
+      });
+      return;
+    }
+
+    const currentNormalized = normalizeUserLinkedProviders(storedUser);
+    const oldProviderEntry = currentNormalized[provider];
+    if (
+      oldProviderEntry?.uid &&
+      oldProviderEntry.uid !== verifiedUid &&
+      accountStore.googleLinks[oldProviderEntry.uid] === storedUser.nickKey
+    ) {
+      delete accountStore.googleLinks[oldProviderEntry.uid];
+    }
+
+    attachProviderLinkToUser(storedUser, provider, verifiedUid, label);
+    if (rawDiscordToken) {
+      pendingDiscordProfiles.delete(rawDiscordToken);
+    }
+    saveStore();
+
+    res.json({
+      ok: true,
+      provider,
+      user: buildPublicAuthUser(storedUser),
+    });
+  });
+
+  app.post('/api/auth/unlink', (req, res) => {
+    if (!verifyMutationRequest(req)) {
+      res.status(403).json({ error: 'Requisição bloqueada.' });
+      return;
+    }
+    const sessionUser = getSessionUserFromRequest(req);
+    if (!sessionUser) {
+      res.status(401).json({ error: 'Faça login na sua conta para desvincular.' });
+      return;
+    }
+    const storedUser = accountStore.users[sessionUser.nickKey];
+    if (!storedUser) {
+      res.status(401).json({ error: 'Conta não encontrada.' });
+      return;
+    }
+    const rawProvider = req.body?.provider;
+    if (
+      rawProvider !== 'google' &&
+      rawProvider !== 'github' &&
+      rawProvider !== 'facebook' &&
+      rawProvider !== 'discord'
+    ) {
+      res.status(400).json({ error: 'Provedor inválido.' });
+      return;
+    }
+    const providerToUnlink: ServerOAuthProvider = rawProvider;
+
+    const normalized = normalizeUserLinkedProviders(storedUser);
+    const removed = normalized[providerToUnlink];
+    if (removed) {
+      delete normalized[providerToUnlink];
+      if (accountStore.googleLinks[removed.uid] === storedUser.nickKey) {
+        delete accountStore.googleLinks[removed.uid];
+      }
+      if (storedUser.googleUid === removed.uid) {
+        const remainingFirst = Object.values(normalized).find((entry) => entry?.uid);
+        storedUser.googleUid = remainingFirst?.uid;
+        if (!remainingFirst) {
+          storedUser.googleEmail = undefined;
+        }
+      }
+    }
+    storedUser.linkedProviders = normalized;
+    saveStore();
+
+    res.json({
+      ok: true,
+      user: buildPublicAuthUser(storedUser),
     });
   });
 
@@ -1580,6 +1718,7 @@ async function startServer(): Promise<void> {
     state: string;
     pollKey: string;
     redirectUri: string;
+    mode: 'login' | 'link';
     handoffId?: string;
     createdAt: number;
     expiresAt: number;
@@ -1587,14 +1726,7 @@ async function startServer(): Promise<void> {
   type DiscordResultPayload =
     | {
         status: 'authenticated';
-        user: {
-          nick: string;
-          isAdmin: boolean;
-          isOwner: boolean;
-          isSuperOwner: boolean;
-          googleEmail: string | null;
-          hasGoogle: boolean;
-        };
+        user: PublicAuthUser;
         sessionToken: string;
       }
     | {
@@ -1736,12 +1868,14 @@ async function startServer(): Promise<void> {
 
     const now = Date.now();
     pruneDiscordMaps(now);
+    const mode: 'login' | 'link' = req.query?.mode === 'link' ? 'link' : 'login';
     const state = crypto.randomBytes(24).toString('base64url');
     const pollKey = crypto.randomBytes(24).toString('base64url');
     pendingDiscordStates.set(state, {
       state,
       pollKey,
       redirectUri,
+      mode,
       ...(handoffId ? { handoffId } : {}),
       createdAt: now,
       expiresAt: now + DISCORD_STATE_TTL_MS,
@@ -1848,11 +1982,16 @@ async function startServer(): Promise<void> {
       const uidKey = `discord:${profile.id}`;
       const linkedNickKey = accountStore.googleLinks[uidKey];
       const existingUser = linkedNickKey ? accountStore.users[linkedNickKey] : undefined;
+      const handoff = stateRec.handoffId ? googleHandoffs.get(stateRec.handoffId) : undefined;
+      const isLinkFlow = stateRec.mode === 'link' || handoff?.mode === 'link';
 
-      if (existingUser) {
-        if (profile.email && existingUser.googleEmail !== profile.email) {
-          existingUser.googleEmail = profile.email;
-        }
+      if (existingUser && !isLinkFlow) {
+        attachProviderLinkToUser(
+          existingUser,
+          'discord',
+          uidKey,
+          profile.email || profile.displayName,
+        );
         if (isNickStaff(existingUser.nickKey)) {
           purgeAdminFromRanking(existingUser.nickKey);
         }
@@ -1864,17 +2003,9 @@ async function startServer(): Promise<void> {
         };
         saveStore();
 
-        const userPayload = {
-          nick: existingUser.nick,
-          isAdmin: isNickAdmin(existingUser.nickKey),
-          isOwner: isNickOwner(existingUser.nickKey),
-          isSuperOwner: isSuperOwner(existingUser.nickKey),
-          googleEmail: existingUser.googleEmail ?? (profile.email || null),
-          hasGoogle: true,
-        };
+        const userPayload = buildPublicAuthUser(existingUser, profile.email || null);
 
         if (stateRec.handoffId) {
-          const handoff = googleHandoffs.get(stateRec.handoffId);
           if (handoff && handoff.status === 'pending') {
             handoff.status = 'authenticated';
             handoff.sessionToken = rawToken;
@@ -1920,7 +2051,6 @@ async function startServer(): Promise<void> {
       });
 
       if (stateRec.handoffId) {
-        const handoff = googleHandoffs.get(stateRec.handoffId);
         if (handoff && handoff.status === 'pending') {
           handoff.status = 'needs_profile';
           handoff.idToken = `discord:${discordToken}`;
@@ -1934,8 +2064,10 @@ async function startServer(): Promise<void> {
         }
         res.send(
           renderDiscordCallbackHtml({
-            title: 'Discord verificado!',
-            message: 'Volte para o Papa-Pau 3D para escolher seu Nick e Senha e entrar na arena.',
+            title: isLinkFlow ? 'Discord verificado para vincular!' : 'Discord verificado!',
+            message: isLinkFlow
+              ? 'Volte para o Papa-Pau 3D para concluir a vinculação da conta.'
+              : 'Volte para o Papa-Pau 3D para escolher seu Nick e Senha e entrar na arena.',
           }),
         );
         return;
@@ -1957,7 +2089,9 @@ async function startServer(): Promise<void> {
       res.send(
         renderDiscordCallbackHtml({
           title: 'Discord conectado!',
-          message: 'Conta verificada. Volte para o Papa-Pau 3D para escolher seu Nick e Senha.',
+          message: isLinkFlow
+            ? 'Conta verificada. Volte para o Papa-Pau 3D — vinculando automaticamente.'
+            : 'Conta verificada. Volte para o Papa-Pau 3D para escolher seu Nick e Senha.',
           openerPayload: { type: 'DISCORD_OAUTH_RESULT', resultCode },
         }),
       );
@@ -2035,19 +2169,13 @@ async function startServer(): Promise<void> {
   interface GoogleHandoffRecord {
     id: string;
     provider: ServerOAuthProvider;
+    mode: 'login' | 'link';
     createdAt: number;
     expiresAt: number;
     status: 'pending' | 'authenticated' | 'needs_profile';
     idToken?: string;
     sessionToken?: string;
-    user?: {
-      nick: string;
-      isAdmin: boolean;
-      isOwner: boolean;
-      isSuperOwner: boolean;
-      googleEmail: string | null;
-      hasGoogle: boolean;
-    };
+    user?: PublicAuthUser;
     google?: {
       uid: string;
       email: string;
@@ -2092,15 +2220,17 @@ async function startServer(): Promise<void> {
       rawProvider === 'github' || rawProvider === 'facebook' || rawProvider === 'discord'
         ? rawProvider
         : 'google';
+    const mode: 'login' | 'link' = req.body?.mode === 'link' ? 'link' : 'login';
     const expiresAt = now + HANDOFF_TTL_MS;
     googleHandoffs.set(handoffId, {
       id: handoffId,
       provider,
+      mode,
       createdAt: now,
       expiresAt,
       status: 'pending',
     });
-    res.status(201).json({ handoffId, expiresAt, provider });
+    res.status(201).json({ handoffId, expiresAt, provider, mode });
   });
 
   app.get('/api/auth/google/handoff/info', (req, res) => {
@@ -2117,6 +2247,7 @@ async function startServer(): Promise<void> {
       status: rec.status,
       expiresAt: rec.expiresAt,
       provider: rec.provider,
+      mode: rec.mode,
     });
   });
 
@@ -2146,10 +2277,10 @@ async function startServer(): Promise<void> {
 
     const linkedNickKey = accountStore.googleLinks[decoded.uid];
     const existingUser = linkedNickKey ? accountStore.users[linkedNickKey] : undefined;
-    if (existingUser) {
-      if (decoded.email && existingUser.googleEmail !== decoded.email) {
-        existingUser.googleEmail = decoded.email;
-      }
+    if (existingUser && rec.mode !== 'link') {
+      const provider = resolveProviderFromFirebaseSignIn(decoded.firebase?.sign_in_provider);
+      const label = decoded.email || (typeof decoded.name === 'string' ? decoded.name : '');
+      attachProviderLinkToUser(existingUser, provider, decoded.uid, label);
       if (isNickStaff(existingUser.nickKey)) {
         purgeAdminFromRanking(existingUser.nickKey);
       }
@@ -2163,14 +2294,7 @@ async function startServer(): Promise<void> {
 
       rec.status = 'authenticated';
       rec.sessionToken = rawToken;
-      rec.user = {
-        nick: existingUser.nick,
-        isAdmin: isNickAdmin(existingUser.nickKey),
-        isOwner: isNickOwner(existingUser.nickKey),
-        isSuperOwner: isSuperOwner(existingUser.nickKey),
-        googleEmail: existingUser.googleEmail ?? decoded.email ?? null,
-        hasGoogle: true,
-      };
+      rec.user = buildPublicAuthUser(existingUser, decoded.email ?? null);
 
       res.json({
         status: 'authenticated',
