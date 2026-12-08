@@ -31,12 +31,14 @@ import {
   getFirestoreUserNick,
   getGoogleRedirectResult,
   isCurrentFirebaseUser,
+  isCurrentVerifiedFirebaseUser,
   isNativeAndroidGoogleAuthAvailable,
-  signInWithGooglePopup,
-  signInWithGoogleRedirect,
   signInWithNativeAndroidGoogle,
+  signInWithOAuthPopup,
+  signInWithOAuthRedirect,
   signOutFirebase,
   upsertUserAccountDoc,
+  type SocialOAuthProvider,
 } from './firebase';
 import { GoogleHandoffScreen } from './components/GoogleHandoffScreen';
 import {
@@ -270,6 +272,11 @@ export default function App() {
     const clean = raw?.trim() || '';
     return clean.length >= 16 ? clean : null;
   });
+  const [oauthHandoffProvider] = useState<SocialOAuthProvider>(() => {
+    if (typeof window === 'undefined') return 'google';
+    const raw = new URLSearchParams(window.location.search).get('provider');
+    return raw === 'github' || raw === 'facebook' || raw === 'twitter' ? raw : 'google';
+  });
   const [authChecked, setAuthChecked] = useState(false);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [serverBase] = useState(() => getServerBase());
@@ -278,17 +285,19 @@ export default function App() {
   const [authPassword, setAuthPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
-  const [googleBusy, setGoogleBusy] = useState(false);
+  const [activeOAuthProvider, setActiveOAuthProvider] = useState<SocialOAuthProvider | null>(null);
   const [googleHandoffSession, setGoogleHandoffSession] = useState<{
     handoffId: string;
     launchUrl: string;
     isDesktop: boolean;
+    provider: SocialOAuthProvider;
   } | null>(null);
   const [pendingGoogleAuth, setPendingGoogleAuth] = useState<{
     uid: string;
     idToken: string;
     email: string;
     displayName: string;
+    provider: SocialOAuthProvider;
   } | null>(null);
 
   const [roomCode, setRoomCode] = useState<string>('ARENA1');
@@ -835,7 +844,7 @@ export default function App() {
 
       if (data.status === 'authenticated' && data.user) {
         const user = data.user as AuthUser;
-        if (fbUser.uid && fbUser.email && isCurrentFirebaseUser(fbUser.uid)) {
+        if (fbUser.uid && fbUser.email && isCurrentVerifiedFirebaseUser(fbUser.uid)) {
           void upsertUserAccountDoc(fbUser.uid, user.nick, fbUser.email).catch(() => {});
         }
         applyAuthenticatedUser(user, data.sessionToken);
@@ -850,6 +859,11 @@ export default function App() {
           .replace(/[\r\n\t<>]/g, '')
           .trim()
           .slice(0, 18);
+        const rawProvider = data.google?.provider;
+        const resolvedProvider: SocialOAuthProvider =
+          rawProvider === 'github' || rawProvider === 'facebook' || rawProvider === 'twitter'
+            ? rawProvider
+            : 'google';
         setAuthNick((prev) => savedFirestoreNick || prev.trim() || rawDisplay);
         setAuthPassword('');
         setPendingGoogleAuth({
@@ -857,6 +871,7 @@ export default function App() {
           idToken,
           email: data.google?.email || fbUser.email || '',
           displayName: rawDisplay,
+          provider: resolvedProvider,
         });
       }
     },
@@ -869,12 +884,12 @@ export default function App() {
     void getGoogleRedirectResult()
       .then(async (res) => {
         if (!res || cancelled) return;
-        setGoogleBusy(true);
+        setActiveOAuthProvider('google');
         setAuthError(null);
         try {
           await completeGoogleServerAuth(res.user, res.idToken);
         } finally {
-          if (!cancelled) setGoogleBusy(false);
+          if (!cancelled) setActiveOAuthProvider(null);
         }
       })
       .catch(() => {
@@ -893,30 +908,34 @@ export default function App() {
     window.location.href = launchUrl;
   }, []);
 
-  const startExternalBrowserGoogleHandoff = useCallback(async () => {
-    const res = await fetch(`${getServerBase()}/api/auth/google/handoff/start`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'XMLHttpRequest',
-      },
-      body: JSON.stringify({}),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || typeof data.handoffId !== 'string' || !data.handoffId) {
-      setAuthError(data.error || 'Não foi possível iniciar o login no navegador.');
-      return;
-    }
-    const launchUrl = getGoogleHandoffLaunchUrl(data.handoffId);
-    const isDesktop = isDesktopElectronApp();
-    setGoogleHandoffSession({
-      handoffId: data.handoffId,
-      launchUrl,
-      isDesktop,
-    });
-    openExternalHandoffBrowser(launchUrl, isDesktop);
-  }, [openExternalHandoffBrowser]);
+  const startExternalBrowserGoogleHandoff = useCallback(
+    async (provider: SocialOAuthProvider = 'google') => {
+      const res = await fetch(`${getServerBase()}/api/auth/google/handoff/start`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({ provider }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || typeof data.handoffId !== 'string' || !data.handoffId) {
+        setAuthError(data.error || 'Não foi possível iniciar o login no navegador.');
+        return;
+      }
+      const launchUrl = getGoogleHandoffLaunchUrl(data.handoffId, provider);
+      const isDesktop = isDesktopElectronApp();
+      setGoogleHandoffSession({
+        handoffId: data.handoffId,
+        launchUrl,
+        isDesktop,
+        provider,
+      });
+      openExternalHandoffBrowser(launchUrl, isDesktop);
+    },
+    [openExternalHandoffBrowser],
+  );
 
   useEffect(() => {
     if (!googleHandoffSession) return;
@@ -941,7 +960,7 @@ export default function App() {
 
         if (res.status === 404 || data.status === 'expired') {
           setGoogleHandoffSession(null);
-          setAuthError(data.error || 'Tempo esgotado no navegador. Tente entrar com Google novamente.');
+          setAuthError(data.error || 'Tempo esgotado no navegador. Tente entrar novamente.');
           return;
         }
 
@@ -956,6 +975,7 @@ export default function App() {
             email?: string;
             displayName?: string;
             firestoreNick?: string | null;
+            provider?: SocialOAuthProvider;
           };
           const rawDisplay = (g.displayName || '')
             .replace(/[\r\n\t<>]/g, '')
@@ -965,6 +985,10 @@ export default function App() {
             .replace(/[\r\n\t<>]/g, '')
             .trim()
             .slice(0, 18);
+          const resolvedProvider: SocialOAuthProvider =
+            g.provider === 'github' || g.provider === 'facebook' || g.provider === 'twitter'
+              ? g.provider
+              : 'google';
           setGoogleHandoffSession(null);
           setAuthNick((prev) => fsNick || prev.trim() || rawDisplay);
           setAuthPassword('');
@@ -973,6 +997,7 @@ export default function App() {
             idToken: data.idToken,
             email: g.email || '',
             displayName: rawDisplay,
+            provider: resolvedProvider,
           });
         }
       } catch {
@@ -1002,12 +1027,20 @@ export default function App() {
     };
   }, [googleHandoffSession, applyAuthenticatedUser]);
 
-  const handleGoogleSignIn = async () => {
+  const OAUTH_LABELS: Record<SocialOAuthProvider, string> = {
+    google: 'Google',
+    github: 'GitHub',
+    facebook: 'Facebook',
+    twitter: 'X (Twitter)',
+  };
+
+  const handleOAuthSignIn = async (provider: SocialOAuthProvider) => {
     if (!hasRemoteServerConfigured()) return;
-    setGoogleBusy(true);
+    const label = OAUTH_LABELS[provider];
+    setActiveOAuthProvider(provider);
     setAuthError(null);
     try {
-      if (isNativeAndroidGoogleAuthAvailable()) {
+      if (provider === 'google' && isNativeAndroidGoogleAuthAvailable()) {
         try {
           const { user: fbUser, idToken } = await signInWithNativeAndroidGoogle();
           await completeGoogleServerAuth(fbUser, idToken);
@@ -1023,54 +1056,62 @@ export default function App() {
             nativeCode === 'NO_CREDENTIAL' &&
             !/whitelist|developer|sha|10:|16:|config/i.test(nativeMsg)
           ) {
-            await startExternalBrowserGoogleHandoff();
+            await startExternalBrowserGoogleHandoff('google');
             return;
           }
           throw nativeErr;
         }
       }
       if (isEmbeddedAppShell()) {
-        await startExternalBrowserGoogleHandoff();
+        await startExternalBrowserGoogleHandoff(provider);
         return;
       }
-      const { user: fbUser, idToken } = await signInWithGooglePopup();
+      const { user: fbUser, idToken } = await signInWithOAuthPopup(provider);
       await completeGoogleServerAuth(fbUser, idToken);
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
       const message = err instanceof Error ? err.message : '';
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setAuthError('Login com Google cancelado.');
+        setAuthError(`Login com ${label} cancelado.`);
       } else if (code === 'auth/unauthorized-domain') {
         const host = typeof window !== 'undefined' ? window.location.hostname : '';
         setAuthError(
           `Domínio não autorizado no Firebase Auth (${host}). Adicione-o em Authentication → Domínios autorizados.`,
         );
+      } else if (code === 'auth/operation-not-allowed') {
+        setAuthError(
+          `O provedor ${label} ainda não está ativado no Firebase Console (Authentication → Sign-in method).`,
+        );
+      } else if (code === 'auth/account-exists-with-different-credential') {
+        setAuthError(
+          'Já existe uma conta cadastrada com este e-mail usando outro método de login. Entre por ele.',
+        );
       } else if (code === 'auth/popup-blocked') {
         if (isEmbeddedAppShell()) {
           try {
-            await startExternalBrowserGoogleHandoff();
+            await startExternalBrowserGoogleHandoff(provider);
             return;
           } catch {
-            setAuthError('Não foi possível abrir o navegador para o login com Google.');
+            setAuthError(`Não foi possível abrir o navegador para o login com ${label}.`);
           }
         } else {
           try {
-            await signInWithGoogleRedirect();
+            await signInWithOAuthRedirect(provider);
             return;
           } catch {
-            setAuthError('O navegador bloqueou o pop-up do Google. Permita pop-ups para continuar.');
+            setAuthError(`O navegador bloqueou o pop-up (${label}). Permita pop-ups para continuar.`);
           }
         }
       } else {
         const detail = code || message;
         setAuthError(
           detail
-            ? `Não foi possível conectar com a conta Google (${detail}).`
-            : 'Não foi possível conectar com a conta Google.',
+            ? `Não foi possível conectar com a conta ${label} (${detail}).`
+            : `Não foi possível conectar com a conta ${label}.`,
         );
       }
     } finally {
-      setGoogleBusy(false);
+      setActiveOAuthProvider(null);
     }
   };
 
@@ -1112,7 +1153,7 @@ export default function App() {
       if (
         pendingGoogleAuth.uid &&
         pendingGoogleAuth.email &&
-        isCurrentFirebaseUser(pendingGoogleAuth.uid)
+        isCurrentVerifiedFirebaseUser(pendingGoogleAuth.uid)
       ) {
         void upsertUserAccountDoc(pendingGoogleAuth.uid, user.nick, pendingGoogleAuth.email).catch(
           () => {},
@@ -1328,7 +1369,12 @@ export default function App() {
   ]);
 
   if (googleHandoffParam) {
-    return <GoogleHandoffScreen handoffId={googleHandoffParam} />;
+    return (
+      <GoogleHandoffScreen
+        handoffId={googleHandoffParam}
+        initialProvider={oauthHandoffProvider}
+      />
+    );
   }
 
   return (
@@ -1584,13 +1630,13 @@ export default function App() {
 
       {/* Title Screen over Live 3D Moonlit Forest */}
       {hud.status === 'MENU' && (
-        <div className="fixed inset-0 h-[100dvh] flex flex-col justify-between items-center p-2 sm:p-3.5 [@media(max-height:520px)]:p-1.5 z-30 pointer-events-none overflow-y-auto">
+        <div className="fixed inset-0 h-[100dvh] flex flex-col justify-between items-center p-2 sm:p-3.5 [@media(max-height:520px)]:p-1.5 [@media(max-height:520px)]:gap-1 z-30 pointer-events-none overflow-y-auto">
           <div className="w-full flex justify-between items-center gap-1.5 sm:gap-2 pointer-events-auto shrink-0">
             <div className="min-w-0">
               {hud.globalTheme && (
                 <div
                   style={{ borderColor: hud.globalTheme.accent }}
-                  className="theme-surface backdrop-blur-md border rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 text-xs flex items-center gap-1.5 shadow-lg max-w-[230px] sm:max-w-xs"
+                  className="theme-surface backdrop-blur-md border rounded-xl px-2.5 py-1 [@media(min-width:640px)_and_(min-height:521px)]:px-3 [@media(min-width:640px)_and_(min-height:521px)]:py-1.5 [@media(max-height:520px)]:px-2 [@media(max-height:520px)]:py-0.5 text-xs [@media(max-height:520px)]:text-[11px] flex items-center gap-1.5 shadow-lg max-w-[230px] sm:max-w-xs"
                 >
                   <Sparkles
                     className="w-3.5 h-3.5 shrink-0"
@@ -1613,7 +1659,7 @@ export default function App() {
               {authUser && (
                 <button
                   onClick={handleLogout}
-                  className="theme-surface hover:bg-red-950/80 border border-red-500/60 rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 text-red-300 font-game text-xs sm:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer"
+                  className="theme-surface hover:bg-red-950/80 border border-red-500/60 rounded-xl px-2.5 py-1 [@media(min-width:640px)_and_(min-height:521px)]:px-3 [@media(min-width:640px)_and_(min-height:521px)]:py-1.5 text-red-300 font-game text-xs [@media(min-width:640px)_and_(min-height:521px)]:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                   <span>Deslogar</span>
@@ -1621,7 +1667,7 @@ export default function App() {
               )}
               <button
                 onClick={() => setShowSettings(true)}
-                className={`theme-surface hover:brightness-110 border rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 font-game text-xs sm:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer ${
+                className={`theme-surface hover:brightness-110 border rounded-xl px-2.5 py-1 [@media(min-width:640px)_and_(min-height:521px)]:px-3 [@media(min-width:640px)_and_(min-height:521px)]:py-1.5 font-game text-xs [@media(min-width:640px)_and_(min-height:521px)]:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer ${
                   graphicsSettings.potatoMode
                     ? 'border-emerald-400 text-emerald-300'
                     : 'text-zinc-100'
@@ -1640,7 +1686,7 @@ export default function App() {
               </button>
               <button
                 onClick={() => setShowChangelog(true)}
-                className="theme-surface hover:brightness-110 border rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 font-game text-xs sm:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer text-zinc-100"
+                className="theme-surface hover:brightness-110 border rounded-xl px-2.5 py-1 [@media(min-width:640px)_and_(min-height:521px)]:px-3 [@media(min-width:640px)_and_(min-height:521px)]:py-1.5 font-game text-xs [@media(min-width:640px)_and_(min-height:521px)]:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer text-zinc-100"
                 style={
                   activeThemeDef
                     ? { borderColor: activeThemeDef.ui.borderHex }
@@ -1652,7 +1698,7 @@ export default function App() {
               </button>
               <button
                 onClick={() => setShowSkins(true)}
-                className="theme-surface hover:brightness-110 border rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 font-game text-xs sm:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer text-emerald-300"
+                className="theme-surface hover:brightness-110 border rounded-xl px-2.5 py-1 [@media(min-width:640px)_and_(min-height:521px)]:px-3 [@media(min-width:640px)_and_(min-height:521px)]:py-1.5 font-game text-xs [@media(min-width:640px)_and_(min-height:521px)]:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer text-emerald-300"
                 style={
                   activeThemeDef
                     ? { borderColor: activeThemeDef.ui.secondaryHex, color: activeThemeDef.ui.secondaryHex }
@@ -1664,7 +1710,7 @@ export default function App() {
               </button>
               <button
                 onClick={() => setShowRanking(true)}
-                className="theme-surface hover:brightness-110 border rounded-xl px-2.5 py-1 sm:px-3 sm:py-1.5 font-game text-xs sm:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer text-amber-300"
+                className="theme-surface hover:brightness-110 border rounded-xl px-2.5 py-1 [@media(min-width:640px)_and_(min-height:521px)]:px-3 [@media(min-width:640px)_and_(min-height:521px)]:py-1.5 font-game text-xs [@media(min-width:640px)_and_(min-height:521px)]:text-sm flex items-center gap-1 shadow-lg transition active:scale-95 cursor-pointer text-amber-300"
                 style={
                   activeThemeDef
                     ? { borderColor: activeThemeDef.ui.accentHex, color: activeThemeDef.ui.accentHex }
@@ -1677,13 +1723,13 @@ export default function App() {
             </div>
           </div>
 
-          <div className="w-full max-w-md sm:max-w-lg [@media(max-height:520px)]:max-w-2xl lg:max-w-5xl flex flex-col lg:flex-row lg:items-stretch justify-center gap-3.5 my-auto pointer-events-auto">
-            <div className="w-full lg:w-[468px] shrink-0 theme-surface backdrop-blur-xl border rounded-2xl p-3.5 sm:p-5 [@media(max-height:520px)]:p-2.5 text-center flex flex-col justify-center">
+          <div className="w-full max-w-md sm:max-w-lg [@media(max-height:520px)]:max-w-2xl lg:max-w-5xl flex flex-col lg:flex-row lg:items-stretch justify-center gap-3.5 [@media(max-height:520px)]:gap-2 my-auto pointer-events-auto">
+            <div className="w-full lg:w-[468px] shrink-0 theme-surface backdrop-blur-xl border rounded-2xl p-3.5 [@media(min-width:640px)_and_(min-height:521px)]:p-5 [@media(max-height:520px)]:p-2.5 text-center flex flex-col justify-center">
             {/* Bespoke SVG Title Lockup */}
             <div className="[@media(max-height:520px)]:flex [@media(max-height:520px)]:items-center [@media(max-height:520px)]:justify-between [@media(max-height:520px)]:gap-3 [@media(max-height:520px)]:mb-1.5">
               <svg
                 viewBox="0 0 360 72"
-                className="w-full max-w-[180px] sm:max-w-[225px] [@media(max-height:520px)]:max-w-[140px] mx-auto [@media(max-height:520px)]:mx-0 mb-1 [@media(max-height:520px)]:mb-0 shrink-0"
+                className="w-full max-w-[180px] [@media(min-width:640px)_and_(min-height:521px)]:max-w-[225px] [@media(max-height:520px)]:max-w-[140px] mx-auto [@media(max-height:520px)]:mx-0 mb-1 [@media(max-height:520px)]:mb-0 shrink-0"
                 aria-label="Papa-Pau 3D"
               >
                 <defs>
@@ -1721,34 +1767,48 @@ export default function App() {
               pendingGoogleAuth ? (
                 <form
                   onSubmit={handleGoogleCompleteSubmit}
-                  className="theme-card border rounded-2xl p-3 sm:p-4 text-left space-y-2.5"
+                  className="theme-card border rounded-2xl p-3 [@media(min-width:640px)_and_(min-height:521px)]:p-4 [@media(max-height:520px)]:p-2.5 text-left space-y-2.5 [@media(max-height:520px)]:space-y-2"
                 >
-                  <div className="flex items-center justify-between gap-2 bg-zinc-950/90 border border-white/15 rounded-xl px-2.5 py-2">
+                  <div className="flex items-center justify-between gap-2 bg-zinc-950/90 border border-white/15 rounded-xl px-2.5 py-2 [@media(max-height:520px)]:py-1.5">
                     <div className="flex items-center gap-2 min-w-0">
-                      <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
-                        <path
-                          fill="#4285F4"
-                          d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                        />
-                        <path
-                          fill="#34A853"
-                          d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-                        />
-                        <path
-                          fill="#FBBC05"
-                          d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-                        />
-                        <path
-                          fill="#EA4335"
-                          d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-                        />
-                      </svg>
+                      {pendingGoogleAuth.provider === 'github' ? (
+                        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0 fill-white" aria-hidden="true">
+                          <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.19-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
+                        </svg>
+                      ) : pendingGoogleAuth.provider === 'facebook' ? (
+                        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0 fill-[#1877F2]" aria-hidden="true">
+                          <path d="M22.675 0H1.325C.593 0 0 .593 0 1.325v21.351C0 23.407.593 24 1.325 24H12.82v-9.294H9.692v-3.622h3.128V8.413c0-3.1 1.893-4.788 4.659-4.788 1.325 0 2.463.099 2.795.143v3.24l-1.918.001c-1.504 0-1.795.715-1.795 1.763v2.313h3.587l-.467 3.622h-3.12V24h6.116c.73 0 1.323-.593 1.323-1.325V1.325C24 .593 23.407 0 22.675 0Z" />
+                        </svg>
+                      ) : pendingGoogleAuth.provider === 'twitter' ? (
+                        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 shrink-0 fill-white" aria-hidden="true">
+                          <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                        </svg>
+                      ) : (
+                        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+                          <path
+                            fill="#4285F4"
+                            d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                          />
+                          <path
+                            fill="#34A853"
+                            d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                          />
+                          <path
+                            fill="#FBBC05"
+                            d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                          />
+                          <path
+                            fill="#EA4335"
+                            d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                          />
+                        </svg>
+                      )}
                       <div className="min-w-0">
                         <div className="text-[10px] text-emerald-300 font-semibold uppercase tracking-wide">
-                          Google conectado
+                          {OAUTH_LABELS[pendingGoogleAuth.provider]} conectado
                         </div>
                         <div className="text-xs text-white font-semibold truncate">
-                          {pendingGoogleAuth.email}
+                          {pendingGoogleAuth.email || pendingGoogleAuth.displayName || 'Conta vinculada'}
                         </div>
                       </div>
                     </div>
@@ -1766,7 +1826,7 @@ export default function App() {
                       Escolha seu Nick e Senha
                     </div>
                     <p className="text-[11px] text-zinc-400 leading-snug mt-0.5">
-                      Defina seu nick na arena e uma senha para também poder entrar sem Google se quiser.
+                      Defina seu nick na arena e uma senha para também poder entrar com nick e senha se quiser.
                     </p>
                   </div>
 
@@ -1782,7 +1842,7 @@ export default function App() {
                         onChange={(e) => setAuthNick(e.target.value)}
                         placeholder="Ex: CayoRei"
                         autoComplete="username"
-                        className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-1.5 sm:py-2 text-sm text-white outline-none"
+                        className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-1.5 [@media(min-width:640px)_and_(min-height:521px)]:py-2 text-sm text-white outline-none"
                       />
                     </div>
 
@@ -1797,7 +1857,7 @@ export default function App() {
                         onChange={(e) => setAuthPassword(e.target.value)}
                         placeholder="Mínimo 4 caracteres"
                         autoComplete="new-password"
-                        className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-1.5 sm:py-2 text-sm text-white outline-none"
+                        className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-1.5 [@media(min-width:640px)_and_(min-height:521px)]:py-2 text-sm text-white outline-none"
                       />
                     </div>
                   </div>
@@ -1809,14 +1869,14 @@ export default function App() {
                   <button
                     type="submit"
                     disabled={authBusy || !hasRemoteServerConfigured()}
-                    className="btn-arcade w-full py-2.5 sm:py-3 rounded-xl font-game text-sm sm:text-base font-bold tracking-wide cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
+                    className="btn-arcade w-full py-2.5 [@media(min-width:640px)_and_(min-height:521px)]:py-3 [@media(max-height:520px)]:py-2 rounded-xl font-game text-sm [@media(min-width:640px)_and_(min-height:521px)]:text-base font-bold tracking-wide cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
                   >
                     <UserCheck className="w-4 h-4" />
                     <span>{authBusy ? 'Salvando...' : 'Concluir Cadastro e Entrar'}</span>
                   </button>
                 </form>
               ) : (
-                <div className="theme-card border rounded-2xl p-3 sm:p-4 text-left space-y-2.5">
+                <div className="theme-card border rounded-2xl p-3 [@media(min-width:640px)_and_(min-height:521px)]:p-4 [@media(max-height:520px)]:p-2.5 text-left space-y-2.5 [@media(max-height:520px)]:space-y-2">
                   {googleHandoffSession ? (
                     <div className="bg-zinc-950/90 border border-amber-400/45 rounded-xl p-3 space-y-2.5 text-center">
                       <div className="flex items-center justify-center gap-2 text-amber-300 font-game text-sm">
@@ -1824,8 +1884,8 @@ export default function App() {
                         <span>Aguardando login no navegador...</span>
                       </div>
                       <p className="text-[11px] text-zinc-300 leading-snug">
-                        Conclua o login com Google na aba do navegador que abriu e volte para esta
-                        tela — a conta entra automaticamente.
+                        Conclua o login com {OAUTH_LABELS[googleHandoffSession.provider]} na aba do
+                        navegador que abriu e volte para esta tela — a conta entra automaticamente.
                       </p>
                       <div className="flex items-center justify-center gap-2">
                         <a
@@ -1851,43 +1911,107 @@ export default function App() {
                       </div>
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={handleGoogleSignIn}
-                      disabled={googleBusy || authBusy || !hasRemoteServerConfigured()}
-                      className="w-full bg-white hover:bg-zinc-100 text-zinc-900 font-semibold text-xs sm:text-sm py-2 sm:py-2.5 px-3 rounded-xl shadow transition active:scale-[0.99] cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2.5"
-                    >
-                      <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
-                        <path
-                          fill="#4285F4"
-                          d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                        />
-                        <path
-                          fill="#34A853"
-                          d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-                        />
-                        <path
-                          fill="#FBBC05"
-                          d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-                        />
-                        <path
-                          fill="#EA4335"
-                          d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-                        />
-                      </svg>
-                      <span>
-                        {googleBusy ? 'Conectando com Google...' : 'Entrar / Registrar com Google'}
-                      </span>
-                    </button>
+                    <div className="grid grid-cols-4 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleOAuthSignIn('google')}
+                        disabled={
+                          activeOAuthProvider !== null || authBusy || !hasRemoteServerConfigured()
+                        }
+                        aria-label="Entrar com Google"
+                        title="Entrar com Google"
+                        className="w-full h-10 [@media(max-height:520px)]:h-9 bg-white hover:bg-zinc-100 text-zinc-900 rounded-xl shadow transition active:scale-[0.97] cursor-pointer disabled:opacity-60 flex items-center justify-center"
+                      >
+                        {activeOAuthProvider === 'google' ? (
+                          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <svg viewBox="0 0 24 24" className="w-5 h-5 shrink-0" aria-hidden="true">
+                            <path
+                              fill="#4285F4"
+                              d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                            />
+                            <path
+                              fill="#34A853"
+                              d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                            />
+                            <path
+                              fill="#FBBC05"
+                              d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                            />
+                            <path
+                              fill="#EA4335"
+                              d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                            />
+                          </svg>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleOAuthSignIn('github')}
+                        disabled={
+                          activeOAuthProvider !== null || authBusy || !hasRemoteServerConfigured()
+                        }
+                        aria-label="Entrar com GitHub"
+                        title="Entrar com GitHub"
+                        className="w-full h-10 [@media(max-height:520px)]:h-9 bg-zinc-800 hover:bg-zinc-700 border border-white/15 text-white rounded-xl shadow transition active:scale-[0.97] cursor-pointer disabled:opacity-60 flex items-center justify-center"
+                      >
+                        {activeOAuthProvider === 'github' ? (
+                          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <svg viewBox="0 0 24 24" className="w-5 h-5 shrink-0 fill-current" aria-hidden="true">
+                            <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.19-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
+                          </svg>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleOAuthSignIn('facebook')}
+                        disabled={
+                          activeOAuthProvider !== null || authBusy || !hasRemoteServerConfigured()
+                        }
+                        aria-label="Entrar com Facebook"
+                        title="Entrar com Facebook"
+                        className="w-full h-10 [@media(max-height:520px)]:h-9 bg-[#1877F2] hover:bg-[#166fe5] text-white rounded-xl shadow transition active:scale-[0.97] cursor-pointer disabled:opacity-60 flex items-center justify-center"
+                      >
+                        {activeOAuthProvider === 'facebook' ? (
+                          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <svg viewBox="0 0 24 24" className="w-5 h-5 shrink-0 fill-current" aria-hidden="true">
+                            <path d="M22.675 0H1.325C.593 0 0 .593 0 1.325v21.351C0 23.407.593 24 1.325 24H12.82v-9.294H9.692v-3.622h3.128V8.413c0-3.1 1.893-4.788 4.659-4.788 1.325 0 2.463.099 2.795.143v3.24l-1.918.001c-1.504 0-1.795.715-1.795 1.763v2.313h3.587l-.467 3.622h-3.12V24h6.116c.73 0 1.323-.593 1.323-1.325V1.325C24 .593 23.407 0 22.675 0Z" />
+                          </svg>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleOAuthSignIn('twitter')}
+                        disabled={
+                          activeOAuthProvider !== null || authBusy || !hasRemoteServerConfigured()
+                        }
+                        aria-label="Entrar com X (Twitter)"
+                        title="Entrar com X (Twitter)"
+                        className="w-full h-10 [@media(max-height:520px)]:h-9 bg-black hover:bg-zinc-900 border border-white/20 text-white rounded-xl shadow transition active:scale-[0.97] cursor-pointer disabled:opacity-60 flex items-center justify-center"
+                      >
+                        {activeOAuthProvider === 'twitter' ? (
+                          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <svg viewBox="0 0 24 24" className="w-[18px] h-[18px] shrink-0 fill-current" aria-hidden="true">
+                            <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                          </svg>
+                        )}
+                      </button>
+                    </div>
                   )}
 
                   <div className="flex items-center gap-2 text-[10px] text-zinc-400">
                     <div className="flex-1 h-px bg-white/10" />
-                    <span>ou entre sem Google (nick e senha)</span>
+                    <span>ou entre com nick e senha</span>
                     <div className="flex-1 h-px bg-white/10" />
                   </div>
 
-                  <form onSubmit={handleAuthSubmit} className="space-y-2.5">
+                  <form onSubmit={handleAuthSubmit} className="space-y-2.5 [@media(max-height:520px)]:space-y-2">
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
@@ -1895,7 +2019,7 @@ export default function App() {
                           setAuthMode('login');
                           setAuthError(null);
                         }}
-                        className={`py-1.5 sm:py-2 rounded-xl font-game text-xs sm:text-sm transition cursor-pointer ${
+                        className={`py-1.5 [@media(min-width:640px)_and_(min-height:521px)]:py-2 rounded-xl font-game text-xs [@media(min-width:640px)_and_(min-height:521px)]:text-sm transition cursor-pointer ${
                           authMode === 'login'
                             ? 'bg-amber-400 text-zinc-950 font-bold'
                             : 'bg-zinc-800/80 text-zinc-300 hover:bg-zinc-700'
@@ -1914,7 +2038,7 @@ export default function App() {
                           setAuthMode('register');
                           setAuthError(null);
                         }}
-                        className={`py-1.5 sm:py-2 rounded-xl font-game text-xs sm:text-sm transition cursor-pointer ${
+                        className={`py-1.5 [@media(min-width:640px)_and_(min-height:521px)]:py-2 rounded-xl font-game text-xs [@media(min-width:640px)_and_(min-height:521px)]:text-sm transition cursor-pointer ${
                           authMode === 'register'
                             ? 'bg-emerald-500 text-zinc-950 font-bold'
                             : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
@@ -1936,7 +2060,7 @@ export default function App() {
                           onChange={(e) => setAuthNick(e.target.value)}
                           placeholder="Ex: CayoRei"
                           autoComplete="username"
-                          className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-1.5 sm:py-2 text-sm text-white outline-none"
+                          className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-1.5 [@media(min-width:640px)_and_(min-height:521px)]:py-2 text-sm text-white outline-none"
                         />
                       </div>
 
@@ -1951,7 +2075,7 @@ export default function App() {
                           onChange={(e) => setAuthPassword(e.target.value)}
                           placeholder="Mínimo 4 caracteres"
                           autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
-                          className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-1.5 sm:py-2 text-sm text-white outline-none"
+                          className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-400 rounded-xl px-3 py-1.5 [@media(min-width:640px)_and_(min-height:521px)]:py-2 text-sm text-white outline-none"
                         />
                       </div>
                     </div>
@@ -1962,8 +2086,8 @@ export default function App() {
 
                     <button
                       type="submit"
-                      disabled={authBusy || googleBusy || !hasRemoteServerConfigured()}
-                      className="btn-arcade w-full py-2.5 sm:py-3 rounded-xl font-game text-sm sm:text-base font-bold tracking-wide cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
+                      disabled={authBusy || activeOAuthProvider !== null || !hasRemoteServerConfigured()}
+                      className="btn-arcade w-full py-2.5 [@media(min-width:640px)_and_(min-height:521px)]:py-3 [@media(max-height:520px)]:py-2 rounded-xl font-game text-sm [@media(min-width:640px)_and_(min-height:521px)]:text-base font-bold tracking-wide cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
                     >
                       <Lock className="w-4 h-4" />
                       <span>
@@ -1975,7 +2099,7 @@ export default function App() {
                       </span>
                     </button>
 
-                    <p className="text-[10px] sm:text-[11px] text-zinc-400 text-center leading-tight">
+                    <p className="text-[10px] [@media(min-width:640px)_and_(min-height:521px)]:text-[11px] text-zinc-400 text-center leading-tight">
                       Sessão salva neste dispositivo. Admins liberam o painel automaticamente.
                     </p>
                   </form>

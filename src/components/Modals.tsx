@@ -163,28 +163,30 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   const isUpgradeMat = current?.type === 'upgrade';
 
   return (
-    <div className="fixed inset-0 bg-zinc-950/76 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 z-40">
-      <div className="max-w-2xl w-full max-h-[90dvh] overflow-y-auto theme-surface backdrop-blur-2xl border border-amber-400/45 rounded-2xl p-5 sm:p-6 text-white shadow-2xl">
-        <div className="flex justify-between items-center mb-4">
-          <div className="flex items-center gap-2.5">
-            <Backpack className="w-6 h-6 text-amber-300 theme-accent-text" />
-            <div>
-              <h2 className="font-game text-xl sm:text-2xl text-amber-300 theme-accent-text leading-none">
+    <div className="fixed inset-0 bg-zinc-950/76 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 [@media(max-height:520px)]:p-1.5 z-40">
+      <div className="max-w-2xl [@media(max-height:520px)]:max-w-3xl w-full max-h-[90dvh] [@media(max-height:520px)]:max-h-[96dvh] flex flex-col theme-surface backdrop-blur-2xl border border-amber-400/45 rounded-2xl p-4 [@media(min-width:640px)_and_(min-height:521px)]:p-6 [@media(max-height:520px)]:p-3 text-white shadow-2xl">
+        <div className="flex justify-between items-center gap-2 mb-3 [@media(max-height:520px)]:mb-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Backpack className="w-6 h-6 [@media(max-height:520px)]:w-5 [@media(max-height:520px)]:h-5 text-amber-300 theme-accent-text shrink-0" />
+            <div className="min-w-0">
+              <h2 className="font-game text-lg [@media(min-width:640px)_and_(min-height:521px)]:text-2xl text-amber-300 theme-accent-text leading-none truncate">
                 Mochila do Papa-Pau
               </h2>
-              <p className="text-xs text-zinc-400 mt-1">
+              <p className="text-xs text-zinc-400 mt-1 [@media(max-height:520px)]:hidden">
                 Selecione um item para usar, equipar ou forjar armas divinas (Atalho: I)
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="theme-card hover:brightness-110 border rounded-xl px-3 py-1.5 text-sm font-medium flex items-center gap-1 cursor-pointer"
+            className="theme-card hover:brightness-110 border rounded-xl px-3 py-1.5 [@media(max-height:520px)]:px-2.5 [@media(max-height:520px)]:py-1 text-sm [@media(max-height:520px)]:text-xs font-medium flex items-center gap-1 cursor-pointer shrink-0"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4 [@media(max-height:520px)]:w-3.5 [@media(max-height:520px)]:h-3.5" />
             <span>Fechar</span>
           </button>
         </div>
+
+        <div className="flex-1 min-h-0 overflow-y-auto pr-1">
 
         {hud.isKratos && (
           <div className="mb-4 bg-gradient-to-br from-amber-950/60 via-zinc-950/90 to-red-950/50 border-2 border-amber-400/70 rounded-2xl p-3.5">
@@ -465,22 +467,22 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-2.5 mb-4 text-xs">
-          <div className="theme-card border rounded-2xl p-3">
-            <div className="text-zinc-400 font-semibold">Relíquia Equipada</div>
-            <div className="font-game text-sm text-emerald-300 theme-secondary-text mt-0.5">
+        <div className="grid grid-cols-2 gap-2.5 [@media(max-height:520px)]:gap-2 mb-3 [@media(max-height:520px)]:mb-2 text-xs">
+          <div className="theme-card border rounded-2xl [@media(max-height:520px)]:rounded-xl p-2.5 [@media(min-width:640px)_and_(min-height:521px)]:p-3 [@media(max-height:520px)]:px-2.5 [@media(max-height:520px)]:py-1.5 flex [@media(max-height:520px)]:items-center [@media(max-height:520px)]:justify-between flex-col [@media(max-height:520px)]:flex-row gap-1">
+            <div className="text-zinc-400 font-semibold [@media(max-height:520px)]:text-[11px]">Relíquia Equipada</div>
+            <div className="font-game text-sm [@media(max-height:520px)]:text-xs text-emerald-300 theme-secondary-text">
               {relicDef ? relicDef.name : 'Nenhuma'}
             </div>
           </div>
-          <div className="theme-card border rounded-2xl p-3">
-            <div className="text-zinc-400 font-semibold">Capacidade</div>
-            <div className="font-num text-sm font-bold text-amber-300 theme-accent-text mt-0.5">
+          <div className="theme-card border rounded-2xl [@media(max-height:520px)]:rounded-xl p-2.5 [@media(min-width:640px)_and_(min-height:521px)]:p-3 [@media(max-height:520px)]:px-2.5 [@media(max-height:520px)]:py-1.5 flex [@media(max-height:520px)]:items-center [@media(max-height:520px)]:justify-between flex-col [@media(max-height:520px)]:flex-row gap-1">
+            <div className="text-zinc-400 font-semibold [@media(max-height:520px)]:text-[11px]">Capacidade</div>
+            <div className="font-num text-sm [@media(max-height:520px)]:text-xs font-bold text-amber-300 theme-accent-text">
               {hud.inventory.length} / 12 Slots
             </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 max-h-56 overflow-y-auto pr-1 mb-4">
+        <div className="grid grid-cols-3 sm:grid-cols-4 [@media(max-height:520px)]:grid-cols-6 gap-2 [@media(max-height:520px)]:gap-1.5 pb-1">
           {Array.from({ length: 12 }).map((_, i) => {
             const slot = hud.inventory[i];
             const isSelected = i === selectedIdx && Boolean(slot);
@@ -490,7 +492,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                 key={i}
                 disabled={!slot}
                 onClick={() => setSelectedIdx(i)}
-                className={`relative h-20 rounded-2xl border-2 flex flex-col items-center justify-center p-2 transition ${
+                className={`relative h-[68px] [@media(min-width:640px)_and_(min-height:521px)]:h-20 [@media(max-height:520px)]:h-14 rounded-2xl [@media(max-height:520px)]:rounded-xl border-2 flex flex-col items-center justify-center p-1.5 [@media(min-width:640px)_and_(min-height:521px)]:p-2 transition ${
                   slot
                     ? isSelected
                       ? 'bg-amber-950/60 border-amber-400'
@@ -501,35 +503,36 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                 {slot ? (
                   <>
                     <div
-                      className="w-3.5 h-3.5 rounded-sm mb-1"
+                      className="w-3.5 h-3.5 [@media(max-height:520px)]:w-2.5 [@media(max-height:520px)]:h-2.5 rounded-sm mb-1 [@media(max-height:520px)]:mb-0.5"
                       style={{ backgroundColor: slot.accent }}
                     />
-                    <span className="text-[11px] font-semibold text-zinc-100 truncate w-full text-center">
+                    <span className="text-[11px] [@media(max-height:520px)]:text-[10px] font-semibold text-zinc-100 truncate w-full text-center leading-tight">
                       {slot.name}
                     </span>
-                    <span className="absolute top-1.5 right-2 text-[10px] font-num font-bold text-amber-300">
+                    <span className="absolute top-1 right-1.5 text-[10px] [@media(max-height:520px)]:text-[9px] font-num font-bold text-amber-300">
                       x{slot.qty}
                     </span>
                     {isEq && (
-                      <span className="absolute top-1.5 left-2 text-[9px] bg-emerald-500 text-zinc-950 font-bold px-1 rounded">
+                      <span className="absolute top-1 left-1.5 text-[9px] bg-emerald-500 text-zinc-950 font-bold px-1 rounded">
                         EQ
                       </span>
                     )}
                   </>
                 ) : (
-                  <span className="text-zinc-700 text-xs">Vazio</span>
+                  <span className="text-zinc-700 text-xs [@media(max-height:520px)]:text-[11px]">Vazio</span>
                 )}
               </button>
             );
           })}
         </div>
+        </div>
 
-        <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3.5 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div className="text-center sm:text-left">
-            <div className="font-game text-base text-amber-300">
+        <div className="bg-zinc-950 border border-zinc-800 rounded-2xl [@media(max-height:520px)]:rounded-xl p-3 [@media(max-height:520px)]:px-3 [@media(max-height:520px)]:py-2 mt-3 [@media(max-height:520px)]:mt-2 flex flex-col sm:flex-row items-center justify-between gap-2.5 [@media(max-height:520px)]:gap-2 shrink-0">
+          <div className="text-center sm:text-left min-w-0">
+            <div className="font-game text-sm [@media(min-width:640px)_and_(min-height:521px)]:text-base text-amber-300 truncate">
               {current ? `${current.name} (x${current.qty})` : 'Nenhum item selecionado'}
             </div>
-            <div className="text-xs text-zinc-300 mt-0.5">
+            <div className="text-xs [@media(max-height:520px)]:text-[11px] text-zinc-300 mt-0.5 truncate">
               {current
                 ? current.desc
                 : 'Colete caixas brilhantes no mapa ao derrotar inimigos.'}
@@ -544,7 +547,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                   : undefined
               }
               onClick={() => onUseItem(selectedIdx)}
-              className="bg-emerald-500 disabled:bg-zinc-800 disabled:text-zinc-500 hover:bg-emerald-400 text-zinc-950 font-game font-bold text-xs sm:text-sm px-4 py-2 rounded-xl transition"
+              className="bg-emerald-500 disabled:bg-zinc-800 disabled:text-zinc-500 hover:bg-emerald-400 text-zinc-950 font-game font-bold text-xs sm:text-sm px-4 py-2 [@media(max-height:520px)]:py-1.5 rounded-xl transition cursor-pointer disabled:cursor-not-allowed"
             >
               {isUpgradeMat
                 ? 'Material de Forja'
@@ -555,7 +558,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
             <button
               disabled={!current}
               onClick={() => onDropItem(selectedIdx)}
-              className="bg-red-900/80 disabled:bg-zinc-800 disabled:text-zinc-500 hover:bg-red-800 text-red-100 font-game font-bold text-xs sm:text-sm px-3 py-2 rounded-xl transition"
+              className="bg-red-900/80 disabled:bg-zinc-800 disabled:text-zinc-500 hover:bg-red-800 text-red-100 font-game font-bold text-xs sm:text-sm px-3 py-2 [@media(max-height:520px)]:py-1.5 rounded-xl transition cursor-pointer disabled:cursor-not-allowed"
             >
               Descartar
             </button>
@@ -5288,17 +5291,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     settings.crosshairSize === 'small' ? 0.8 : settings.crosshairSize === 'large' ? 1.25 : 1;
 
   return (
-    <div className="fixed inset-0 bg-zinc-950/76 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-4 z-40">
-      <div className="max-w-2xl w-full max-h-[92vh] flex flex-col theme-surface backdrop-blur-2xl border border-emerald-400/45 rounded-2xl p-4 sm:p-6 text-white shadow-2xl">
+    <div className="fixed inset-0 bg-zinc-950/76 backdrop-blur-md flex items-center justify-center p-2.5 [@media(min-width:640px)_and_(min-height:521px)]:p-4 [@media(max-height:520px)]:p-1.5 z-40">
+      <div className="max-w-2xl [@media(max-height:520px)]:max-w-3xl w-full max-h-[92dvh] [@media(max-height:520px)]:max-h-[96dvh] flex flex-col theme-surface backdrop-blur-2xl border border-emerald-400/45 rounded-2xl p-4 [@media(min-width:640px)_and_(min-height:521px)]:p-6 [@media(max-height:520px)]:p-2.5 text-white shadow-2xl">
         {/* Header */}
-        <div className="flex justify-between items-center gap-3 mb-3 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Settings className="w-6 h-6 text-emerald-300 theme-secondary-text shrink-0" />
+        <div className="flex justify-between items-center gap-3 mb-3 [@media(max-height:520px)]:mb-1.5 shrink-0">
+          <div className="flex items-center gap-2.5 [@media(max-height:520px)]:gap-2 min-w-0">
+            <Settings className="w-6 h-6 [@media(max-height:520px)]:w-5 [@media(max-height:520px)]:h-5 text-emerald-300 theme-secondary-text shrink-0" />
             <div className="min-w-0">
-              <h2 className="font-game text-xl sm:text-2xl text-emerald-300 theme-secondary-text leading-none truncate">
+              <h2 className="font-game text-lg [@media(min-width:640px)_and_(min-height:521px)]:text-2xl text-emerald-300 theme-secondary-text leading-none truncate">
                 Central de Configurações
               </h2>
-              <p className="text-[11px] text-zinc-400 mt-0.5 truncate">
+              <p className="text-[11px] text-zinc-400 mt-0.5 truncate [@media(max-height:520px)]:hidden">
                 Gráficos, Câmera GTA, Mira, Controles, Áudio e Sistema
               </p>
             </div>
@@ -5307,7 +5310,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <button
               type="button"
               onClick={handleResetDefaults}
-              className="px-2.5 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-game text-zinc-300 flex items-center gap-1 cursor-pointer transition"
+              className="px-2.5 py-1.5 [@media(max-height:520px)]:py-1 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-game text-zinc-300 flex items-center gap-1 cursor-pointer transition"
               title="Voltar todas as configurações para o padrão"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -5316,7 +5319,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="text-zinc-400 hover:text-white p-1.5 rounded-xl hover:bg-zinc-800 cursor-pointer"
+              className="text-zinc-400 hover:text-white p-1.5 [@media(max-height:520px)]:p-1 rounded-xl hover:bg-zinc-800 cursor-pointer"
               aria-label="Fechar configurações"
             >
               <X className="w-5 h-5" />
@@ -5325,7 +5328,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Category Tabs */}
-        <div className="flex gap-1.5 overflow-x-auto pb-2 mb-3 border-b border-zinc-800 shrink-0">
+        <div className="flex flex-nowrap [@media(max-height:520px)]:flex-wrap gap-1.5 [@media(max-height:520px)]:gap-1 overflow-x-auto [@media(max-height:520px)]:overflow-visible pb-2 [@media(max-height:520px)]:pb-1.5 mb-3 [@media(max-height:520px)]:mb-2 border-b border-zinc-800 shrink-0">
           {tabItems.map((tab) => {
             const active = activeTab === tab.id;
             return (
@@ -5333,7 +5336,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-game flex items-center gap-1.5 whitespace-nowrap border transition cursor-pointer ${
+                className={`px-3 py-1.5 [@media(max-height:520px)]:px-2 [@media(max-height:520px)]:py-1 rounded-xl [@media(max-height:520px)]:rounded-lg text-xs [@media(max-height:520px)]:text-[11px] font-game flex items-center gap-1.5 [@media(max-height:520px)]:gap-1 whitespace-nowrap border transition cursor-pointer ${
                   active
                     ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 shadow-sm'
                     : 'bg-zinc-900/75 border-zinc-700/70 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800'
@@ -5347,7 +5350,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Scrollable Tab Content */}
-        <div className="flex-1 overflow-y-auto pr-1 space-y-3">
+        <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-3 [@media(max-height:520px)]:space-y-2">
           {activeTab === 'graphics' && (
             <>
               {/* Presets Rápidos de Qualidade */}
@@ -6749,17 +6752,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
         </div>
 
-        <p className="text-[10px] text-zinc-400 text-center mt-2.5 shrink-0">
-          Preferências salvas automaticamente neste dispositivo.
-        </p>
+        <div className="mt-2.5 [@media(max-height:520px)]:mt-1.5 pt-2 [@media(max-height:520px)]:pt-1.5 border-t border-white/10 flex flex-col [@media(max-height:520px)]:flex-row items-center justify-between gap-2 shrink-0">
+          <p className="text-[10px] text-zinc-400 text-center [@media(max-height:520px)]:text-left">
+            Preferências salvas automaticamente neste dispositivo.
+          </p>
 
-        <button
-          type="button"
-          onClick={onClose}
-          className="btn-arcade w-full mt-2.5 py-2.5 rounded-xl font-game text-sm font-bold cursor-pointer shrink-0"
-        >
-          Pronto
-        </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="btn-arcade w-full [@media(max-height:520px)]:w-auto [@media(max-height:520px)]:px-8 py-2.5 [@media(max-height:520px)]:py-1.5 rounded-xl font-game text-sm font-bold cursor-pointer shrink-0"
+          >
+            Pronto
+          </button>
+        </div>
       </div>
     </div>
   );

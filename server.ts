@@ -78,14 +78,33 @@ const firebaseAdminApp = FIREBASE_PROJECT_ID
   : null;
 const firebaseAdminAuth = firebaseAdminApp ? getFirebaseAdminAuth(firebaseAdminApp) : null;
 
+type ServerOAuthProvider = 'google' | 'github' | 'facebook' | 'twitter';
+
+function mapFirebaseSignInProvider(signInProvider?: string): ServerOAuthProvider {
+  if (signInProvider === 'github.com') return 'github';
+  if (signInProvider === 'facebook.com') return 'facebook';
+  if (signInProvider === 'twitter.com') return 'twitter';
+  return 'google';
+}
+
 async function verifyGoogleIdToken(idToken: unknown): Promise<DecodedIdToken | null> {
   if (!firebaseAdminAuth || typeof idToken !== 'string' || idToken.trim().length < 20) {
     return null;
   }
   try {
     const decoded = await firebaseAdminAuth.verifyIdToken(idToken.trim());
-    if (!decoded.uid || !decoded.email || decoded.email_verified !== true) {
+    if (!decoded.uid) {
       return null;
+    }
+    const signInProvider = decoded.firebase?.sign_in_provider;
+    const isSocialProvider =
+      signInProvider === 'github.com' ||
+      signInProvider === 'facebook.com' ||
+      signInProvider === 'twitter.com';
+    if (!isSocialProvider) {
+      if (typeof decoded.email !== 'string' || !decoded.email.trim() || decoded.email_verified !== true) {
+        return null;
+      }
     }
     return decoded;
   } catch (err) {
@@ -1415,6 +1434,7 @@ async function startServer(): Promise<void> {
       google: {
         email: decoded.email || '',
         displayName: typeof decoded.name === 'string' ? decoded.name : '',
+        provider: mapFirebaseSignInProvider(decoded.firebase?.sign_in_provider),
       },
     });
   });
@@ -1528,6 +1548,7 @@ async function startServer(): Promise<void> {
   // where embedded WebView/BrowserWindow popups are blocked).
   interface GoogleHandoffRecord {
     id: string;
+    provider: ServerOAuthProvider;
     createdAt: number;
     expiresAt: number;
     status: 'pending' | 'authenticated' | 'needs_profile';
@@ -1546,6 +1567,7 @@ async function startServer(): Promise<void> {
       email: string;
       displayName: string;
       firestoreNick: string | null;
+      provider?: ServerOAuthProvider;
     };
   }
   const HANDOFF_TTL_MS = 5 * 60 * 1000;
@@ -1579,14 +1601,20 @@ async function startServer(): Promise<void> {
     const now = Date.now();
     pruneExpiredHandoffs(now);
     const handoffId = crypto.randomBytes(24).toString('base64url');
+    const rawProvider = req.body?.provider;
+    const provider: ServerOAuthProvider =
+      rawProvider === 'github' || rawProvider === 'facebook' || rawProvider === 'twitter'
+        ? rawProvider
+        : 'google';
     const expiresAt = now + HANDOFF_TTL_MS;
     googleHandoffs.set(handoffId, {
       id: handoffId,
+      provider,
       createdAt: now,
       expiresAt,
       status: 'pending',
     });
-    res.status(201).json({ handoffId, expiresAt });
+    res.status(201).json({ handoffId, expiresAt, provider });
   });
 
   app.get('/api/auth/google/handoff/info', (req, res) => {
@@ -1602,6 +1630,7 @@ async function startServer(): Promise<void> {
       valid: true,
       status: rec.status,
       expiresAt: rec.expiresAt,
+      provider: rec.provider,
     });
   });
 
@@ -1672,6 +1701,7 @@ async function startServer(): Promise<void> {
       email: decoded.email || '',
       displayName: typeof decoded.name === 'string' ? decoded.name : '',
       firestoreNick: rawFsNick.length >= 2 ? rawFsNick : null,
+      provider: mapFirebaseSignInProvider(decoded.firebase?.sign_in_provider),
     };
 
     res.json({

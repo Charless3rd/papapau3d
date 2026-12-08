@@ -42,11 +42,19 @@ export function getServerBase(): string {
   return '';
 }
 
-export function getGoogleHandoffLaunchUrl(handoffId: string): string {
+export type OAuthProviderId = 'google' | 'github' | 'facebook' | 'twitter';
+
+export function getGoogleHandoffLaunchUrl(
+  handoffId: string,
+  provider: OAuthProviderId = 'google',
+): string {
   const base =
     getServerBase() || (typeof window !== 'undefined' ? window.location.origin : DEFAULT_NATIVE_SERVER_URL);
   const url = new URL('/', base);
   url.searchParams.set('google_handoff', handoffId);
+  if (provider !== 'google') {
+    url.searchParams.set('provider', provider);
+  }
 
   // In Capacitor Android, Bridge.launchIntent opens the external system browser
   // whenever the URL scheme or host differs from appUrl (https://...).

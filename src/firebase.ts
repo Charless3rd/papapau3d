@@ -1,13 +1,17 @@
 import { registerPlugin } from '@capacitor/core';
 import { initializeApp } from 'firebase/app';
 import {
+  FacebookAuthProvider,
   getAuth,
   getRedirectResult,
+  GithubAuthProvider,
   GoogleAuthProvider,
   signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
   signOut,
+  TwitterAuthProvider,
+  type AuthProvider,
   type User,
 } from 'firebase/auth';
 import {
@@ -26,6 +30,11 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+export const githubProvider = new GithubAuthProvider();
+githubProvider.addScope('user:email');
+export const facebookProvider = new FacebookAuthProvider();
+facebookProvider.addScope('email');
+export const twitterProvider = new TwitterAuthProvider();
 
 export enum OperationType {
   CREATE = 'create',
@@ -136,14 +145,40 @@ export async function signInWithNativeAndroidGoogle(): Promise<{ user: User; idT
   return { user: cred.user, idToken };
 }
 
-export async function signInWithGooglePopup(): Promise<{ user: User; idToken: string }> {
-  const cred = await signInWithPopup(auth, googleProvider);
+export type SocialOAuthProvider = 'google' | 'github' | 'facebook' | 'twitter';
+
+function getFirebaseAuthProvider(provider: SocialOAuthProvider): AuthProvider {
+  switch (provider) {
+    case 'github':
+      return githubProvider;
+    case 'facebook':
+      return facebookProvider;
+    case 'twitter':
+      return twitterProvider;
+    case 'google':
+    default:
+      return googleProvider;
+  }
+}
+
+export async function signInWithOAuthPopup(
+  provider: SocialOAuthProvider,
+): Promise<{ user: User; idToken: string }> {
+  const cred = await signInWithPopup(auth, getFirebaseAuthProvider(provider));
   const idToken = await cred.user.getIdToken();
   return { user: cred.user, idToken };
 }
 
+export async function signInWithOAuthRedirect(provider: SocialOAuthProvider): Promise<void> {
+  await signInWithRedirect(auth, getFirebaseAuthProvider(provider));
+}
+
+export async function signInWithGooglePopup(): Promise<{ user: User; idToken: string }> {
+  return signInWithOAuthPopup('google');
+}
+
 export async function signInWithGoogleRedirect(): Promise<void> {
-  await signInWithRedirect(auth, googleProvider);
+  return signInWithOAuthRedirect('google');
 }
 
 export async function getGoogleRedirectResult(): Promise<{ user: User; idToken: string } | null> {
@@ -155,6 +190,10 @@ export async function getGoogleRedirectResult(): Promise<{ user: User; idToken: 
 
 export function isCurrentFirebaseUser(uid: string): boolean {
   return Boolean(uid && auth.currentUser?.uid === uid);
+}
+
+export function isCurrentVerifiedFirebaseUser(uid: string): boolean {
+  return Boolean(uid && auth.currentUser?.uid === uid && auth.currentUser?.emailVerified === true);
 }
 
 export async function signOutFirebase(): Promise<void> {
